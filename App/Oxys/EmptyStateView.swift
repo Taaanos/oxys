@@ -1,60 +1,100 @@
 import AppKit
 import SwiftUI
 
-/// The empty state shown before a folder is open. SwiftUI owns the layout,
-/// AppKit owns the pixels. Also shows the one-line messages for an opening, empty or unreadable folder.
-struct EmptyStateView: NSViewRepresentable {
-    var message: String
-
-    func makeNSView(context: Context) -> EmptyStateNSView {
-        EmptyStateNSView(message: message)
+/// The empty, loading, and error states shown when no photos are on screen.
+/// Uses standard macOS window background (never Liquid Glass, per D-00) and keeps `LaunchMetrics.reportFirstWindow()`.
+struct EmptyStateView: View {
+    enum Kind: Equatable {
+        case welcome(keyHint: String)
+        case opening
+        case empty(hasSubfolderPhotos: Bool)
+        case failed(reason: String)
     }
 
-    func updateNSView(_ nsView: EmptyStateNSView, context: Context) {
-        nsView.message = message
+    let kind: Kind
+    let openFolder: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color(nsColor: .windowBackgroundColor)
+                .ignoresSafeArea()
+            FirstDrawReporter()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            switch kind {
+            case .welcome(let keyHint):
+                VStack(spacing: 16) {
+                    ContentUnavailableView {
+                        Label("Open a Folder of Photos", systemImage: "photo.on.rectangle.angled")
+                    } description: {
+                        Text(keyHint.isEmpty
+                             ? "Drop a folder here or choose File > Open Folder…"
+                             : "Drop a folder here or press \(keyHint)")
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Button("Open Folder…", action: openFolder)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                }
+                .padding(24)
+
+            case .opening:
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("Opening folder…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+
+            case .empty(let hasSubfolderPhotos):
+                VStack(spacing: 16) {
+                    ContentUnavailableView {
+                        Label("No Photos in This Folder", systemImage: "folder")
+                    } description: {
+                        Text(hasSubfolderPhotos
+                             ? "No supported photos sit directly in this folder, but its subfolders have some. Open one of those subfolders."
+                             : "Choose a folder containing supported RAW, JPEG, HEIC, or TIFF files.")
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Button("Open Another Folder…", action: openFolder)
+                        .controlSize(.large)
+                }
+                .padding(24)
+
+            case .failed(let reason):
+                VStack(spacing: 16) {
+                    ContentUnavailableView {
+                        Label("Can’t Open This Folder", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(reason)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    Button("Open Another Folder…", action: openFolder)
+                        .controlSize(.large)
+                }
+                .padding(24)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-final class EmptyStateNSView: NSView {
-    static let message = "Drop a folder or press ⌘O"
+/// Reports the first window draw for `LaunchMetrics` (`OXYS_REPORT_LAUNCH`).
+private struct FirstDrawReporter: NSViewRepresentable {
+    func makeNSView(context: Context) -> FirstDrawNSView { FirstDrawNSView() }
+    func updateNSView(_ nsView: FirstDrawNSView, context: Context) {}
 
-    var message: String {
-        didSet {
-            guard message != oldValue else { return }
-            setAccessibilityLabel(message)
-            needsDisplay = true
-        }
-    }
+    final class FirstDrawNSView: NSView {
+        private var reportedFirstDraw = false
 
-    private var reportedFirstDraw = false
-
-    init(message: String = EmptyStateNSView.message) {
-        self.message = message
-        super.init(frame: .zero)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.staticText)
-        setAccessibilityLabel(message)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
-        dirtyRect.fill()
-
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 17),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ]
-        let text = NSAttributedString(string: message, attributes: attributes)
-        let size = text.size()
-        text.draw(at: NSPoint(x: (bounds.width - size.width) / 2,
-                              y: (bounds.height - size.height) / 2))
-
-        if !reportedFirstDraw {
-            reportedFirstDraw = true
-            LaunchMetrics.reportFirstWindow()
+        override func draw(_ dirtyRect: NSRect) {
+            if !reportedFirstDraw {
+                reportedFirstDraw = true
+                LaunchMetrics.reportFirstWindow()
+            }
         }
     }
 }

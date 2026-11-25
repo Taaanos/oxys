@@ -14,18 +14,16 @@ struct FolderView: View {
         Group {
             switch folder.content {
             case .none:
-                EmptyStateView(message: {
-                    let key = model.commands.keyText("file.open")
-                    return key.isEmpty ? "Drop a folder or use File > Open Folder" : "Drop a folder or press \(key)"
-                }())
+                EmptyStateView(kind: .welcome(keyHint: model.commands.keyText("file.open")),
+                               openFolder: { model.commands.perform("file.open") })
             case .opening:
-                EmptyStateView(message: "Opening…")
+                EmptyStateView(kind: .opening, openFolder: {})
             case .empty(let hasSubfolderPhotos):
-                EmptyStateView(message: hasSubfolderPhotos
-                               ? "No photos in this folder, but its subfolders have some. Open one of them."
-                               : "No photos in this folder.")
+                EmptyStateView(kind: .empty(hasSubfolderPhotos: hasSubfolderPhotos),
+                               openFolder: { model.commands.perform("file.open") })
             case .failed(let reason):
-                EmptyStateView(message: "Couldn't open this folder: \(reason)")
+                EmptyStateView(kind: .failed(reason: reason),
+                               openFolder: { model.commands.perform("file.open") })
             case .photos:
                 let mode = model.commands.mode
                 let loupeActive = mode == .loupe
@@ -80,7 +78,7 @@ struct FolderView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: folder.banner != nil)
         .toolbar(id: "oxys.main") { ToolbarItems(model: model) }
         .toolbarVisibility(model.toolbarVisible ? .visible : .hidden, for: .windowToolbar)
-        .background(WindowToolbarCollapser(hidden: !model.toolbarVisible))
+        .background(WindowToolbarCollapser(hidden: !model.toolbarVisible, folderURL: folder.folder))
         .navigationTitle(folder.folder?.lastPathComponent ?? "Oxys")
         .navigationSubtitle(Self.subtitle(folder, reloadKey: model.commands.keyText("file.reload")))
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in model.handleDrop(urls) }
@@ -238,17 +236,30 @@ private struct WriteBanner: View {
     }
 }
 
-/// Collapses the window's toolbar strip itself. `.toolbarVisibility(.hidden)` hides the items, but in full screen AppKit
-/// keeps the strip's height reserved, so the photo would sit under an empty band instead of reclaiming it.
+/// Collapses the window's toolbar strip itself and bridges window title visibility and document proxy URL without
+/// changing SwiftUI view identity. `.toolbarVisibility(.hidden)` hides the items, but in full screen AppKit keeps the
+/// strip's height reserved, so the photo would sit under an empty band instead of reclaiming it.
 private struct WindowToolbarCollapser: NSViewRepresentable {
     let hidden: Bool
+    let folderURL: URL?
 
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
+        let hidden = hidden
+        let folderURL = folderURL
         DispatchQueue.main.async { [weak view] in
-            guard let toolbar = view?.window?.toolbar else { return }
-            toolbar.isVisible = !hidden
+            guard let window = view?.window else { return }
+            if let toolbar = window.toolbar, toolbar.isVisible != !hidden {
+                toolbar.isVisible = !hidden
+            }
+            let visibility: NSWindow.TitleVisibility = folderURL == nil ? .hidden : .visible
+            if window.titleVisibility != visibility {
+                window.titleVisibility = visibility
+            }
+            if window.representedURL != folderURL {
+                window.representedURL = folderURL
+            }
         }
     }
 }

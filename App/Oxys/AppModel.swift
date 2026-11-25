@@ -823,11 +823,12 @@ final class AppModel {
         guard folder.hasUnsavedDecisions else { return .terminateNow }
         let count = folder.photos.filter(\.sidecar.unsaved).count
         let alert = NSAlert()
-        alert.messageText = count == 1 ? "1 decision is not saved" : "\(count) decisions are not saved"
+        alert.alertStyle = .warning
+        alert.messageText = count == 1 ? "1 decision is not saved" : "\(count.formatted()) decisions are not saved"
         alert.informativeText = "Their sidecars could not be written to the photo folder. Save them to another folder, or quit: Oxys keeps them and tries again when you reopen this folder."
         alert.addButton(withTitle: "Save Decisions To…")
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Quit Anyway")
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             Task { @MainActor in

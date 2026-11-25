@@ -143,6 +143,7 @@ Every module except `App` is a local Swift package, so it can be tested without 
 | V-32 | Photo context menu, Copy Path, and AirDrop (I5, I10, I3) | M-19, M-21, V-12, V-21 | done |
 | V-33 | Clean color label circles respecting Differentiate Without Color (I16) | M-06, D-13 | done |
 | V-34 | Trackpad swipe and pinch navigation (I18) | M-12, M-15 | done |
+| V-35 | HIG window chrome, empty states, and quit alert | M-01, M-11, M-13 | done |
 
 ### Dependency map (foundations and MVP)
 
@@ -3294,6 +3295,21 @@ Collected from real culling sessions (Tier 1).
 - [x] In Loupe at `Fit`, swiping left/right with two fingers advances one photo per swipe without skipping multiple frames.
 - [x] When zoomed in (`zoom != .fit`), two-finger scrolling pans the image as before without triggering photo navigation.
 - [x] Pinch-to-zoom in Loupe and Compare continues to zoom smoothly around the pointer.
+
+### V-35 · HIG window chrome, empty states, and quit alert
+
+**Depends on:** M-01, M-11, M-13
+
+> As a Mac user, I want the window title bar, empty/loading/error states, and unsaved-decisions quit alert to follow Apple's macOS HIG.
+
+**Scope**
+- Hide the redundant `"Oxys"` window title when no folder is open (`NSWindow.titleVisibility = .hidden`) while keeping `"Oxys"` in the Window menu, and set `NSWindow.representedURL` when a folder is open so the native document proxy icon and `⌘`-click path menu appear.
+- Update `EmptyStateView` to native `ContentUnavailableView` states with iconography, clear hierarchy, an action button (`Open Folder…` / `Open Another Folder…`), and a `ProgressView` spinner while opening, preserving `LaunchMetrics.reportFirstWindow()`.
+- Set `alert.alertStyle = .warning`, format the unsaved count, and label the quit button `"Quit Anyway"` in `AppModel.confirmQuit()`.
+
+**Acceptance criteria**
+- [x] Opening and closing folders updates `titleVisibility` and `representedURL` without recreating SwiftUI canvas state.
+- [x] `make build` succeeds with zero warnings and `make launch-time` passes under 1,000 ms.
 
 ---
 
