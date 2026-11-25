@@ -146,6 +146,7 @@ Every module except `App` is a local Swift package, so it can be tested without 
 | V-35 | HIG window chrome, empty states, and quit alert | M-01, M-11, M-13 | done |
 | V-36 | HIG menu bar naming, submenus, Command Bar `?` alias, and context menu Share | M-05, M-23, D-10, V-32 | done |
 | V-37 | HIG Settings tabs, grouped forms, and native default-editor picker | M-22, V-06, V-07, V-12 | done |
+| V-38 | HIG inline search fields, transient clipping popover, and glass Select-By overlay | M-19, M-20, M-22, D-03, V-07 | done |
 
 ### Dependency map (foundations and MVP)
 
@@ -3343,6 +3344,23 @@ Collected from real culling sessions (Tier 1).
 **Acceptance criteria**
 - [x] All 6 Settings tabs build cleanly with `.formStyle(.grouped)` and no deprecated/custom radio button hacks.
 - [x] `make build` succeeds with zero warnings and `make keys-selftest` passes with the Settings window.
+
+### V-38 · HIG inline search fields, transient clipping popover, and glass Select-By overlay
+
+**Depends on:** M-19, M-20, M-22, D-03, V-07
+
+> As a photographer, I want search fields with inline clear affordances, a clearly separated filter Reset button, a transient clipping popover without a redundant Done button, and a centered glass Select-By overlay.
+
+**Scope**
+- Add `InlineSearchField` (`App/Oxys/InlineSearchField.swift`) and use it in `FilterBar` and `Settings → Keys`.
+- Move `FilterBar`'s whole-filter clear action to an explicit `"Reset"` button grouped with the filter controls so it cannot be mistaken for clearing only the filename search.
+- Remove the redundant `"Done"` button from `ClippingThresholdsPopover` (`App/Oxys/ClippingViews.swift`) while preserving `Esc`, `Return`, and click-outside dismissal.
+- Replace the unanchored `NSPopover` for `⌥⌘A` (`Select by Rating or Label…`) with a `ModalOverlay.selectBy` Liquid Glass floating palette (`SelectByView`), wired through `CommandCenter.modalKey` using physical keys.
+
+**Acceptance criteria**
+- [x] Filter search and Keys search display magnifying glass + inline clear button while preserving `V-26` text-editing and `Esc` defocus behavior.
+- [x] `ClippingThresholdsPopover` dismisses on click outside, `Esc`, and `Return` with no `"Done"` button.
+- [x] `⌥⌘A` opens the centered glass `SelectByView` palette, supports live keyboard/pointer selection, and closes on `Return`, `Esc`, `⌥⌘A`, or backdrop click.
 
 ---
 

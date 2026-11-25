@@ -68,12 +68,14 @@ struct FolderView: View {
             case .none: EmptyView()
             case .cheatSheet: CheatSheetView(model: model)
             case .editorChooser: EditorChooserView(model: model)
+            case .selectBy: SelectByView(model: model)
             }
         }
         .overlay(alignment: .bottomLeading) { if model.extract.isShowing { ExtractPlate(job: model.extract) } }
         // The panels materialize (D-03); with Reduce Motion they cut, both by their transition and by no animation.
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showCheatSheet)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showEditorChooser)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showSelectBy)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.extract.isShowing)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: folder.banner != nil)
         .toolbar(id: "oxys.main") { ToolbarItems(model: model) }

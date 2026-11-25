@@ -41,11 +41,12 @@ final class AppModel {
     var infoVisible: Bool { focus.isVisible(.info, saved: loupe.showInfoStrip) }
     var exifVisible: Bool { infoVisible && loupe.showExif }
     var histogramVisible: Bool { focus.isVisible(.histogram, saved: loupe.showHistogram) }
-    /// At most one modal overlay (Command Bar or Editor Chooser) may be open at a time, carrying only its own state.
+    /// At most one modal overlay (Command Bar, Editor Chooser, or Select By) may be open at a time, carrying only its own state.
     enum ModalOverlay: Equatable {
         case none
         case cheatSheet(search: String = "", selectedID: CommandID? = nil)
         case editorChooser(index: Int)
+        case selectBy(criteria: SelectionCriteria = SelectionCriteria())
     }
 
     /// Keyboard focus inside the inspector sidebar: when active it always names a concrete row ID; when inactive
@@ -85,6 +86,9 @@ final class AppModel {
     let editors = EditorStore()
     var showEditorChooser: Bool { if case .editorChooser = modalOverlay { true } else { false } }
     var editorChooserIndex: Int { if case .editorChooser(let index) = modalOverlay { index } else { 0 } }
+    /// `⌥⌘A` Select by Rating or Label overlay.
+    var showSelectBy: Bool { if case .selectBy = modalOverlay { true } else { false } }
+    var selectByCriteria: SelectionCriteria { if case .selectBy(let criteria) = modalOverlay { criteria } else { SelectionCriteria() } }
     /// Extract embedded JPEGs (V-13).
     let extract = ExtractJob()
     /// Auto-advance (V-11): rating, label and reject keys move to the next photo, and `⇧` turns that around.
@@ -157,6 +161,23 @@ final class AppModel {
         modalOverlay = .none
     }
 
+    func toggleSelectBy() {
+        if showSelectBy { closeSelectBy() } else { modalOverlay = .selectBy() }
+    }
+
+    func closeSelectBy() {
+        guard case .selectBy = modalOverlay else { return }
+        modalOverlay = .none
+    }
+
+    func updateSelectBy(_ transform: (inout SelectionCriteria) -> Void) {
+        guard case .selectBy(var criteria) = modalOverlay else { return }
+        transform(&criteria)
+        modalOverlay = .selectBy(criteria: criteria)
+        if criteria.isEmpty { folder.selectNone() } else { folder.select(matching: criteria) }
+        announceSelection()
+    }
+
     func toggleCheatSheet() {
         if showCheatSheet { closeCheatSheet() } else { openCheatSheet() }
     }
@@ -220,6 +241,50 @@ final class AppModel {
         default:
             let digits: [PhysicalKey] = [.digit1, .digit2, .digit3, .digit4, .digit5, .digit6, .digit7, .digit8, .digit9]
             if let n = digits.firstIndex(where: { $0.rawValue == code }) { chooseEditor(at: n) }
+        }
+        return true
+    }
+
+    /// Keys while the `⌥⌘A` Select By overlay is up. Uses physical key codes so it works under non-Latin layouts.
+    private func selectByKey(_ input: KeyInput, criteria: SelectionCriteria) -> Bool {
+        if commands.keymap.command(for: input, mode: commands.mode) == "select.by" {
+            closeSelectBy()
+            return true
+        }
+        let code = input.keyCode
+        if code == PhysicalKey.escape.rawValue || code == PhysicalKey.return.rawValue || code == 76 {
+            closeSelectBy()
+            return true
+        }
+        if input.modifiers.contains(.command) { return false }
+
+        func toggleRating(_ rating: SelectionCriteria.Rating) {
+            updateSelectBy { $0.rating = $0.rating == rating ? nil : rating }
+        }
+        func toggleLabel(_ label: SelectionCriteria.Label) {
+            updateSelectBy { $0.label = $0.label == label ? nil : label }
+        }
+        func chooseStars(_ n: Int) {
+            let rating: SelectionCriteria.Rating = input.modifiers.contains(.shift) ? .atMost(n)
+                : input.modifiers.contains(.option) ? .atLeast(n) : .exactly(n)
+            toggleRating(rating)
+        }
+
+        switch PhysicalKey(rawValue: code) {
+        case .digit1, .keypad1: chooseStars(1)
+        case .digit2, .keypad2: chooseStars(2)
+        case .digit3, .keypad3: chooseStars(3)
+        case .digit4, .keypad4: chooseStars(4)
+        case .digit5, .keypad5: chooseStars(5)
+        case .digit0, .keypad0: toggleRating(.unrated)
+        case .x: toggleRating(.rejected)
+        case .digit6, .keypad6: toggleLabel(.color(.red))
+        case .digit7, .keypad7: toggleLabel(.color(.yellow))
+        case .digit8, .keypad8: toggleLabel(.color(.green))
+        case .digit9, .keypad9: toggleLabel(.color(.blue))
+        case .minus: toggleLabel(.unlabeled)
+        default:
+            if code == 78 { toggleLabel(.unlabeled) } // Keypad minus
         }
         return true
     }
@@ -406,6 +471,7 @@ final class AppModel {
             case .none: false
             case .cheatSheet: cheatSheetKey(input)
             case .editorChooser(let index): editorChooserKey(input, currentIndex: index)
+            case .selectBy(let criteria): selectByKey(input, criteria: criteria)
             }
         }
         // Edit (V-12): `⌘E` opens in the default editor, `⌥⌘E` asks which.
@@ -708,9 +774,6 @@ final class AppModel {
 
     // MARK: selection (M-19)
 
-    /// The ⌥⌘A popover is up (so a second press closes it).
-    private var criteriaPopover: NSPopover?
-
     private func registerSelection() {
         commands.register("select.all") { [unowned self] _ in folder.selectAll(); announceSelection() }
         commands.register("select.none", isAvailable: { [unowned self] in !folder.selection.isEmpty }) { [unowned self] _ in
@@ -723,7 +786,7 @@ final class AppModel {
         commands.register("select.deselectActive", isAvailable: { [unowned self] in
             folder.currentURL.map(folder.selection.contains) == true
         }) { [unowned self] _ in folder.deselectCurrent(); announceSelection() }
-        commands.register("select.by") { [unowned self] _ in showCriteriaPopover() }
+        commands.register("select.by") { [unowned self] _ in toggleSelectBy() }
         for (id, move) in [("select.extendNext", GridGeometry.Move.right), ("select.extendPrevious", .left),
                            ("select.extendUp", .up), ("select.extendDown", .down)] {
             commands.register(CommandID(rawValue: id)) { [unowned self] _ in grid.extend(move) }
@@ -735,22 +798,6 @@ final class AppModel {
         guard commands.mode != .grid else { return }
         let count = folder.selection.count
         announce(count == 0 ? "Selection cleared" : count == 1 ? "1 photo selected" : "\(count) photos selected")
-    }
-
-    private func showCriteriaPopover() {
-        if let criteriaPopover, criteriaPopover.isShown { criteriaPopover.close(); return }
-        guard let view = NSApp.keyWindow?.contentView else { return }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        let hosting = NSHostingController(rootView: SelectByView(
-            apply: { [unowned self] criteria in
-                if criteria.isEmpty { folder.selectNone() } else { folder.select(matching: criteria) }
-            },
-            done: { [weak popover] in popover?.close() }))
-        popover.contentViewController = hosting
-        let anchor = NSRect(x: view.bounds.midX - 1, y: view.bounds.maxY - 60, width: 2, height: 2)
-        popover.show(relativeTo: anchor, of: view, preferredEdge: .minY)
-        criteriaPopover = popover
     }
 
     func setInspector(_ on: Bool) {

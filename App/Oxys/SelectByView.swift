@@ -2,17 +2,11 @@ import AppKit
 import Library
 import SwiftUI
 
-/// The ⌥⌘A popover (M-19): a row of stars and a row of label circles, like the filter strip in other cullers.
-/// Choosing something selects at once, so the count in the subtitle shows what the rule matches.
-/// Rating: a click selects that many stars exactly, `⇧` that many or fewer, `⌥` that many or more; a second click
-/// clears the row. Label: a click selects that label, the gray circle means no label. The two rows combine.
-/// Keys: `1`–`5`, `0` (unrated) and `X` (rejected) pick the rating, `6`–`9` and `-`… the label; `Return` or `Esc` closes.
+/// The `⌥⌘A` floating glass palette (M-19, D-03): chooses rating and color-label criteria to select photos.
+/// Choosing something updates the selection immediately; `Return`, `Esc`, `⌥⌘A`, or clicking outside closes it.
 struct SelectByView: View {
-    let apply: (SelectionCriteria) -> Void
-    let done: () -> Void
-
-    @State private var criteria = SelectionCriteria()
-    @FocusState private var focused: Bool
+    let model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let labels: [(SelectionCriteria.Label, ColorLabel?, String)] = [
         (.unlabeled, nil, "No label"), (.color(.red), .red, "Red"), (.color(.yellow), .yellow, "Yellow"),
@@ -20,42 +14,75 @@ struct SelectByView: View {
     ]
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 14) {
-                item(isOn: criteria.rating == .rejected, label: "Rejected") {
-                    Image(systemName: "xmark.circle")
-                        .symbolVariant(criteria.rating == .rejected ? .fill : .none)
-                        .foregroundStyle(criteria.rating == .rejected ? Color.red : .secondary)
-                } action: { choose(rating: .rejected) }
-                ForEach(1...5, id: \.self) { n in
-                    let lit = starIsLit(n)
-                    item(isOn: lit, label: n == 1 ? "1 star" : "\(n) stars") {
-                        Image(systemName: lit ? "star.fill" : "star").foregroundStyle(lit ? Color.yellow : .secondary)
-                    } action: { chooseStars(n, NSEvent.modifierFlags) }
+        let criteria = model.selectByCriteria
+        let matchCount = model.folder.selection.count
+        GlassEffectContainer {
+            ZStack {
+                Color.black.opacity(0.35)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.closeSelectBy() }
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Select by Rating or Label")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+
+                    VStack(spacing: 10) {
+                        HStack(spacing: 14) {
+                            item(isOn: criteria.rating == .rejected, label: "Rejected") {
+                                Image(systemName: "xmark.circle")
+                                    .symbolVariant(criteria.rating == .rejected ? .fill : .none)
+                                    .foregroundStyle(criteria.rating == .rejected ? Color.red : .secondary)
+                            } action: { choose(rating: .rejected) }
+
+                            ForEach(1...5, id: \.self) { n in
+                                let lit = starIsLit(n, criteria: criteria)
+                                item(isOn: lit, label: n == 1 ? "1 star" : "\(n) stars") {
+                                    Image(systemName: lit ? "star.fill" : "star")
+                                        .foregroundStyle(lit ? Color.yellow : .secondary)
+                                } action: { chooseStars(n, NSEvent.modifierFlags) }
+                            }
+                        }
+                        .font(.system(size: 18))
+
+                        HStack(spacing: 14) {
+                            ForEach(Self.labels.indices, id: \.self) { i in
+                                let (label, color, name) = Self.labels[i]
+                                let on = criteria.label == label
+                                item(isOn: on, label: "\(name) label") {
+                                    Circle().strokeBorder(color.map(Self.swatch) ?? .secondary, lineWidth: 2)
+                                        .background(Circle().fill(on ? (color.map(Self.swatch) ?? .secondary) : .clear))
+                                        .frame(width: 18, height: 18)
+                                } action: { choose(label: label) }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    Text(statusText(criteria: criteria, matchCount: matchCount))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+
+                    Text("1–5 (⇧ ≤, ⌥ ≥), 0, X, 6–9, −. Return or Esc closes.")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
                 }
+                .padding(18)
+                .frame(width: 340)
+                .glassEffect(.regular, in: .rect(cornerRadius: 12))
+                .glassEffectTransition(reduceMotion ? .identity : .materialize)
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isModal)
             }
-            HStack(spacing: 14) {
-                ForEach(Self.labels.indices, id: \.self) { i in
-                    let (label, color, name) = Self.labels[i]
-                    let on = criteria.label == label
-                    item(isOn: on, label: "\(name) label") {
-                        Circle().strokeBorder(color.map(Self.swatch) ?? .secondary, lineWidth: 2)
-                            .background(Circle().fill(on ? (color.map(Self.swatch) ?? .secondary) : .clear))
-                            .frame(width: 18, height: 18)
-                    } action: { choose(label: label) }
-                }
-            }
-            Text(criteria.isEmpty ? "Choose a rating or a label" : criteria.summary.prefix(1).uppercased() + criteria.summary.dropFirst())
-                .font(.caption).foregroundStyle(.secondary)
         }
-        .font(.system(size: 18))
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onAppear { focused = true }
-        .onKeyPress(phases: .down) { press in key(press) }
+    }
+
+    private func statusText(criteria: SelectionCriteria, matchCount: Int) -> String {
+        guard !criteria.isEmpty else { return "Choose a rating or a label" }
+        let lead = criteria.summary.prefix(1).uppercased() + criteria.summary.dropFirst()
+        let countText = matchCount == 1 ? "1 photo" : "\(matchCount.formatted()) photos"
+        return "\(lead) · \(countText)"
     }
 
     private func item<Content: View>(isOn: Bool, label: String, @ViewBuilder content: () -> Content,
@@ -77,7 +104,7 @@ struct SelectByView: View {
         }
     }
 
-    private func starIsLit(_ n: Int) -> Bool {
+    private func starIsLit(_ n: Int, criteria: SelectionCriteria) -> Bool {
         switch criteria.rating {
         case .exactly(let m): n == m
         case .atLeast(let m): n >= m
@@ -92,32 +119,10 @@ struct SelectByView: View {
 
     /// A second choice of the same value clears the row.
     private func choose(rating: SelectionCriteria.Rating) {
-        criteria.rating = criteria.rating == rating ? nil : rating
-        apply(criteria)
+        model.updateSelectBy { $0.rating = $0.rating == rating ? nil : rating }
     }
 
     private func choose(label: SelectionCriteria.Label) {
-        criteria.label = criteria.label == label ? nil : label
-        apply(criteria)
-    }
-
-    private func key(_ press: KeyPress) -> KeyPress.Result {
-        let flags: NSEvent.ModifierFlags = [press.modifiers.contains(.shift) ? .shift : [], press.modifiers.contains(.option) ? .option : []]
-        switch press.characters.lowercased() {
-        case "1", "2", "3", "4", "5": chooseStars(Int(press.characters) ?? 1, flags)
-        case "!", "@", "#", "$", "%":
-            chooseStars(["!": 1, "@": 2, "#": 3, "$": 4, "%": 5][press.characters] ?? 1, .shift)
-        case "0": choose(rating: .unrated)
-        case "x": choose(rating: .rejected)
-        case "6": choose(label: .color(.red))
-        case "7": choose(label: .color(.yellow))
-        case "8": choose(label: .color(.green))
-        case "9": choose(label: .color(.blue))
-        case "-": choose(label: .unlabeled)
-        default:
-            if press.key == .return { done(); return .handled }
-            return .ignored
-        }
-        return .handled
+        model.updateSelectBy { $0.label = $0.label == label ? nil : label }
     }
 }

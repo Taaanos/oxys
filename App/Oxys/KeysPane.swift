@@ -186,9 +186,7 @@ struct KeysPane: View {
         VStack(alignment: .leading, spacing: 10) {
             presetPicker
             HStack {
-                TextField("Search commands and keys", text: $keys.search)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Search commands and keys")
+                InlineSearchField(prompt: "Search commands and keys", text: $keys.search)
                 fileMenu
             }
             banner(store)

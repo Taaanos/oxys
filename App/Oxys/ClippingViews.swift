@@ -46,9 +46,8 @@ struct ClippingThresholdsPopover: View {
             Text("A highlight is a pixel with any channel at or above its threshold; a shadow has all channels at or below.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Defaults") { highlight = ClippingThresholds.defaultHighlight; shadow = ClippingThresholds.defaultShadow }
+                Button("Reset to Defaults") { highlight = ClippingThresholds.defaultHighlight; shadow = ClippingThresholds.defaultShadow }
                 Spacer()
-                Button("Done", action: close).keyboardShortcut(.defaultAction)
             }
         }
         .padding(16)
@@ -63,12 +62,14 @@ struct ClippingThresholdsPopover: View {
                 .multilineTextAlignment(.trailing)
                 .frame(width: 52)
                 .focused($focus, equals: field)
+                .onSubmit(close)
                 .onChange(of: value.wrappedValue) { _, new in
                     let clamped = min(max(new, range.lowerBound), range.upperBound)
                     if clamped != new { value.wrappedValue = clamped }
                 }
                 .onKeyPress(.upArrow) { value.wrappedValue = min(value.wrappedValue + 1, range.upperBound); return .handled }
                 .onKeyPress(.downArrow) { value.wrappedValue = max(value.wrappedValue - 1, range.lowerBound); return .handled }
+                .onKeyPress(.return) { close(); return .handled }
                 .accessibilityLabel(label)
             Text("%")
             Stepper("", value: value, in: range).labelsHidden().accessibilityHidden(true)

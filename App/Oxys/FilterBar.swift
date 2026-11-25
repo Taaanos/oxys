@@ -31,26 +31,21 @@ struct FilterBar: View {
             .labelsHidden().fixedSize()
             .help("Rejected photos\(model.commands.keyText("filter.rejects.cycle").isEmpty ? "" : " (\(model.commands.keyText("filter.rejects.cycle")) cycles)")")
             .accessibilityLabel("Rejected photos")
+            Button("Reset") { model.commands.perform("filter.clear") }
+                .disabled(!filter.hasCriteria)
+                .help("Clear all filter criteria\(model.commands.hint("filter.clear"))")
             Spacer(minLength: 8)
             sort(filter)
-            TextField("Find by filename", text: Binding(
-                get: { filter.search },
-                set: { new in model.folder.updateFilter { $0.search = new; $0.isOn = true } }))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 170)
-                .focused($searchFocused)
-                .onSubmit { NSApp.keyWindow?.makeFirstResponder(nil) }
-                // `\` is the bar's own key, as in Finder: with the field focused it hides the bar instead of typing a backslash.
-                .onKeyPress(characters: CharacterSet(charactersIn: "\\"), phases: .down) { press in
-                    guard press.modifiers.isEmpty else { return .ignored }
-                    model.commands.perform("filter.bar")
-                    return .handled
-                }
-                .accessibilityLabel("Find by filename")
-            Button("Clear", systemImage: "xmark.circle") { model.commands.perform("filter.clear") }
-                .labelStyle(.iconOnly).buttonStyle(.borderless)
-                .disabled(!filter.hasCriteria)
-                .help("Clear the filter")
+            InlineSearchField(
+                prompt: "Find by filename",
+                text: Binding(
+                    get: { filter.search },
+                    set: { new in model.folder.updateFilter { $0.search = new; $0.isOn = true } }),
+                focused: $searchFocused,
+                onSubmit: { NSApp.keyWindow?.makeFirstResponder(nil) },
+                onBackslash: { model.commands.perform("filter.bar") }
+            )
+            .frame(width: 180)
         }
         .controlSize(.small)
         .padding(.horizontal, 12)
