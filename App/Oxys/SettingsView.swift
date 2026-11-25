@@ -7,8 +7,7 @@ import UniformTypeIdentifiers
 import Sidecar
 import SwiftUI
 
-/// The Settings window (`⌘,`, M-22). Panes arrive with their features; the MVP has General and Sidecars.
-/// Values live in user defaults and apply at once; the keymap keeps its own file (M-05).
+/// The Settings window (`⌘,`, M-22). Values live in user defaults and apply at once; the keymap keeps its own file (M-05).
 struct SettingsView: View {
     let model: AppModel
 
@@ -17,13 +16,11 @@ struct SettingsView: View {
             GeneralPane(center: model.commands).tabItem { Label("General", systemImage: "gearshape") }
             KeysPane(model: model).tabItem { Label("Keys", systemImage: "keyboard") }
             RawPane(center: model.commands).tabItem { Label("RAW", systemImage: "camera.aperture") }
+            AnalysisPane(center: model.commands).tabItem { Label("Analysis", systemImage: "scope") }
             MemoryPane().tabItem { Label("Memory", systemImage: "memorychip") }
             EditorsPane(store: model.editors, center: model.commands).tabItem { Label("Editors", systemImage: "square.and.pencil") }
-            PeakingPane(center: model.commands).tabItem { Label("Peaking", systemImage: "scope") }
-            ClippingPane(center: model.commands).tabItem { Label("Clipping", systemImage: "circle.lefthalf.filled") }
-            SidecarsPane().tabItem { Label("Sidecars", systemImage: "doc.text") }
         }
-        .frame(width: 500)
+        .frame(width: 540)
         .scenePadding()
         .background(SettingsWindowTag(center: model.commands))
     }
@@ -52,15 +49,38 @@ private struct GeneralPane: View {
     @AppStorage("autoAdvance") private var autoAdvance = false
     @AppStorage("pairRawJpeg") private var pairRawJpeg = true
     @AppStorage("reopenLastFolder") private var reopenLastFolder = true
+    @AppStorage("sidecarNaming") private var naming = SidecarNaming.stem.rawValue
 
     var body: some View {
         Form {
-            Toggle("Reopen the last folder at launch", isOn: $reopenLastFolder)
-            note("Each folder remembers its photo, filter, sort and selection, and any decision that could not be saved.")
-            Toggle("Advance after rating, label or reject", isOn: $autoAdvance)
-            note("Hold ⇧ with a key to apply it and stay on the photo. To switch this on and off, use \(center.keyPhrase("cull.autoAdvance", menu: "Auto-Advance After Rating in the Photo menu")).")
-            Toggle("Show a RAW and its JPEG as one photo", isOn: $pairRawJpeg)
-            note("A rating goes to both files. Switching this changes the open folder at once.")
+            Section("Workflow") {
+                Toggle(isOn: $reopenLastFolder) {
+                    Text("Reopen the last folder at launch")
+                    Text("Each folder remembers its photo, filter, sort and selection, and any decision that could not be saved.")
+                }
+                Toggle(isOn: $autoAdvance) {
+                    Text("Advance after rating, label or reject")
+                    Text("Hold ⇧ with a key to apply it and stay on the photo. To switch this on and off, use \(center.keyPhrase("cull.autoAdvance", menu: "Auto-Advance After Rating in the Photo menu")).")
+                }
+                Toggle(isOn: $pairRawJpeg) {
+                    Text("Show a RAW and its JPEG as one photo")
+                    Text("A rating goes to both files. Switching this changes the open folder at once.")
+                }
+            }
+            Section {
+                Picker("Sidecar name", selection: $naming) {
+                    Text("name.xmp  (Lightroom, FastRawViewer)").tag(SidecarNaming.stem.rawValue)
+                    Text("name.ext.xmp  (darktable style)").tag(SidecarNaming.fullName.rawValue)
+                }
+                .pickerStyle(.radioGroup)
+            } header: {
+                Text("Sidecars")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    footerNote("Set RawTherapee's “XMP sidecar style” to match: Adobe for name.xmp, darktable for name.ext.xmp.")
+                    footerNote("Sidecars that already exist are not renamed. New ones use this style, and a photo that only has the other style keeps using that file; the inspector shows which one.")
+                }
+            }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
@@ -76,16 +96,94 @@ private struct RawPane: View {
 
     var body: some View {
         Form {
-            Picker("RAW decode", selection: $rawMode) {
-                ForEach(RawMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            Section {
+                Picker("RAW decode", selection: $rawMode) {
+                    ForEach(RawMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                }
+            } footer: {
+                footerNote("Never shows previews only. On demand decodes when you use \(center.keyPhrase("zoom.raw", menu: "Develop RAW in the View menu")). Always decodes every RAW. To switch to Always until you quit, use \(center.keyPhrase("zoom.rawAlways", menu: "Always Develop RAW in the View menu")).")
             }
-            note("Never shows previews only. On demand decodes when you use \(center.keyPhrase("zoom.raw", menu: "Develop RAW in the View menu")). Always decodes every RAW. To switch to Always until you quit, use \(center.keyPhrase("zoom.rawAlways", menu: "Always Develop RAW in the View menu")).")
-            Toggle("Automatic RAW at 1:1", isOn: $rawAutoActual)
+            Section {
+                Toggle(isOn: $rawAutoActual) {
+                    Text("Automatic RAW at 1:1")
+                    Text("In On demand mode, 1:1 decodes the RAW when the preview has fewer pixels than the sensor.")
+                }
                 .disabled(rawMode == RawMode.never.rawValue)
-            note("In On demand mode, 1:1 decodes the RAW when the preview has fewer pixels than the sensor.")
-            Toggle("Lens correction for RAW", isOn: $lensCorrection)
+                Toggle(isOn: $lensCorrection) {
+                    Text("Lens correction for RAW")
+                    Text("Applies only to cameras that the system decoder supports. Other cameras are not changed. Use \(center.keyPhrase("zoom.lensCorrection", menu: "Lens Correction in the View menu")).")
+                }
                 .disabled(rawMode == RawMode.never.rawValue)
-            note("Applies only to cameras that the system decoder supports. Other cameras are not changed. Use \(center.keyPhrase("zoom.lensCorrection", menu: "Lens Correction in the View menu")).")
+            }
+        }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+        .scrollDisabled(true)
+    }
+}
+
+/// Settings → Analysis (V-06, V-07): focus peaking and clipping overlays in one pane.
+private struct AnalysisPane: View {
+    let center: CommandCenter
+    @AppStorage(PeakingSettings.modeKey) private var mode = PeakingMode.edges.rawValue
+    @AppStorage(PeakingSettings.redKey) private var red = Double(PeakingStyle.defaultColor.x)
+    @AppStorage(PeakingSettings.greenKey) private var green = Double(PeakingStyle.defaultColor.y)
+    @AppStorage(PeakingSettings.blueKey) private var blue = Double(PeakingStyle.defaultColor.z)
+    @AppStorage(PeakingSettings.sensitivityKey) private var sensitivity = PeakingStyle.defaultSensitivity
+    @AppStorage(ClippingSettings.highlightKey) private var highlight = ClippingThresholds.defaultHighlight
+    @AppStorage(ClippingSettings.shadowKey) private var shadow = ClippingThresholds.defaultShadow
+    @AppStorage(ClippingSettings.patternKey) private var pattern = false
+
+    private var color: Binding<Color> {
+        Binding(get: { Color(.sRGB, red: red, green: green, blue: blue) },
+                set: { new in
+                    guard let converted = NSColor(new).usingColorSpace(.sRGB) else { return }
+                    (red, green, blue) = (Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent))
+                })
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Mode", selection: $mode) {
+                    ForEach(PeakingMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.radioGroup)
+                ColorPicker("Color", selection: color, supportsOpacity: false)
+                LabeledContent("Sensitivity") {
+                    Slider(value: $sensitivity, in: 0...1) {
+                        Text("Sensitivity")
+                    } minimumValueLabel: {
+                        Text("Strict")
+                    } maximumValueLabel: {
+                        Text("Loose")
+                    }
+                    .accessibilityValue("\(Int((sensitivity * 100).rounded())) percent")
+                }
+                Button("Reset Peaking to Defaults") { PeakingSettings.reset() }
+            } header: {
+                Text("Focus peaking")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    footerNote("Edges marks the outlines of what is sharp. Fine detail marks small detail and texture, and shows more noise. To switch between them in Loupe, use \(center.keyPhrase("overlay.peakingMode", menu: "Peaking Mode in the View menu")).")
+                    footerNote("Strict marks only the strongest edges. Loose marks faint ones too. Magenta is rare in photos, so it stands out.")
+                }
+            }
+
+            Section {
+                Stepper(value: $highlight, in: ClippingThresholds.highlightRange) {
+                    LabeledContent("Highlights from", value: "\(highlight)%")
+                }
+                Stepper(value: $shadow, in: ClippingThresholds.shadowRange) {
+                    LabeledContent("Shadows up to", value: "\(shadow)%")
+                }
+                Toggle("Stripes instead of solid color", isOn: $pattern)
+                Button("Reset Clipping to Defaults") { ClippingSettings.reset() }
+            } header: {
+                Text("Highlight and shadow clipping")
+            } footer: {
+                footerNote("\(center.keyPhrase("overlay.highlights", menu: "Highlight Clipping in the View menu").sentenceCased) marks highlights in red and \(center.keyPhrase("overlay.shadows", menu: "Shadow Clipping in the View menu")) marks shadows in blue. A highlight has any channel at or above its threshold; a shadow has all channels at or below. To open the same values in Loupe, use \(center.keyPhrase("overlay.clippingThresholds", menu: "Clipping Thresholds in the View menu")).")
+            }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
@@ -141,7 +239,7 @@ private struct MemoryPane: View {
 
     var body: some View {
         Form {
-            Section("Frame cache") {
+            Section {
                 Picker("Size", selection: isBudgetAutomatic) {
                     Text("Automatic").tag(true)
                     Text("Custom").tag(false)
@@ -168,9 +266,13 @@ private struct MemoryPane: View {
                         }
                     }
                 }
-                note("Memory for decoded frames. Automatic is 2 GB, or a quarter of the RAM when that is less.")
+            } header: {
+                Text("Frame cache")
+            } footer: {
+                footerNote("Memory for decoded frames. Automatic is 2 GB, or a quarter of the RAM when that is less.")
             }
-            Section("Cached RAW frames") {
+
+            Section {
                 Picker("Number", selection: isCountAutomatic) {
                     Text("Automatic").tag(true)
                     Text("Custom").tag(false)
@@ -198,9 +300,13 @@ private struct MemoryPane: View {
                         }
                     }
                 }
-                note("The frame cache size is the higher limit. If the frames do not fit in it, the oldest ones go first.")
+            } header: {
+                Text("Cached RAW frames")
+            } footer: {
+                footerNote("The frame cache size is the higher limit. If the frames do not fit in it, the oldest ones go first.")
             }
-            Section("Thumbnail cache") {
+
+            Section {
                 LabeledContent("On disk") {
                     HStack {
                         Text(thumbnailBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
@@ -210,7 +316,10 @@ private struct MemoryPane: View {
                             .disabled(thumbnailBytes == 0)
                     }
                 }
-                note("Small pictures kept so the grid opens fast, up to 2 GB. Clearing removes only these; they are made again as you browse. Your photos, decisions and recent folders stay.")
+            } header: {
+                Text("Thumbnail cache")
+            } footer: {
+                footerNote("Small pictures kept so the grid opens fast, up to 2 GB. Clearing removes only these; they are made again as you browse. Your photos, decisions and recent folders stay.")
             }
         }
         .formStyle(.grouped)
@@ -247,105 +356,8 @@ private struct MemoryPane: View {
     }
 }
 
-private func note(_ text: String) -> some View {
+private func footerNote(_ text: String) -> some View {
     Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-}
-
-private struct SidecarsPane: View {
-    @AppStorage("sidecarNaming") private var naming = SidecarNaming.stem.rawValue
-
-    var body: some View {
-        Form {
-            Picker("Sidecar name", selection: $naming) {
-                Text("name.xmp  (Lightroom, FastRawViewer)").tag(SidecarNaming.stem.rawValue)
-                Text("name.ext.xmp  (darktable style)").tag(SidecarNaming.fullName.rawValue)
-            }
-            .pickerStyle(.radioGroup)
-            Text("Set RawTherapee's “XMP sidecar style” to match: Adobe for name.xmp, darktable for name.ext.xmp.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Sidecars that already exist are not renamed. New ones use this style, and a photo that only has the other style keeps using that file; the inspector shows which one.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-        .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
-        .scrollDisabled(true)
-    }
-}
-
-/// Settings → Peaking (V-06): how the focus-peaking overlay looks.
-private struct PeakingPane: View {
-    let center: CommandCenter
-    @AppStorage(PeakingSettings.modeKey) private var mode = PeakingMode.edges.rawValue
-    @AppStorage(PeakingSettings.redKey) private var red = Double(PeakingStyle.defaultColor.x)
-    @AppStorage(PeakingSettings.greenKey) private var green = Double(PeakingStyle.defaultColor.y)
-    @AppStorage(PeakingSettings.blueKey) private var blue = Double(PeakingStyle.defaultColor.z)
-    @AppStorage(PeakingSettings.sensitivityKey) private var sensitivity = PeakingStyle.defaultSensitivity
-
-    private var color: Binding<Color> {
-        Binding(get: { Color(.sRGB, red: red, green: green, blue: blue) },
-                set: { new in
-                    guard let converted = NSColor(new).usingColorSpace(.sRGB) else { return }
-                    (red, green, blue) = (Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent))
-                })
-    }
-
-    var body: some View {
-        Form {
-            Section("Focus peaking") {
-                Picker("Mode", selection: $mode) {
-                    ForEach(PeakingMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                }
-                .pickerStyle(.radioGroup)
-                Text("Edges marks the outlines of what is sharp. Fine detail marks small detail and texture, and shows more noise. To switch between them in Loupe, use \(center.keyPhrase("overlay.peakingMode", menu: "Peaking Mode in the View menu")).")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                ColorPicker("Color", selection: color, supportsOpacity: false)
-                LabeledContent("Sensitivity") {
-                    Slider(value: $sensitivity, in: 0...1) {
-                        Text("Sensitivity")
-                    } minimumValueLabel: {
-                        Text("Strict")
-                    } maximumValueLabel: {
-                        Text("Loose")
-                    }
-                    .accessibilityValue("\(Int((sensitivity * 100).rounded())) percent")
-                }
-                Text("Strict marks only the strongest edges. Loose marks faint ones too. Magenta is rare in photos, so it stands out.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("Reset to Defaults") { PeakingSettings.reset() }
-            }
-        }
-        .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
-        .scrollDisabled(true)
-    }
-}
-
-/// Settings → Clipping: the thresholds behind the H and S overlays.
-private struct ClippingPane: View {
-    let center: CommandCenter
-    @AppStorage(ClippingSettings.highlightKey) private var highlight = ClippingThresholds.defaultHighlight
-    @AppStorage(ClippingSettings.shadowKey) private var shadow = ClippingThresholds.defaultShadow
-    @AppStorage(ClippingSettings.patternKey) private var pattern = false
-
-    var body: some View {
-        Form {
-            Section("Highlight and shadow clipping") {
-                Stepper(value: $highlight, in: ClippingThresholds.highlightRange) {
-                    LabeledContent("Highlights from", value: "\(highlight)%")
-                }
-                Stepper(value: $shadow, in: ClippingThresholds.shadowRange) {
-                    LabeledContent("Shadows up to", value: "\(shadow)%")
-                }
-                Toggle("Stripes instead of solid color", isOn: $pattern)
-                Text("\(center.keyPhrase("overlay.highlights", menu: "Highlight Clipping in the View menu").sentenceCased) marks highlights in red and \(center.keyPhrase("overlay.shadows", menu: "Shadow Clipping in the View menu")) marks shadows in blue. A highlight has any channel at or above its threshold; a shadow has all channels at or below. To open the same values in Loupe, use \(center.keyPhrase("overlay.clippingThresholds", menu: "Clipping Thresholds in the View menu")).")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("Reset to Defaults") { ClippingSettings.reset() }
-            }
-        }
-        .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
-        .scrollDisabled(true)
-    }
 }
 
 /// Settings → Editors (V-12): the apps `⌘E` can open photos in. Missing ones stay listed and cannot be the default.
@@ -354,34 +366,63 @@ private struct EditorsPane: View {
     let center: CommandCenter
 
     var body: some View {
-        let defaultID = store.defaultEditor?.id
+        let installedEditors = store.editors.filter { store.isInstalled($0) }
         Form {
-            ForEach(store.editors) { editor in
-                let installed = store.isInstalled(editor)
-                HStack {
-                    Button {
-                        store.setDefault(editor.id)
-                    } label: {
-                        Image(systemName: editor.id == defaultID ? "largecircle.fill.circle" : "circle")
+            Section {
+                if installedEditors.isEmpty {
+                    Picker("Default editor", selection: .constant("")) {
+                        Text("None installed").tag("")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!installed)
-                    .accessibilityLabel("\(editor.name) is the default editor")
-                    .accessibilityValue(editor.id == defaultID ? "on" : "off")
-                    Text(editor.name)
-                    Spacer()
-                    if !installed { Text("Not installed").foregroundStyle(.secondary) }
-                    if !editor.isPreset {
-                        Button("Remove") { store.remove(editor.id) }
-                            .accessibilityLabel("Remove \(editor.name)")
+                    .disabled(true)
+                } else {
+                    Picker("Default editor", selection: Binding(
+                        get: { store.defaultEditor?.id ?? "" },
+                        set: { store.setDefault($0.isEmpty ? nil : $0) })) {
+                        ForEach(installedEditors) { editor in
+                            Text(editor.name).tag(editor.id)
+                        }
                     }
                 }
-                .opacity(installed ? 1 : 0.6)
             }
-            Button("Add Editor…") { addEditor() }
-            Text("\(center.keyPhrase("file.edit", menu: "Edit in External Editor in the Photo menu").sentenceCased) opens the selected photos in the default editor. \(center.keyPhrase("file.editIn", menu: "Edit In in the Photo menu").sentenceCased) asks which one. A RAW with its JPEG opens as the RAW. Oxys writes the newest ratings to the sidecars first. Lightroom Classic may only start, or ask to import, instead of opening the files.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
+            Section {
+                ForEach(store.editors) { editor in
+                    let appURL = store.appURL(for: editor)
+                    let installed = appURL != nil
+                    HStack(spacing: 8) {
+                        if let appURL {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+                                .resizable()
+                                .frame(width: 18, height: 18)
+                        } else {
+                            Image(systemName: "app.dashed")
+                                .frame(width: 18, height: 18)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(editor.name)
+                        Spacer()
+                        if !installed {
+                            Text("Not Installed")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        if !editor.isPreset {
+                            Button("Remove") { store.remove(editor.id) }
+                                .accessibilityLabel("Remove \(editor.name)")
+                        }
+                    }
+                    .opacity(installed ? 1 : 0.6)
+                }
+                Button("Add Editor…") { addEditor() }
+            } header: {
+                Text("Configured editors")
+            } footer: {
+                footerNote("\(center.keyPhrase("file.edit", menu: "Edit in External Editor in the Photo menu").sentenceCased) opens the selected photos in the default editor. \(center.keyPhrase("file.editIn", menu: "Edit In in the Photo menu").sentenceCased) asks which one. A RAW with its JPEG opens as the RAW. Oxys writes the newest ratings to the sidecars first. Lightroom Classic may only start, or ask to import, instead of opening the files.")
+            }
         }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+        .scrollDisabled(true)
     }
 
     private func addEditor() {

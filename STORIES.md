@@ -145,6 +145,7 @@ Every module except `App` is a local Swift package, so it can be tested without 
 | V-34 | Trackpad swipe and pinch navigation (I18) | M-12, M-15 | done |
 | V-35 | HIG window chrome, empty states, and quit alert | M-01, M-11, M-13 | done |
 | V-36 | HIG menu bar naming, submenus, Command Bar `?` alias, and context menu Share | M-05, M-23, D-10, V-32 | done |
+| V-37 | HIG Settings tabs, grouped forms, and native default-editor picker | M-22, V-06, V-07, V-12 | done |
 
 ### Dependency map (foundations and MVP)
 
@@ -3328,6 +3329,20 @@ Collected from real culling sessions (Tier 1).
 **Acceptance criteria**
 - [x] `CommandsTests` unit tests and seeded `MenuNodesPropertyTests` pass.
 - [x] `make build` succeeds with zero warnings and `make keys-selftest` passes (`done failures=0`).
+
+### V-37 · HIG Settings tabs, grouped forms, and native default-editor picker
+
+**Depends on:** M-22, V-06, V-07, V-12
+
+> As a user opening Settings (`⌘,`), I want a clean 6-tab Settings window with consistent grouped forms, section footers, and native macOS controls.
+
+**Scope**
+- Consolidate the 8 Settings tabs into 6 (`General`, `Keys`, `RAW`, `Analysis`, `Memory`, `Editors`) at `540 pt` width by folding `Sidecars` into `General` and combining `Peaking` and `Clipping` into `Analysis`.
+- Use `.formStyle(.grouped)` consistently across every pane (including `EditorsPane`), move explanatory notes out of form rows into `Section` `footer:`s or two-`Text` `Toggle` labels, and replace fake `Image` radio buttons in `EditorsPane` with a native `Picker("Default editor", ...)` plus app icons.
+
+**Acceptance criteria**
+- [x] All 6 Settings tabs build cleanly with `.formStyle(.grouped)` and no deprecated/custom radio button hacks.
+- [x] `make build` succeeds with zero warnings and `make keys-selftest` passes with the Settings window.
 
 ---
 
