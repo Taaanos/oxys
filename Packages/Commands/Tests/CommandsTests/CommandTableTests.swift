@@ -392,14 +392,15 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(sections.first { $0.group == .cull }?.entries.first { $0.id == "cull.reject" }?.shortcuts == [Shortcut(.position(.x))])
 }
 
-@Test func theCommandBarKeyIsCommandK() {
+@Test func theCommandBarKeyIsCommandKAndQuestionMark() {
     var router = KeyRouter(keymap: resolve(nil).keymap)
     let k = PhysicalKey.k.rawValue
     let result = router.handle(KeyInput(keyCode: k, modifiers: [.command], timestamp: 0), mode: .grid, focus: .canvas)
     #expect(result.actions == [.perform("help.cheatsheet")])
     let slash = PhysicalKey.slash.rawValue
     let question = router.handle(KeyInput(keyCode: slash, modifiers: [.shift], timestamp: 1, character: "?"), mode: .grid, focus: .canvas)
-    #expect(question.actions.isEmpty)
+    #expect(question.actions == [.perform("help.cheatsheet")])
+    #expect(CommandTable.standard["help.cheatsheet"]?.title == "Command Bar…")
 }
 
 @MainActor @Test func commandBarSearchRanksMatchesAndEnabledFirst() {
@@ -516,5 +517,49 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
 @Test func ratingItemsCarryNoSymbol() {
     for command in CommandTable.standard.commands where command.id.rawValue.hasPrefix("cull.rate.") {
         #expect(command.symbol == nil)
+    }
+}
+
+@Test func menuNodesGroupsConsecutiveSubmenuItemsAndSplitsToggleChoicesFromActions() {
+    let viewGroups = CommandTable.standard.menuNodes(in: .view)
+    let nodes = viewGroups.flatMap { $0 }
+    let peakingSubmenu = nodes.compactMap { node -> [[Command]]? in
+        if case .submenu(let title, let groups) = node, title == "Peaking Mode" { return groups }
+        return nil
+    }.first
+    #expect(peakingSubmenu?.map { $0.map(\.id.rawValue) } == [
+        ["overlay.peakingEdges", "overlay.peakingDetail"],
+        ["overlay.peakingMode"],
+    ])
+    let infoSubmenu = nodes.compactMap { node -> [[Command]]? in
+        if case .submenu(let title, let groups) = node, title == "Info Overlay" { return groups }
+        return nil
+    }.first
+    #expect(infoSubmenu?.map { $0.map(\.id.rawValue) } == [
+        ["info.level.off", "info.level.name", "info.level.exif"],
+        ["info.cycle"],
+    ])
+}
+
+@Test func panelVisibilityCommandsAreStatelessActionsWithoutToggleKind() {
+    let stateless: [CommandID] = [
+        "filter.bar", "info.decision", "info.truthBadge", "info.histogram", "info.inspector", "view.filmstrip",
+    ]
+    for id in stateless {
+        #expect(CommandTable.standard[id]?.kind == .action, "\(id.rawValue) should be a stateless action")
+    }
+    let choices: [CommandID] = [
+        "overlay.peakingEdges", "overlay.peakingDetail", "info.level.off", "info.level.name", "info.level.exif",
+    ]
+    for id in choices {
+        #expect(CommandTable.standard[id]?.kind == .toggle, "\(id.rawValue) should be a toggle choice")
+    }
+}
+
+@Test func menuTitlesContainNoConversationalParentheticals() {
+    for command in CommandTable.standard.commands {
+        #expect(!command.title.contains("(off:"), "\(command.id.rawValue)")
+        #expect(!command.title.contains("(now "), "\(command.id.rawValue)")
+        #expect(!command.title.contains("(switch to"), "\(command.id.rawValue)")
     }
 }

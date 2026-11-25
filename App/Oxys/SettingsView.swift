@@ -79,7 +79,7 @@ private struct RawPane: View {
             Picker("RAW decode", selection: $rawMode) {
                 ForEach(RawMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
             }
-            note("Never shows previews only. On demand decodes when you use \(center.keyPhrase("zoom.raw", menu: "Show RAW in the View menu")). Always decodes every RAW. To switch to Always until you quit, use \(center.keyPhrase("zoom.rawAlways", menu: "Always Show RAW in the View menu")).")
+            note("Never shows previews only. On demand decodes when you use \(center.keyPhrase("zoom.raw", menu: "Develop RAW in the View menu")). Always decodes every RAW. To switch to Always until you quit, use \(center.keyPhrase("zoom.rawAlways", menu: "Always Develop RAW in the View menu")).")
             Toggle("Automatic RAW at 1:1", isOn: $rawAutoActual)
                 .disabled(rawMode == RawMode.never.rawValue)
             note("In On demand mode, 1:1 decodes the RAW when the preview has fewer pixels than the sensor.")

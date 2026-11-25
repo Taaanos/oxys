@@ -6,13 +6,16 @@ public enum AppMenu: Int, CaseIterable, Sendable, Comparable {
 }
 
 /// Where a command sits in the menu bar. Groups in one menu are separated by a divider.
+/// Commands in the same group sharing a non-nil `submenu` title coalesce into a submenu.
 public struct MenuPlacement: Sendable, Hashable {
     public var menu: AppMenu
     public var group: Int
+    public var submenu: String?
 
-    public init(_ menu: AppMenu, group: Int = 0) {
+    public init(_ menu: AppMenu, group: Int = 0, submenu: String? = nil) {
         self.menu = menu
         self.group = group
+        self.submenu = submenu
     }
 }
 
@@ -70,7 +73,7 @@ public struct Shortcut: Sendable, Hashable {
 
 /// One entry of the command table. The menu item, the cheat sheet, the key binding and Help search all
 /// come from this value; the handler is registered by the app.
-public struct Command: Sendable, Identifiable {
+public struct Command: Sendable, Identifiable, Equatable {
     public let id: CommandID
     public var title: String
     /// Nil for a command that is not in the menu bar (rare; every command should be).

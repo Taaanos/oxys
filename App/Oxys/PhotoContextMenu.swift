@@ -6,7 +6,7 @@ import Library
 @MainActor
 final class PhotoContextMenu: NSObject {
     private unowned let model: AppModel
-    private var airDropURLs: [URL] = []
+    private var sharePicker: NSSharingServicePicker?
 
     init(model: AppModel) {
         self.model = model
@@ -38,6 +38,7 @@ final class PhotoContextMenu: NSObject {
         rateMenu.addItem(.separator())
         rateMenu.addItem(commandItem("cull.rate.0"))
         let rateRoot = NSMenuItem(title: "Rate", action: nil, keyEquivalent: "")
+        rateRoot.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
         rateRoot.submenu = rateMenu
         menu.addItem(rateRoot)
 
@@ -49,6 +50,7 @@ final class PhotoContextMenu: NSObject {
             labelMenu.addItem(commandItem(id))
         }
         let labelRoot = NSMenuItem(title: "Label", action: nil, keyEquivalent: "")
+        labelRoot.image = NSImage(systemSymbolName: "tag", accessibilityDescription: nil)
         labelRoot.submenu = labelMenu
         menu.addItem(labelRoot)
 
@@ -57,15 +59,21 @@ final class PhotoContextMenu: NSObject {
         menu.addItem(commandItem("file.copyPath"))
 
         let targets = model.folder.cullTargets
-        airDropURLs = targets
-        let airDropItem = NSMenuItem(title: "Share via AirDrop…", action: #selector(shareViaAirDrop(_:)), keyEquivalent: "")
-        airDropItem.target = self
-        if let service = NSSharingService(named: .sendViaAirDrop) {
-            airDropItem.isEnabled = !targets.isEmpty && service.canPerform(withItems: targets)
+        if targets.isEmpty {
+            sharePicker = nil
+            let shareItem = NSMenuItem(title: "Share", action: nil, keyEquivalent: "")
+            shareItem.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
+            shareItem.isEnabled = false
+            menu.addItem(shareItem)
         } else {
-            airDropItem.isEnabled = false
+            let picker = NSSharingServicePicker(items: targets)
+            sharePicker = picker
+            let shareItem = picker.standardShareMenuItem
+            if shareItem.image == nil {
+                shareItem.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
+            }
+            menu.addItem(shareItem)
         }
-        menu.addItem(airDropItem)
 
         menu.addItem(.separator())
         menu.addItem(commandItem("file.edit"))
@@ -79,6 +87,7 @@ final class PhotoContextMenu: NSObject {
             editInMenu.addItem(item)
         }
         let editInRoot = NSMenuItem(title: "Edit In", action: nil, keyEquivalent: "")
+        editInRoot.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
         editInRoot.submenu = editInMenu
         editInRoot.isEnabled = !targets.isEmpty
         menu.addItem(editInRoot)
@@ -96,6 +105,9 @@ final class PhotoContextMenu: NSObject {
         let item = NSMenuItem(title: center.title(for: cmd), action: #selector(runCommand(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = id
+        if let symbol = cmd.symbol {
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        }
         item.isEnabled = center.isEnabled(cmd)
         if center.isOn(cmd) { item.state = NSControl.StateValue.on }
         return item
@@ -104,12 +116,6 @@ final class PhotoContextMenu: NSObject {
     @objc private func runCommand(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? CommandID else { return }
         model.commands.perform(id)
-    }
-
-    @objc private func shareViaAirDrop(_ sender: NSMenuItem) {
-        let urls = airDropURLs
-        guard !urls.isEmpty, let service = NSSharingService(named: .sendViaAirDrop) else { return }
-        service.perform(withItems: urls)
     }
 
     @objc private func openInEditor(_ sender: NSMenuItem) {

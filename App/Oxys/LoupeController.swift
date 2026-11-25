@@ -139,6 +139,11 @@ final class LoupeController {
         announce(infoLevel.spoken)
     }
 
+    func setInfoLevel(_ level: InfoLevel) {
+        infoLevel = level
+        announce(level.spoken)
+    }
+
     /// `⇧I`, independent of the level: `I` never shows or hides it.
     func toggleHistogram() { showHistogram.toggle() }
     /// Label of the focused value, set by `↑`/`↓` or a click; `⌘C` copies it.
@@ -230,13 +235,18 @@ final class LoupeController {
 
     /// `⇧F`: Edges and Fine detail, and the overlay on if it was off, so the change is visible.
     func switchPeakingMode() {
+        setPeakingMode(peakingMode.other)
+    }
+
+    /// Selects a peaking mode explicitly (View > Peaking Mode submenu) and turns peaking on if off.
+    func setPeakingMode(_ mode: PeakingMode) {
         guard canPeak else { return }
         let token = Perf.begin(.peaking)
-        peakingMode = peakingMode.other
-        PeakingSettings.setMode(peakingMode)
+        peakingMode = mode
+        PeakingSettings.setMode(mode)
         peakingOn = true
         paint(token: token) { $0.setPeaking(PeakingSettings.style, token: $1) }
-        announce("Focus peaking on, \(peakingMode.title)")
+        announce("Focus peaking on, \(mode.title)")
     }
 
     private var canPeak: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && failure == nil) }

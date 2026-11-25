@@ -11,6 +11,12 @@ public struct CommandTable: Sendable {
 
     public subscript(id: CommandID) -> Command? { byID[id] }
 
+    /// A menu item or nested submenu inside a menu group.
+    public enum MenuNode: Sendable, Equatable {
+        case item(Command)
+        case submenu(title: String, groups: [[Command]])
+    }
+
     /// The menu's commands as groups (one divider between groups), in table order.
     public func groups(in menu: AppMenu) -> [[Command]] {
         let inMenu = commands.filter { $0.menu?.menu == menu }
@@ -19,13 +25,59 @@ public struct CommandTable: Sendable {
             .map(\.value)
     }
 
+    /// The menu's commands organized into top-level items and coalesced submenus.
+    /// Consecutive items in the same group sharing a non-nil `submenu` title form a `.submenu`;
+    /// inside a submenu, toggle/choice items are separated from action items by a subgroup boundary.
+    public func menuNodes(in menu: AppMenu) -> [[MenuNode]] {
+        groups(in: menu).map { group in
+            var nodes: [MenuNode] = []
+            var i = 0
+            while i < group.count {
+                if let sub = group[i].menu?.submenu {
+                    var run: [Command] = [group[i]]
+                    var j = i + 1
+                    while j < group.count, group[j].menu?.submenu == sub {
+                        run.append(group[j])
+                        j += 1
+                    }
+                    nodes.append(.submenu(title: sub, groups: Self.splitSubmenuGroups(run)))
+                    i = j
+                } else {
+                    nodes.append(.item(group[i]))
+                    i += 1
+                }
+            }
+            return nodes
+        }
+    }
+
+    private static func splitSubmenuGroups(_ commands: [Command]) -> [[Command]] {
+        var result: [[Command]] = []
+        var current: [Command] = []
+        var previousIsChoice: Bool?
+        for command in commands {
+            let isChoice = switch command.kind {
+            case .toggle, .toggleOrHold: true
+            case .action: false
+            }
+            if let prev = previousIsChoice, prev != isChoice, !current.isEmpty {
+                result.append(current)
+                current = []
+            }
+            current.append(command)
+            previousIsChoice = isChoice
+        }
+        if !current.isEmpty { result.append(current) }
+        return result
+    }
+
     /// The Default preset: every command's own keys.
     public var defaultBindings: [KeyBinding] {
         commands.flatMap { command in command.defaultKeys.flatMap(command.bindings(for:)) }
     }
 
     public static let standard = CommandTable([
-        Command("file.open", "Open Folder…", menu: .init(.file),
+        Command("file.open", "Open Folder…", menu: .init(.file), symbol: "folder",
                 keys: [Shortcut(.position(.o), [.command])]),
         // The "3 new files, reload" banner's action (M-10).
         Command("file.reload", "Reload Folder", menu: .init(.file), requires: .photos,
@@ -67,7 +119,7 @@ public struct CommandTable: Sendable {
         // Filter and sort (M-20). `\` shows the bar, `⌘L` turns filtering on and off, `⌘F` finds by filename, `⌥⌘0`–`⌥⌘5`
         // set the minimum stars, `⌥⌘6`–`⌥⌘9` toggle the red, yellow, green and blue labels, `⌥⌘X` cycles the rejects.
         Command("filter.bar", "Show Filter Bar", menu: .init(.filter, group: 0), requires: .photos,
-                kind: .toggle, symbol: "line.3.horizontal.decrease.circle", keys: [Shortcut(.position(.backslash))]),
+                symbol: "line.3.horizontal.decrease.circle", keys: [Shortcut(.position(.backslash))]),
         Command("filter.enabled", "Filter Photos", menu: .init(.filter, group: 0), requires: .photos,
                 kind: .toggle, keys: [Shortcut(.position(.l), [.command])]),
         Command("filter.find", "Find by Filename", menu: .init(.filter, group: 0), requires: .photos,
@@ -184,10 +236,10 @@ public struct CommandTable: Sendable {
 
         // Develop the RAW (V-02). `R` swaps the embedded preview for the decoded RAW in place, and back. While it
         // decodes, `R` cancels. Moving to another photo cancels it too.
-        Command("zoom.raw", "Show RAW", menu: .init(.view, group: 1), modes: loupeAndCompare, requires: .photos,
+        Command("zoom.raw", "Develop RAW", menu: .init(.view, group: 1), modes: loupeAndCompare, requires: .photos,
                 kind: .toggle, keys: [Shortcut(.position(.r))]),
         // `⇧R` (V-03): develop every RAW this session, and back to On demand. Never mode turns `R` and `⇧R` off.
-        Command("zoom.rawAlways", "Always Show RAW", menu: .init(.view, group: 1), modes: loupe, requires: .photos,
+        Command("zoom.rawAlways", "Always Develop RAW", menu: .init(.view, group: 1), modes: loupe, requires: .photos,
                 kind: .toggle, keys: [Shortcut(.position(.r), [.shift])]),
         // Lens correction (V-29). `⌥L` toggles RAW lens correction in UserDefaults and re-develops the current RAW.
         Command("zoom.lensCorrection", "Lens Correction", menu: .init(.view, group: 1), modes: loupeAndCompare, requires: .photos,
@@ -197,7 +249,11 @@ public struct CommandTable: Sendable {
         // Fine detail (and turns the overlay on if it is off). Color and sensitivity are in Settings.
         Command("overlay.peaking", "Focus Peaking", menu: .init(.view, group: 5), modes: loupeAndCompare, requires: .photos,
                 kind: .toggleOrHold, symbol: "scope", keys: [Shortcut(.position(.f))]),
-        Command("overlay.peakingMode", "Peaking Mode", menu: .init(.view, group: 5), modes: loupeAndCompare, requires: .photos,
+        Command("overlay.peakingEdges", "Edges", menu: .init(.view, group: 5, submenu: "Peaking Mode"), modes: loupeAndCompare, requires: .photos,
+                kind: .toggle),
+        Command("overlay.peakingDetail", "Fine Detail", menu: .init(.view, group: 5, submenu: "Peaking Mode"), modes: loupeAndCompare, requires: .photos,
+                kind: .toggle),
+        Command("overlay.peakingMode", "Cycle Peaking Mode", menu: .init(.view, group: 5, submenu: "Peaking Mode"), modes: loupeAndCompare, requires: .photos,
                 keys: [Shortcut(.position(.f), [.shift])]),
 
         // Clipping (V-07). `H` marks blown highlights, `S` blocked shadows; each toggles and shows only while held.
@@ -212,16 +268,22 @@ public struct CommandTable: Sendable {
         // Info on the image (M-18). `I` cycles off, filename and stars, plus EXIF; `⇧I` toggles the
         // histogram on its own; `⌥I` shows the decision and `⌥P` the RAW badge (V-24). `⌥⌘I` opens the inspector (every mode). In Loupe `↑` and `↓` walk the EXIF values (M-16), `⌘C` copies the
         // focused one (all when none is), and Show in Maps opens the GPS spot.
-        Command("info.cycle", "Cycle Info", menu: .init(.view, group: 4), modes: loupeAndCompare, requires: .photos,
+        Command("info.level.off", "Off", menu: .init(.view, group: 4, submenu: "Info Overlay"), modes: loupeAndCompare, requires: .photos,
+                kind: .toggle),
+        Command("info.level.name", "Filename and Rating", menu: .init(.view, group: 4, submenu: "Info Overlay"), modes: loupeAndCompare, requires: .photos,
+                kind: .toggle),
+        Command("info.level.exif", "Filename, Rating, and EXIF", menu: .init(.view, group: 4, submenu: "Info Overlay"), modes: loupeAndCompare, requires: .photos,
+                kind: .toggle),
+        Command("info.cycle", "Cycle Info", menu: .init(.view, group: 4, submenu: "Info Overlay"), modes: loupeAndCompare, requires: .photos,
                 keys: [Shortcut(.position(.i))]),
         Command("info.decision", "Show Decision", menu: .init(.view, group: 4), modes: loupeAndCompare, requires: .photos,
-                kind: .toggle, keys: [Shortcut(.position(.i), [.option])]),
+                keys: [Shortcut(.position(.i), [.option])]),
         Command("info.truthBadge", "Show RAW Badge", menu: .init(.view, group: 4), modes: loupeAndCompare, requires: .photos,
-                kind: .toggle, keys: [Shortcut(.position(.p), [.option])]),
+                keys: [Shortcut(.position(.p), [.option])]),
         Command("info.histogram", "Show Histogram", menu: .init(.view, group: 4), modes: loupe, requires: .photos,
-                kind: .toggle, keys: [Shortcut(.position(.i), [.shift])]),
+                keys: [Shortcut(.position(.i), [.shift])]),
         Command("info.inspector", "Show Inspector", menu: .init(.view, group: 4), requires: .photos,
-                kind: .toggle, symbol: "sidebar.trailing", keys: [Shortcut(.position(.i), [.command, .option])]),
+                symbol: "sidebar.trailing", keys: [Shortcut(.position(.i), [.command, .option])]),
         Command("info.fieldNext", "Next EXIF Value", menu: .init(.view, group: 4), modes: loupe, requires: .photos, kind: .action(.repeating),
                 keys: [Shortcut(.position(.downArrow))]),
         Command("info.fieldPrevious", "Previous EXIF Value", menu: .init(.view, group: 4), modes: loupe, requires: .photos, kind: .action(.repeating),
@@ -239,7 +301,7 @@ public struct CommandTable: Sendable {
                 keys: [Shortcut(.position(.tab))]),
         // The film strip (V-20): a row of thumbnails under the picture in Loupe, off at first launch, hidden by focus mode.
         Command("view.filmstrip", "Show Film Strip", menu: .init(.view, group: 2), modes: loupe, requires: .photos,
-                kind: .toggle, keys: [Shortcut(.position(.f), [.command, .option])]),
+                keys: [Shortcut(.position(.f), [.command, .option])]),
         Command("view.fullscreen", "Enter Full Screen", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.f), [.control, .command])]),
 
@@ -277,27 +339,27 @@ public struct CommandTable: Sendable {
 
         // Reveal (M-21): one Finder window with the selection (or the active photo) highlighted.
         Command("file.reveal", "Reveal in Finder", menu: .init(.photo, group: 4), requires: .photos,
-                keys: [Shortcut(.position(.r), [.command])]),
+                symbol: "folder", keys: [Shortcut(.position(.r), [.command])]),
         // Copy Path (V-32): `⌥⌘C` copies newline-separated POSIX paths of the selection or active photo.
         Command("file.copyPath", "Copy Path", menu: .init(.photo, group: 4), requires: .photos,
-                keys: [Shortcut(.position(.c), [.command, .option])]),
+                symbol: "doc.on.doc", keys: [Shortcut(.position(.c), [.command, .option])]),
 
         // External editors (V-12): `⌘E` opens in the default one, `⌥⌘E` picks. The "Edit In" submenu is built by the app.
         Command("file.edit", "Edit in External Editor", menu: .init(.photo, group: 4), requires: .photos,
-                keys: [Shortcut(.position(.e), [.command])]),
+                symbol: "square.and.pencil", keys: [Shortcut(.position(.e), [.command])]),
         Command("file.editIn", "Edit In…", menu: .init(.photo, group: 4), requires: .photos,
                 keys: [Shortcut(.position(.e), [.command, .option])]),
 
         // Export (V-13, V-21): `⇧⌘E` picks a folder and a format (the embedded JPEG, or the RAW developed to JPEG or HEIC)
         // and runs in the background; `⌘.` cancels it or closes its summary.
         Command("file.extract", "Export…", menu: .init(.photo, group: 4), requires: .photos,
-                keys: [Shortcut(.position(.e), [.command, .shift])]),
+                symbol: "square.and.arrow.down", keys: [Shortcut(.position(.e), [.command, .shift])]),
         Command("file.extractCancel", "Cancel or Close Export", menu: .init(.photo, group: 5),
                 keys: [Shortcut(.position(.period), [.command])]),
 
-        // The command bar (M-23): `⌘K` in every mode. Lists the mode's shortcuts and runs any enabled command.
-        Command("help.cheatsheet", "Command Bar", menu: .init(.help),
-                keys: [Shortcut(.position(.k), [.command])]),
+        // The command bar (M-23): `⌘K` (and `?` alias) in every mode. Lists the mode's shortcuts and runs any enabled command.
+        Command("help.cheatsheet", "Command Bar…", menu: .init(.help),
+                keys: [Shortcut(.position(.k), [.command]), Shortcut(.character("?"))]),
     ])
 
     private static let grid: Set<ViewMode> = [.grid]

@@ -144,6 +144,7 @@ Every module except `App` is a local Swift package, so it can be tested without 
 | V-33 | Clean color label circles respecting Differentiate Without Color (I16) | M-06, D-13 | done |
 | V-34 | Trackpad swipe and pinch navigation (I18) | M-12, M-15 | done |
 | V-35 | HIG window chrome, empty states, and quit alert | M-01, M-11, M-13 | done |
+| V-36 | HIG menu bar naming, submenus, Command Bar `?` alias, and context menu Share | M-05, M-23, D-10, V-32 | done |
 
 ### Dependency map (foundations and MVP)
 
@@ -3310,6 +3311,23 @@ Collected from real culling sessions (Tier 1).
 **Acceptance criteria**
 - [x] Opening and closing folders updates `titleVisibility` and `representedURL` without recreating SwiftUI canvas state.
 - [x] `make build` succeeds with zero warnings and `make launch-time` passes under 1,000 ms.
+
+### V-36 · HIG menu bar naming, submenus, Command Bar `?` alias, and context menu Share
+
+**Depends on:** M-05, M-23, D-10, V-32
+
+> As a photographer, I want clean menu bar titles without redundant checkmarks or status parentheticals, proper submenus for Peaking Mode and Info Overlay, `?` alongside `⌘K` for Command Bar, and standard SF Symbols and Share submenu in photo context menus.
+
+**Scope**
+- Extend `MenuPlacement` with optional `submenu` and add `CommandTable.menuNodes(in:)` so consecutive submenu items coalesce and separate toggle choices from action items with a divider.
+- Make panel visibility commands (`filter.bar`, `info.decision`, `info.truthBadge`, `info.histogram`, `info.inspector`, `view.filmstrip`) stateless `Show …` / `Hide …` actions without checkmarks, rename `zoom.raw` / `zoom.rawAlways` to `Develop RAW` / `Always Develop RAW`, remove conversational parentheticals, and add `Peaking Mode` and `Info Overlay` submenus.
+- Fix `TableItems` to read `center.title(for:)` on toggle items too.
+- Add `?` alias and ellipsis to `Command Bar…` (`help.cheatsheet`), keeping `⌘K` primary and allowing `?` typing once Command Bar search has text.
+- Add SF Symbols to file/hand-off commands and `PhotoContextMenu` roots, and replace hardcoded AirDrop with `NSSharingServicePicker.standardShareMenuItem`.
+
+**Acceptance criteria**
+- [x] `CommandsTests` unit tests and seeded `MenuNodesPropertyTests` pass.
+- [x] `make build` succeeds with zero warnings and `make keys-selftest` passes (`done failures=0`).
 
 ---
 

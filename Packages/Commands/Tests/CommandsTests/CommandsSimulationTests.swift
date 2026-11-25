@@ -360,3 +360,63 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
         #expect(focus.isVisible(.inspector, saved: saved))
     }
 }
+
+// MARK: - Suite 4: MenuNodes Property Tests
+
+@Suite struct MenuNodesPropertyTests {
+    @Test(arguments: [UInt64(0xA201), 0xA202, 0xA203, 0xA204])
+    func menuNodesPreserveOrderCountsAndSubmenuBoundaries(seed: UInt64) {
+        var rng = SeededRNG(seed: seed)
+        let submenus: [String?] = [nil, nil, "Alpha", "Beta"]
+        let kinds: [CommandKind] = [.action, .toggle, .toggleOrHold]
+
+        var commands: [Command] = []
+        for i in 0..<80 {
+            let menu = rng.pick(AppMenu.allCases)
+            let group = rng.int(in: 0...4)
+            let sub = rng.pick(submenus)
+            let kind = rng.pick(kinds)
+            commands.append(Command(CommandID(rawValue: "cmd.\(i)"), "Cmd \(i)",
+                                    menu: .init(menu, group: group, submenu: sub), kind: kind))
+        }
+        let table = CommandTable(commands)
+
+        for menu in AppMenu.allCases {
+            let flatGroups = table.groups(in: menu)
+            let nodeGroups = table.menuNodes(in: menu)
+            #expect(nodeGroups.count == flatGroups.count,
+                    "seed=\(hex(seed)) menu=\(menu): group count mismatch")
+
+            for (gIndex, (expectedGroup, nodes)) in zip(flatGroups, nodeGroups).enumerated() {
+                #expect(!nodes.isEmpty, "seed=\(hex(seed)) menu=\(menu) group=\(gIndex): empty node group")
+                var flattened: [Command] = []
+                for (nIndex, node) in nodes.enumerated() {
+                    switch node {
+                    case .item(let cmd):
+                        #expect(cmd.menu?.submenu == nil,
+                                "seed=\(hex(seed)) menu=\(menu) group=\(gIndex): top-level item has submenu")
+                        flattened.append(cmd)
+                    case .submenu(let title, let subGroups):
+                        #expect(!subGroups.isEmpty,
+                                "seed=\(hex(seed)) menu=\(menu) group=\(gIndex): empty submenu")
+                        for subGroup in subGroups {
+                            #expect(!subGroup.isEmpty,
+                                    "seed=\(hex(seed)) menu=\(menu) group=\(gIndex): empty subgroup in \(title)")
+                            for cmd in subGroup {
+                                #expect(cmd.menu?.submenu == title,
+                                        "seed=\(hex(seed)) menu=\(menu) group=\(gIndex): mismatched submenu title")
+                                flattened.append(cmd)
+                            }
+                        }
+                        if nIndex > 0, case .submenu(let prevTitle, _) = nodes[nIndex - 1] {
+                            #expect(prevTitle != title,
+                                    "seed=\(hex(seed)) menu=\(menu) group=\(gIndex): adjacent submenus with same title \(title)")
+                        }
+                    }
+                }
+                #expect(flattened == expectedGroup,
+                        "seed=\(hex(seed)) menu=\(menu) group=\(gIndex): flattened command sequence differed")
+            }
+        }
+    }
+}

@@ -40,10 +40,22 @@ private struct TableItems: View {
     let menu: AppMenu
 
     var body: some View {
-        let groups = center.table.groups(in: menu)
+        let groups = center.table.menuNodes(in: menu)
         ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
             if index > 0 { Divider() }
-            ForEach(group) { command in item(command) }
+            ForEach(Array(group.enumerated()), id: \.offset) { _, node in
+                switch node {
+                case .item(let command):
+                    item(command)
+                case .submenu(let title, let subGroups):
+                    Menu(title) {
+                        ForEach(Array(subGroups.enumerated()), id: \.offset) { subIndex, subGroup in
+                            if subIndex > 0 { Divider() }
+                            ForEach(subGroup) { command in item(command) }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -57,7 +69,7 @@ private struct TableItems: View {
                 .disabled(!enabled)
         case .toggle, .toggleOrHold:
             Toggle(isOn: Binding(get: { center.isOn(command) }, set: { _ in center.perform(command.id) })) {
-                MenuTitle(title: command.title, symbol: command.symbol)
+                MenuTitle(title: center.title(for: command), symbol: command.symbol)
             }
                 .keyboardShortcut(shortcut)
                 .disabled(!enabled)

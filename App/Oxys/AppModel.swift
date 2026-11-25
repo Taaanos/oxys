@@ -171,8 +171,12 @@ final class AppModel {
     /// `↑`/`↓` step across enabled commands; `↵` runs the selected command; typing goes to the search field.
     private func cheatSheetKey(_ input: KeyInput) -> Bool {
         if commands.keymap.command(for: input, mode: commands.mode) == "help.cheatsheet" {
-            closeCheatSheet()
-            return true
+            // `⌘K` always toggles closed; bare `?` closes when the search field is empty, otherwise types into it.
+            if !input.modifiers.isDisjoint(with: [.command, .control, .option]) || cheatSearch.isEmpty {
+                closeCheatSheet()
+                return true
+            }
+            return false
         }
         let code = input.keyCode
         switch code {
@@ -422,7 +426,8 @@ final class AppModel {
             if extract.isRunning { extract.cancel() } else { extract.dismiss() }
         }
         commands.register("help.cheatsheet") { [unowned self] _ in toggleCheatSheet() }
-        commands.register("view.filmstrip", isOn: { [unowned self] in showFilmStrip }) { [unowned self] _ in
+        commands.register("view.filmstrip",
+                          title: { [unowned self] in (commands.mode == .loupe ? filmStripVisible : showFilmStrip) ? "Hide Film Strip" : "Show Film Strip" }) { [unowned self] _ in
             panelKey(.filmStrip, saved: showFilmStrip, toggle: { setFilmStrip(!showFilmStrip) }, turnOn: { setFilmStrip(true) })
         }
         commands.keyActivity = { [unowned self] in if filmStripVisible { filmStrip.keyPressed() } }
@@ -464,18 +469,15 @@ final class AppModel {
         }
         commands.register("zoom.link", isOn: { [unowned self] in compare.linked }) { [unowned self] _ in compare.toggleLink() }
         commands.register("zoom.raw", isOn: { [unowned self] in commands.mode == .compare ? compare.anyDeveloped : loupe.developState != .preview },
-                          isAvailable: { [unowned self] in loupe.canDevelop },
-                          title: { [unowned self] in loupe.canDevelop ? "Show RAW" : "Show RAW (off: RAW decode is Never in Settings)" }) { [unowned self] _ in
+                          isAvailable: { [unowned self] in loupe.canDevelop }) { [unowned self] _ in
             if commands.mode == .compare { compare.toggleRaw() } else { loupe.toggleRaw() }
         }
         commands.register("zoom.rawAlways", isOn: { [unowned self] in loupe.rawMode == .always },
-                          isAvailable: { [unowned self] in loupe.canDevelop },
-                          title: { [unowned self] in loupe.canDevelop ? "Always Show RAW" : "Always Show RAW (off: RAW decode is Never in Settings)" }) { [unowned self] _ in
+                          isAvailable: { [unowned self] in loupe.canDevelop }) { [unowned self] _ in
             loupe.toggleAlwaysRaw()
         }
         commands.register("zoom.lensCorrection", isOn: { LoupeController.lensCorrection },
-                          isAvailable: { [unowned self] in loupe.canDevelop },
-                          title: { [unowned self] in loupe.canDevelop ? "Lens Correction" : "Lens Correction (off: RAW decode is Never in Settings)" }) { [unowned self] _ in
+                          isAvailable: { [unowned self] in loupe.canDevelop }) { [unowned self] _ in
             guard loupe.canDevelop else { return }
             let next = !LoupeController.lensCorrection
             UserDefaults.standard.set(next, forKey: "rawLensCorrection")
@@ -493,7 +495,13 @@ final class AppModel {
         commands.register("overlay.peaking", isOn: { [unowned self] in loupe.peakingOn }) { [unowned self] _ in
             loupe.togglePeaking()
         }
-        commands.register("overlay.peakingMode", title: { [unowned self] in "Peaking Mode: \(loupe.peakingMode.title) (switch to \(loupe.peakingMode.other.title))" }) { [unowned self] _ in
+        commands.register("overlay.peakingEdges", isOn: { [unowned self] in loupe.peakingOn && loupe.peakingMode == .edges }) { [unowned self] _ in
+            loupe.setPeakingMode(.edges)
+        }
+        commands.register("overlay.peakingDetail", isOn: { [unowned self] in loupe.peakingOn && loupe.peakingMode == .fineDetail }) { [unowned self] _ in
+            loupe.setPeakingMode(.fineDetail)
+        }
+        commands.register("overlay.peakingMode") { [unowned self] _ in
             loupe.switchPeakingMode()
         }
         commands.register("overlay.highlights", isOn: { [unowned self] in loupe.highlightsOn }) { [unowned self] _ in
@@ -506,20 +514,31 @@ final class AppModel {
             loupe.toggleClippingPopover()
         }
         // In focus mode `I` first shows the info alone (turning it on if it was off), then cycles as usual.
-        commands.register("info.cycle", title: { [unowned self] in "Cycle Info (now \(loupe.infoLevel.title))" }) { [unowned self] _ in
+        commands.register("info.level.off", isOn: { [unowned self] in !infoVisible }) { [unowned self] _ in
+            loupe.setInfoLevel(.off)
+        }
+        commands.register("info.level.name", isOn: { [unowned self] in infoVisible && loupe.infoLevel == .name }) { [unowned self] _ in
+            loupe.setInfoLevel(.name)
+            focus.reveal(.info)
+        }
+        commands.register("info.level.exif", isOn: { [unowned self] in infoVisible && loupe.infoLevel == .exif }) { [unowned self] _ in
+            loupe.setInfoLevel(.exif)
+            focus.reveal(.info)
+        }
+        commands.register("info.cycle") { [unowned self] _ in
             panelKey(.info, saved: loupe.showInfoStrip, toggle: { loupe.cycleInfo() }, turnOn: { loupe.cycleInfo() })
         }
-        commands.register("info.decision", isOn: { [unowned self] in loupe.showDecision }) { [unowned self] _ in
+        commands.register("info.decision", title: { [unowned self] in loupe.showDecision ? "Hide Decision" : "Show Decision" }) { [unowned self] _ in
             loupe.toggleDecision()
         }
-        commands.register("info.truthBadge", isOn: { [unowned self] in loupe.showTruthBadge }) { [unowned self] _ in
+        commands.register("info.truthBadge", title: { [unowned self] in loupe.showTruthBadge ? "Hide RAW Badge" : "Show RAW Badge" }) { [unowned self] _ in
             loupe.toggleTruthBadge()
         }
-        commands.register("info.histogram", isOn: { [unowned self] in loupe.showHistogram }) { [unowned self] _ in
+        commands.register("info.histogram", title: { [unowned self] in histogramVisible ? "Hide Histogram" : "Show Histogram" }) { [unowned self] _ in
             panelKey(.histogram, saved: loupe.showHistogram, toggle: { loupe.toggleHistogram() },
                      turnOn: { if !loupe.showHistogram { loupe.toggleHistogram() } })
         }
-        commands.register("info.inspector", isOn: { [unowned self] in showInspector }) { [unowned self] _ in
+        commands.register("info.inspector", title: { [unowned self] in inspectorVisible ? "Hide Inspector" : "Show Inspector" }) { [unowned self] _ in
             panelKey(.inspector, saved: showInspector, toggle: { setInspector(!showInspector) }, turnOn: { setInspector(true) })
         }
         commands.register("info.fieldNext", isAvailable: { [unowned self] in exifVisible && !inspectorActive }) { [unowned self] _ in
@@ -598,7 +617,7 @@ final class AppModel {
     func setFilterBar(_ on: Bool) { showFilterBar = on }
 
     private func registerFilter() {
-        commands.register("filter.bar", isOn: { [unowned self] in showFilterBar }) { [unowned self] _ in
+        commands.register("filter.bar", title: { [unowned self] in filterBarVisible ? "Hide Filter Bar" : "Show Filter Bar" }) { [unowned self] _ in
             panelKey(.filterBar, saved: showFilterBar, toggle: {
                 showFilterBar.toggle()
                 if !showFilterBar { NSApp.keyWindow?.makeFirstResponder(nil) }
