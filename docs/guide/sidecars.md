@@ -20,11 +20,11 @@ Oxys follows these rules:
 - **It never makes you wait.** The badge shows at once. The write runs in the background.
 - **It never overwrites a damaged sidecar.** Oxys keeps your choice in memory. It shows a banner and tells you in the inspector.
 
-Press `⌥⌘I` to open the inspector. It shows which sidecar a photo uses. It also shows if Oxys saved the choice. If not, the info line says "Not saved yet".
+Press `⌥⌘I` to open the inspector. It shows which sidecar a photo uses. It also shows if Oxys saved the choice. If not, the **Saved** row says "No, kept in memory".
 
 ## Sidecar names
 
-By default, the sidecar for `IMG_0042.ARW` is `IMG_0042.xmp`. Lightroom Classic and FastRawViewer use this name. Some tools, for example darktable, use `IMG_0042.ARW.xmp`. Choose the name in **Settings ▸ Sidecars**.
+By default, the sidecar for `IMG_0042.ARW` is `IMG_0042.xmp`. Lightroom Classic and FastRawViewer use this name. Some tools, for example darktable, use `IMG_0042.ARW.xmp`. Choose the name in **Settings ▸ General** (under Sidecars).
 
 - Oxys does not rename existing sidecars.
 - If a photo has a sidecar with the other name, Oxys keeps that file.
@@ -41,7 +41,7 @@ A locked SD card, a read-only network share, or a full disk can stop the save. O
 - **Retry** tries again. Oxys also tries again when you return to the app.
 - **Save Decisions To…** (`⇧⌘S`, or in the banner) writes only the sidecars to a folder you choose. Later, move them next to the photos. Keep the same names. The banner tells you where Oxys put them.
 
-> **Warning:** If you quit before Oxys saves a choice, you lose it. Solve the banner before you close the window.
+> **Note:** If you quit while decisions are unsaved, Oxys asks whether to **Save Decisions To…**, **Cancel**, or **Quit Anyway**. If you choose **Quit Anyway**, Oxys keeps those unsaved decisions with the folder's session and tries to write them again when you reopen the folder.
 
 ## Use Oxys with other programs
 

@@ -18,7 +18,7 @@ Oxys does not import photos. It does not make a catalog. It never changes your o
 10. [Problems and questions](troubleshooting.md)
 11. [Security and privacy](security.md)
 
-Press `?` in the app to see the keys for the current view. Every command is also in the menu bar. Use the Help menu search to find a command by name.
+Press `⌘K` (or `?`) in the app to open the Command Bar, see the keys for the current view, and search or run any command. Every command is also in the menu bar. Use the Help menu search to find a command by name.
 
 ## What you need
 

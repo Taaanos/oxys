@@ -3,7 +3,7 @@
 ## The keys do nothing
 
 - **A text field has focus.** Bare keys do nothing while you type. Press `Esc` to return to the photo.
-- **The key is for another view.** For example, `↑` and `↓` move rows in the Grid. In Loupe, they go through EXIF values. In Compare, they swap or advance. Press `?` to see the keys for the current view.
+- **The key is for another view.** For example, `↑` and `↓` move rows in the Grid. In Loupe, they go through EXIF values. In Compare, they swap or advance. Press `⌘K` (or `?`) to open the Command Bar and see the keys for the current view.
 - **A button has focus.** A focused button takes `Space` and `Return`. Press `Esc` to return to the photo.
 
 ## The folder shows no photos
@@ -16,7 +16,7 @@ Read the badge. If it says **Preview 1:1, not sensor pixels** or **Preview enlar
 
 ## `R` does nothing
 
-Open **Settings ▸ General ▸ RAW decode**. In Never mode, `R` and `⇧R` are off. A JPEG, HEIC, or TIFF has no RAW to decode.
+Open **Settings ▸ RAW**. In Never mode, `R` and `⇧R` are off. A JPEG, HEIC, or TIFF has no RAW to decode.
 
 ## My ratings do not show in Lightroom, RawTherapee, or ART
 
@@ -48,9 +48,6 @@ They stay where they are. A reject is a mark in the sidecar (rating -1). Oxys do
 
 These features are planned. They are **not** in the app now:
 
-- **RAW+JPEG pairs as one photo.** A RAW and a JPEG with the same name show as two photos.
-- **Auto-advance after each rating.** Hold `⇧` with a cull key.
-- **Return to your place** when you open a folder again.
 - **Burst stacks, a focus-point overlay, lights out, a 3-up or 4-up view, progress statistics, a rejects folder, and a hot folder.**
 
 ## Report a problem

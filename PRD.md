@@ -62,7 +62,7 @@ In the Note column, **LR** = same key in [Lightroom Classic](https://helpx.adobe
 - **Don't hijack macOS.** Apple says not to repurpose standard shortcuts unless the action makes no sense in the app. We override one, a text-editing action this app has no use for: ⌘E (use selection for find) becomes Edit in external editor, as in Lightroom.
 - **Physical key positions.** Bare-key shortcuts bind to key position, not character, so they still work when a non-Latin input source (Greek, Cyrillic, Japanese) is active. Acceptance test: full cull loop on at least one non-Latin layout.
 - **No function keys in defaults.** Apple reserves ⌃F1–⌃F7 for system keyboard navigation, and Mac laptops need fn for F-keys by default. FastRawViewer's F2–F8 panel toggles are therefore replaced with letter keys.
-- **Discoverable and remappable.** Every command sits in the menu bar with its key shown, is findable through Help-menu search (⌘?), and is listed in an in-app cheat sheet (?). Settings ⌘, has full remapping with conflict detection and presets: Default (Lightroom-style) and Photo Mechanic. A FastRawViewer preset was dropped on 4 Oct 2026: the Default keys already match it for the cull loop.
+- **Discoverable and remappable.** Every command sits in the menu bar with its key shown, is findable through Help-menu search (⌘?), and is listed in an in-app Command Bar (⌘K or ?). Settings ⌘, has full remapping with conflict detection and presets: Default (Lightroom-style) and Photo Mechanic. A FastRawViewer preset was dropped on 4 Oct 2026: the Default keys already match it for the cull loop.
 - **Full Keyboard Access.** Every control is reachable without a pointer, as Apple recommends.
 - **Safe.** Bare keys are ignored while a text field has focus; Esc returns focus to the image. ⌘Z undoes rating, label and flag changes, including the XMP write.
 
@@ -92,10 +92,11 @@ Checking sharpness is the reason this app exists, so zoom and RAW development ar
 | 1:1 / Fit, explicitly | `⌘1` / `⌘0` | FRV. Same result as Z but never toggles |
 | Zoom in / out | `=` / `−` in Loupe and Compare; `⌘+` / `⌘−` everywhere | FRV and LR use the ⌘ forms. In Grid the bare keys change thumbnail size. Steps: Fit, 25, 50, 1:1, 200, 400%. Pinch and `⌥` + scroll also zoom |
 | Pan when zoomed | Two-finger scroll or drag; `⌥` + arrows nudge; hold `Space` and drag | new. Bare arrows still change image, so pan never steals a cull key |
-| Keep zoom and position on the next image | On by default while zoomed; `⌥Z` toggles | new. Checks the same spot across a burst without re-zooming |
+| Sticky Zoom (keep zoom and position on the next image) | On by default while zoomed; `⌥Z` toggles | new. Checks the same spot across a burst without re-zooming |
 | Develop the RAW for this image | `R` | new (FRV uses J). Toggles between embedded JPEG and developed RAW; the embedded image stays visible while decoding, and the badge reads "Developing" then "RAW" |
 | Develop the RAW for every frame | `⇧R` | new. Session-wide Always mode; press again to return to On demand. Neighbors decode in the background |
 | Automatic RAW at 1:1 | Setting, on by default (On demand mode) | Zooming to 1:1 develops the RAW when the preview is smaller than the screen needs |
+| Toggle RAW lens correction | `⌥L` | Applies only to cameras supported by the system decoder |
 
 ### View and analysis
 
@@ -117,7 +118,7 @@ Checking sharpness is the reason this app exists, so zoom and RAW development ar
 | Show / hide the decision (stars, label, reject) | `⌥I` | new. Stays visible by default and through focus mode |
 | Show / hide the RAW badge | `⌥P` | new. Stays visible by default and through focus mode |
 | Full screen | `⌃⌘F` | HIG. Bare F is taken by peaking |
-| Shortcut cheat sheet | `?` | new. Shows keys for the current mode |
+| Command Bar (search commands & shortcuts) | `⌘K` or `?` | Lists keys for the current mode and runs any enabled command |
 
 ### Compare (2-up)
 
@@ -147,18 +148,19 @@ Model taken from Lightroom: a left "select" (the keeper) and a right "candidate"
 | Show images with at least N stars | `⌥⌘1`–`⌥⌘5`, `⌥⌘0` clears | new |
 | Find by filename | `⌘F` | HIG |
 | Reveal selection in Finder | `⌘R` | new. FRV uses ⌘F, which macOS reserves for Find |
+| Copy file path | `⌥⌘C` | Copies newline-separated paths of the selection or active photo |
 | Edit in default external editor | `⌘E` | LR (Edit in Photoshop) |
 | Edit in… (choose program) | `⌥⌘E` | new |
-| Extract embedded JPEGs from selection | `⇧⌘E` | new |
+| Export selection (embedded JPEG, developed JPEG, or developed HEIC) | `⇧⌘E` | new |
 | Open folder / Settings / Help | `⌘O` / `⌘,` / `⌘?` | HIG |
 
 ### Requirements
 
 - Rating, label or flag key press shows on screen within one frame; the XMP write is asynchronous and never blocks the next key press. A write failure (read-only volume) shows a non-modal banner.
-- Every command in this section exists as a menu item; menu and cheat sheet are generated from one command table, so they cannot drift.
+- Every command in this section exists as a menu item; menu and Command Bar are generated from one command table, so they cannot drift.
 - The keymap is data (a per-user file), so presets and remapping need no code changes.
 
-The four key choices left open earlier are settled: Lightroom-style default preset, Purple menu-only until remapped, bare `F` for focus peaking, and `⇥` switching the active side in Compare. Pick and Unflag were dropped, so `X` is the only flag.
+The four key choices left open earlier are settled: Lightroom-style default preset, Purple menu-only until remapped, bare `F` for focus peaking, and `⌥⇥` switching the active side in Compare (`⇥` is Focus Mode everywhere). Pick and Unflag were dropped, so `X` is the only flag.
 
 ## Platform and technical constraints
 
@@ -316,9 +318,9 @@ The interface is a quiet dark frame around the photograph; everything else is on
 | --- | --- | --- | --- |
 | Grid | Overview, filtering, selection | Thumbnails with star, label and flag badges; filter bar on `\` key | `←↑→↓` move, `−`/`=` thumbnail size, Return or Space opens Loupe |
 | Loupe | Judge one frame | Image at fit or 1:1, overlays (peaking, clipping), info strip with filename, stars, label and "Preview 1616 px" or "RAW" | `Z`, `F`, `H`, `S`, `I`, `R`; cull keys act on this frame |
-| Compare | Choose between two frames | Two panes, a ring on the active side, linked zoom, differing EXIF values highlighted | `⇥` switches side, `↓` swaps, `Z` and `⇧Z` link zoom |
+| Compare | Choose between two frames | Two panes, a ring on the active side, linked zoom, differing EXIF values highlighted | `⌥⇥` switches side, `↓` swaps, `Z` and `⇧Z` link zoom |
 | Inspector | Facts about the current frame | Histogram, EXIF, sidecar state (what is saved, where) | `⌥⌘I` toggles; every field selectable and copyable |
-| Settings | Rarely changed choices | General (RAW decode mode, auto-advance), Keys (remapping, presets), Analysis (peaking color and sensitivity, clipping %), Editors, Sidecars (naming, RawTherapee hint) | `⌘,` |
+| Settings | Rarely changed choices | General (reopen last folder, auto-advance, RAW+JPEG pairing, sidecar naming), Keys (remapping, presets), RAW (decode mode, auto RAW at 1:1, lens correction), Analysis (peaking, clipping), Memory (frame cache, RAW cache, thumbnail cache), Editors | `⌘,` |
 | Empty state | First launch | One line and a drop target: "Drop a folder or press ⌘O" | `⌘O` |
 
 A diagram of how the three modes connect follows below.
@@ -333,7 +335,7 @@ flowchart LR
     Compare -->|"G or Esc"| Grid
 ```
 
-In every mode: cull keys `0` to `9` and `X` (`⇧` adds advance), `Z` 1:1, `R` RAW, `⌘Z` undo, `⌘R` Reveal, `⌘E` Edit, `?` cheat sheet.
+In every mode: cull keys `0` to `9` and `X` (`⇧` adds advance), `Z` 1:1, `R` RAW, `⌘Z` undo, `⌘R` Reveal, `⌘E` Edit, `⌘K` (or `?`) Command Bar.
 
 Grid, Loupe and Compare each reach the other two with a single key, and the cull keys work in all three, so a decision never needs a mode switch.
 

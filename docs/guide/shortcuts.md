@@ -1,12 +1,12 @@
 # Keyboard shortcuts
 
-Press `?` in the app to see the keys for the current view.
+Press `⌘K` (or `?`) in the app to open the Command Bar, see the keys for the current view, and search or run any enabled command.
 
-This page lists the Default keys. You can change any key, or use the Photo Mechanic key set, in Settings > Keys. The `?` list and the menus always show your keys. See [Settings](settings.md#keys).
+This page lists the Default keys. You can change any key, or use the Photo Mechanic key set, in Settings ▸ Keys. The Command Bar and the menus always show your keys. See [Settings](settings.md#keys).
 
 - Bare keys use key position. They work with any input source.
 - Bare keys do nothing while you type in a text field.
-- `⇧` and a cull key: apply the choice and go to the next photo.
+- `⇧` and a cull key: apply the choice and go to the next photo (or stay on the photo when Auto-Advance is on).
 
 ## Move
 
@@ -19,8 +19,9 @@ This page lists the Default keys. You can change any key, or use the Photo Mecha
 | `E`, `Return`, `Space` | Open in Loupe | Grid, Compare |
 | `C` | Compare | Grid, Loupe |
 | `-` `=` | Smaller, larger thumbnails | Grid |
-| `⇥` | Hide or show toolbar and panels | Grid, Loupe |
-| `⌥⌘T` | Hide or show toolbar and panels | All |
+| `⇥` | Focus mode (hide or show panels except RAW badge and decision) | All |
+| `⌥⌘T` | Hide or show toolbar | All |
+| `⌥⌘F` | Show or hide film strip | Loupe |
 
 ## Cull
 
@@ -32,6 +33,7 @@ This page lists the Default keys. You can change any key, or use the Photo Mecha
 | `X` | Reject (press again to clear) |
 | `6` `7` `8` `9` | Red, yellow, green, blue label (press again to clear) |
 | `⇧` + any of the above | Apply and advance |
+| `A` | Auto-advance after rating on or off |
 | `⌘Z` `⇧⌘Z` | Undo, redo |
 
 ## Zoom and RAW
@@ -45,10 +47,11 @@ This page lists the Default keys. You can change any key, or use the Photo Mecha
 | `⌘+` `⌘-` | Zoom in, out | Loupe, Compare (in Grid, thumbnail size) |
 | `⌥` + arrows | Pan a quarter view | Loupe, Compare |
 | `⌥⇧` + arrows | Pan a full view | Loupe, Compare |
-| `⌥Z` | Keep zoom between photos | Loupe |
+| `⌥Z` | Sticky Zoom | Loupe |
 | `⇧Z` | Link or unlink both panes | Compare |
 | `R` | Show developed RAW | Loupe, Compare |
 | `⇧R` | Always show RAW | Loupe |
+| `⌥L` | Lens correction for RAW | Loupe, Compare |
 
 ## Analysis and info
 
@@ -59,10 +62,11 @@ This page lists the Default keys. You can change any key, or use the Photo Mecha
 | `H` | Highlight clipping, tap or hold | Loupe, Compare |
 | `S` | Shadow clipping, tap or hold | Loupe, Compare |
 | `⌥H` | Clipping thresholds | Loupe, Compare |
-| `I` | Cycle info: off, name and stars, EXIF, histogram | Loupe, Compare |
+| `I` | Cycle info: off, filename and rating, EXIF | Loupe, Compare |
 | `⇧I` | Histogram on or off | Loupe |
+| `⌥I` | Show or hide decision | Loupe, Compare |
+| `⌥P` | Show or hide RAW badge | Loupe, Compare |
 | `⌥⌘I` | Show or hide inspector | All |
-| `⌃⌘I` | Move keyboard focus to inspector | All |
 | `↑` `↓` | Previous, next EXIF value | Loupe |
 | `⌘C` | Copy EXIF value | Loupe |
 
@@ -70,7 +74,7 @@ This page lists the Default keys. You can change any key, or use the Photo Mecha
 
 | Key | Does |
 | --- | --- |
-| `⇥` | Switch active side |
+| `⌥⇥` | Switch active side |
 | `←` `→` | Step the active side |
 | `↓` | Swap select and candidate |
 | `↑` | Next pair |
@@ -84,6 +88,7 @@ This page lists the Default keys. You can change any key, or use the Photo Mecha
 | --- | --- |
 | `⌘A` | Select all |
 | `⇧⌘A` | Select none |
+| `Esc` | Cancel selection (Grid) |
 | `⇧⌘I` | Invert selection |
 | `/` | Deselect the active photo |
 | `⇧` + arrows | Extend selection (Grid) |
@@ -98,7 +103,9 @@ This page lists the Default keys. You can change any key, or use the Photo Mecha
 | `⌘F` | Find by filename |
 | `⌥⌘0` | Any rating |
 | `⌥⌘1`–`⌥⌘5` | At least that many stars |
+| `⌥⌘U` | No stars |
 | `⌥⌘6`–`⌥⌘9` | Toggle red, yellow, green, blue |
+| `⌥⌘-` | No label |
 | `⌥⌘X` | Cycle rejected: show, hide, only |
 
 ## Files and app
@@ -108,11 +115,12 @@ This page lists the Default keys. You can change any key, or use the Photo Mecha
 | `⌘O` | Open folder |
 | `⌥⌘R` | Reload folder |
 | `⌘R` | Reveal in Finder |
+| `⌥⌘C` | Copy path |
 | `⌘E` | Edit in the default editor |
 | `⌥⌘E` | Edit in… (choose an editor) |
 | `⇧⌘E` | Export the selection (embedded JPEG, or developed JPEG or HEIC) |
 | `⌘.` | Cancel the export, or close its summary |
 | `⇧⌘S` | Save decisions to another folder |
 | `⌘,` | Settings |
-| `?` | Cheat sheet |
+| `⌘K` or `?` | Command Bar |
 | `⌃⌘F` | Full screen |

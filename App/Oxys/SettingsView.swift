@@ -56,7 +56,7 @@ private struct GeneralPane: View {
             Section("Workflow") {
                 Toggle(isOn: $reopenLastFolder) {
                     Text("Reopen the last folder at launch")
-                    Text("Each folder remembers its photo, filter, sort and selection, and any decision that could not be saved.")
+                    Text("Each folder remembers its photo, sort and selection, and any decision that could not be saved.")
                 }
                 Toggle(isOn: $autoAdvance) {
                     Text("Advance after rating, label or reject")

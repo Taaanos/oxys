@@ -1,15 +1,20 @@
 # Settings
 
-Press `⌘,` to open Settings. It has eight tabs: General, Keys, RAW, Memory, Editors, Peaking, Clipping, and Sidecars. The keys in this guide are the Default keys. Change them in the Keys tab.
+Press `⌘,` to open Settings. It has six tabs: General, Keys, RAW, Analysis, Memory, and Editors. The keys in this guide are the Default keys. Change them in the Keys tab.
 
 ## General
 
+- **Reopen the last folder at launch:** on by default. Each folder remembers its active photo, sort, selection, and any decision that could not be saved (reopening starts with no filter). After an unclean quit, Oxys starts empty instead of reopening the last folder.
 - **Advance after rating, label or reject:** off by default. When it is on, hold `⇧` with a key to apply it and stay on the photo. `A` switches it on and off.
 - **Show a RAW and its JPEG as one photo:** on by default. A RAW and a JPEG or HEIC with the same name in the same folder become one photo. You see the camera JPEG, and a rating goes to both files. Reveal in Finder selects both files. Switching this changes the open folder at once.
 
+### Sidecars
+
+**Sidecar name** sets the sidecar file name: `name.xmp` (Lightroom, FastRawViewer) or `name.ext.xmp` (darktable style). Set the XMP sidecar style in RawTherapee to match. Existing sidecars are not renamed; new ones use this style. See [Sidecars and other apps](sidecars.md).
+
 ## Keys
 
-The Keys tab lists every command with its keys. Use it to change the keys, add more keys, or remove keys. Oxys saves each change at once. The menus and the cheat sheet (`?`) show the new keys at once. You do not need to restart.
+The Keys tab lists every command with its keys. Use it to change the keys, add more keys, or remove keys. Oxys saves each change at once. The menus and the Command Bar (`⌘K` or `?`) show the new keys at once. You do not need to restart.
 
 | To do this | Do this |
 | --- | --- |
@@ -72,7 +77,22 @@ A command that is in the file gets exactly the keys that the file lists. An empt
 
 **Automatic RAW at 1:1** is on by default. It works in On demand mode. When you zoom to 1:1 and the preview has fewer pixels than the sensor, Oxys decodes the RAW. Then 1:1 shows real sensor detail.
 
-**Lens correction for RAW** is off by default. When it is on, the system decoder corrects the lens geometry in the decoded RAW, as the camera's own preview and most editors do. Applies only to cameras that the system decoder supports. Other cameras are not changed. With the correction on, 1:1 is resampled and does not show sensor pixels. When you change this setting, Oxys decodes the RAW on screen again. To see the result for the photo on screen, look at the **Lens correction** row in the inspector (`⌥⌘I`).
+**Lens correction for RAW** is off by default. When it is on, the system decoder corrects the lens geometry in the decoded RAW, as the camera's own preview and most editors do. Applies only to cameras that the system decoder supports. Other cameras are not changed. With the correction on, 1:1 is resampled and does not show sensor pixels. When you change this setting (or press `⌥L` in Loupe or Compare), Oxys decodes the RAW on screen again. To see the result for the photo on screen, look at the **Lens correction** row in the inspector (`⌥⌘I`).
+
+## Analysis
+
+### Focus peaking
+
+- **Mode:** Edges or Fine detail. In Loupe and Compare, `⇧F` changes it.
+- **Color:** magenta by default.
+- **Sensitivity:** from Strict to Loose. Strict marks only the strongest edges. Loose also marks faint edges.
+- **Reset Peaking to Defaults** restores these settings.
+
+### Highlight and shadow clipping
+
+- **Highlights from** and **Shadows up to:** the highlight and shadow percentages. The defaults are 98% and 2%. `⌥H` opens the same values in Loupe and Compare.
+- **Stripes instead of solid color:** Oxys draws the marks as stripes. You can see the photo through them.
+- **Reset Clipping to Defaults** restores these settings.
 
 ## Memory
 
@@ -80,26 +100,11 @@ A command that is in the file gets exactly the keys that the file lists. An empt
 
 **Cached RAW frames** is how many developed RAWs stay in memory. Choose Automatic (5) or Custom (1 to 1000). The frame cache size is the higher limit: if the frames do not fit in it, the oldest ones go first, whatever the number is.
 
+**Thumbnail cache** shows how much disk space cached thumbnails use (`On disk`, up to 2 GB). Click **Clear Thumbnail Cache** to delete only the cached thumbnails; your photos, decisions, and recent folders stay.
+
 ## Editors
 
-This list holds the apps that `⌘E` and `⌥⌘E` can open photos in. Lightroom Classic, RawTherapee, and ART are in it already. Choose the default editor, add other apps, or remove the ones you added. An app that is not installed stays in the list but is dimmed. If you choose no default, `⌘E` uses the first installed editor.
-
-## Peaking
-
-- **Mode:** Edges or Fine detail. In Loupe, `⇧F` changes it.
-- **Color:** magenta by default.
-- **Sensitivity:** from Strict to Loose. Strict marks only the strongest edges. Loose also marks faint edges.
-
-## Clipping
-
-- The highlight percentage and the shadow percentage. The defaults are 98% and 2%. `⌥H` opens the same values.
-- **Stripes instead of solid color:** Oxys draws the marks as stripes. You can see the photo through them.
-
-Each of these two tabs has a **Reset to Defaults** button.
-
-## Sidecars
-
-**Sidecar name** sets the sidecar file name: `name.xmp` (Lightroom, FastRawViewer) or `name.ext.xmp` (darktable style). Set the XMP sidecar style in RawTherapee to match. See [Sidecars and other apps](sidecars.md).
+Choose your default editor from the **Default editor** pop-up menu (`⌘E` opens photos in it). Below that, **Configured editors** lists Lightroom Classic, RawTherapee, and ART, plus any apps you add with **Add Editor…**. Apps that are not installed stay dimmed and cannot be chosen as the default. Use **Remove** on any editor you added. If no editor is installed, **Default editor** shows None installed.
 
 ## Appearance
 

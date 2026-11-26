@@ -60,6 +60,14 @@ macOS puts a quarantine mark on each file a browser downloads. For an app that h
 
 These ways do not set the quarantine mark, so macOS does not show the warning.
 
+- **Homebrew.** Install from the [Taaanos/homebrew-tap](https://github.com/Taaanos/homebrew-tap) tap:
+
+  ```sh
+  brew install --cask taaanos/tap/oxys
+  ```
+
+  The cask checks the SHA-256 of the download. It does not check the release signature: for that, use the steps in [Check the download](#check-the-download).
+
 - **Download in Terminal.** Files that `curl` downloads have no quarantine mark. Check the signature before you open the app:
 
   ```sh

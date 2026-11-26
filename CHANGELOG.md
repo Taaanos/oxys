@@ -4,6 +4,27 @@ All notable changes to Oxys. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Added
+- Command Bar (`⌘K`, or `?` alias): search and run any enabled command for the current view, and inspect your current shortcuts.
+- Right-click context menu on photos in Grid, Loupe, Compare, and the film strip: Rate, Reject, Label, Reveal in Finder, Copy Path, native macOS Share submenu, Edit in External Editor / Edit In, and Export.
+- Copy Path (`⌥⌘C`) copies newline-separated file paths for the selection or active photo.
+- Trackpad navigation: swipe left or right with two fingers in Loupe for the next or previous photo; pinch out on a thumbnail in Grid to open Loupe; pinch in at Fit in Loupe to return to Grid.
+- Export: per-format **Quality** sliders (50%–100%, persisted) for Developed JPEG and Developed HEIC.
+- RAW Lens Correction shortcut (`⌥L`) and View menu toggle in Loupe and Compare.
+- RapidRAW XMP sidecar interoperability notes in the user guide.
+
+### Changed
+- Settings consolidated from 8 tabs to 6 (`General`, `Keys`, `RAW`, `Analysis`, `Memory`, `Editors`) with grouped forms and a native **Default editor** pop-up picker; Sidecars moved into General and Focus Peaking and Clipping combined into Analysis.
+- Renamed "Keep Zoom Between Photos" (`⌥Z`) to **Sticky Zoom**.
+- Color labels render as clean circles by default and display letters when macOS's **Differentiate Without Color** accessibility setting is enabled.
+- Clarified Export panel format labels (`Embedded JPEG (camera preview, fastest)`, `Developed JPEG (best compatibility)`, `Developed HEIC (best compression)`).
+- HIG polish across menus, overlays, and chrome: `Peaking Mode` and `Info Overlay` submenus, SF Symbols on menu items, Liquid Glass `Select by Rating or Label…` (`⌥⌘A`) floating palette, inline search fields, transient clipping thresholds popover, and native empty states and quit alert.
+
+### Fixed
+- Opening a new folder resets filter and sort.
+- Standard text editing and defocus behavior in the filter bar search field.
+- `XMPPatcher` apostrophe escaping, `KeyRouter` unowned auto-repeat handling, `FocusMode` saved-off panel restoration, and `RawFrameCache` inflight cancellation.
+
 ## [1.0.0] - 2026-10-04
 
 First stable release. See the [release notes](notes/1.0.0.md).

@@ -13,16 +13,20 @@ Press `\` (backslash) to show or hide the filter bar. You can filter by stars, c
 | `⌘F` | Find by file name. |
 | `⌥⌘0` | Any rating. |
 | `⌥⌘1` to `⌥⌘5` | At least this number of stars. `⌥⌘5` shows only 5 stars. |
+| `⌥⌘U` | No stars. |
 | `⌥⌘6` `⌥⌘7` `⌥⌘8` `⌥⌘9` | Show red, yellow, green, or blue. Each key is on or off. |
+| `⌥⌘-` | No label. |
 | `⌥⌘X` | Go through: show rejected, hide rejected, only rejected. |
 
-The **Filter** menu has the same commands. It also has the purple label and **Clear Filter**.
+The **Filter** menu has the same commands. It also has **Any Label**, the purple label, and **Clear Filter**.
 
 The window subtitle shows how many photos you see, for example "312 of 1,204 shown". The filter works in the Grid, in Loupe, and in Compare. In Loupe, the arrow keys go through the photos that pass the filter.
 
 ## Sort
 
 Sort by **capture time** (default) or by **file name**. Choose ascending or descending order. Use the filter bar or the Filter menu.
+
+Opening a new folder starts with the default sort and no filter. Reopening a folder restores your sort and active photo, and starts with no filter.
 
 ## A second pass
 
@@ -43,6 +47,11 @@ Finder opens one window. It selects exactly those files. If you select nothing, 
 
 You can then drag the files to your editor. The `.xmp` sidecars stay next to the photos. Your ratings stay with them. See [Sidecars and other apps](sidecars.md).
 
+## Copy path and Share
+
+- Press `⌥⌘C` (or choose **Photo ▸ Copy Path**) to copy the file paths of the selected photos, or the active photo, one per line.
+- Right-click any photo and choose **Share** to send the original files through the macOS Share menu (including AirDrop).
+
 ## Open photos in an editor
 
 1. Select the photos, or leave nothing selected to use the active photo.
@@ -54,16 +63,17 @@ The Photo menu also has an Edit In submenu. A RAW with a JPEG of the same name o
 
 Oxys can save your photos as JPEG or HEIC files. You can share them without a RAW converter. There are three formats:
 
-- **Embedded JPEG:** each RAW file has a JPEG inside it. Oxys saves it as a separate file. The image data does not change.
-- **Developed JPEG:** Oxys develops the RAW to a full-size picture and saves it as an 8-bit sRGB JPEG. Every viewer shows its colors in the same way.
-- **Developed HEIC:** the same picture, saved as a 10-bit Display P3 HEIC. It has more colors and smoother gradients. At the default quality the file is about as big as the JPEG. Oxys shows this choice only if your Mac can write HEIC.
+- **Embedded JPEG (camera preview, fastest):** each RAW file has a JPEG inside it. Oxys saves it as a separate file. The image data does not change.
+- **Developed JPEG (best compatibility):** Oxys develops the RAW to a full-size picture and saves it as an 8-bit sRGB JPEG. Every viewer shows its colors in the same way.
+- **Developed HEIC (best compression):** the same picture, saved as a 10-bit Display P3 HEIC. It has more colors and smoother gradients. At the default quality the file is about as big as the JPEG. Oxys shows this choice only if your Mac can write HEIC.
 
 1. Select the photos, or leave nothing selected to use the active photo.
 2. Press `⇧⌘E`. Choose a folder. Make a new one if you need to. Do not choose a folder that holds the photos: Oxys refuses it, because it writes only sidecars into those folders.
 3. Choose the format in the `Format` menu below the folder list. Oxys remembers your choice.
-4. Optional: turn on `Remove location and serial numbers` (see below). It is off the first time, and Oxys remembers your choice.
-5. Press `Export`. Oxys works in the background. A box at the bottom left shows progress. You can keep working. Press `Cancel` or `⌘.` to stop. The file in progress is finished, the next one is not started, and no partial file stays.
-6. When it ends, the box shows a summary. It lists the photos that have no embedded JPEG, the RAW files that Oxys could not develop, the files that are not RAW (JPEG and HEIC are skipped), the files that failed, and the files that got a new name. Press `Show in Finder` to see the files. Press `Close` or `⌘.` to close the box.
+4. For Developed JPEG or Developed HEIC, adjust the **Quality** slider (50% to 100%; defaults are 92% for JPEG and 80% for HEIC). Oxys remembers each format's quality.
+5. Optional: turn on `Remove location and serial numbers` (see below). It is off the first time, and Oxys remembers your choice.
+6. Press `Export`. Oxys works in the background. A box at the bottom left shows progress. You can keep working. Press `Cancel` or `⌘.` to stop. The file in progress is finished, the next one is not started, and no partial file stays.
+7. When it ends, the box shows a summary. It lists the photos that have no embedded JPEG, the RAW files that Oxys could not develop, the files that are not RAW (JPEG and HEIC are skipped), the files that failed, and the files that got a new name. Press `Show in Finder` to see the files. Press `Close` or `⌘.` to close the box.
 
 What you get, for all three formats:
 
@@ -89,7 +99,7 @@ About a developed file:
 - The work takes about half a second for a 48 MP photo on an Apple silicon Mac. A big job uses a lot of memory and processor time.
 - The panel's caption says what each format keeps. All three keep the GPS position unless you turn on the switch above.
 - GPS in a HEIC can move by about 10 cm, because the format stores it as degrees, minutes and seconds.
-- To change the quality, quit Oxys and run `defaults write com.thanosam.Oxys exportJPEGQuality -float 0.9` (or `exportHEICQuality`). The value is between 0.05 and 1. The defaults are 0.92 for JPEG and 0.8 for HEIC.
+- Adjust the JPEG or HEIC quality with the **Quality** slider in the Export panel (50% to 100%; defaults are 92% for JPEG and 80% for HEIC).
 
 ### Remove location and serial numbers
 

@@ -4,7 +4,7 @@
 
 # Oxys
 
-A keyboard-first RAW culler for macOS. Instant embedded previews, full keyboard culling, and ratings and labels saved in XMP sidecars that Lightroom Classic, RawTherapee and ART can read.
+A keyboard-first RAW culler for macOS. Instant embedded previews, full keyboard culling, and ratings and labels saved in XMP sidecars that Lightroom Classic, RawTherapee, ART and RapidRAW can read.
 
 Status: version 1.0.0 is released. See the [changelog](CHANGELOG.md) for what changed, [PRD.md](PRD.md) for the product and [STORIES.md](STORIES.md) for the build plan.
 
@@ -12,8 +12,10 @@ Status: version 1.0.0 is released. See the [changelog](CHANGELOG.md) for what ch
 
 ## What it does
 
-- Loupe and Grid views with instant embedded previews, and a film strip in Loupe.
+- Loupe and Grid views with instant embedded previews, a film strip in Loupe, and trackpad swipe and pinch navigation.
 - Full keyboard culling: ratings, labels and reject. You can change every key, or use the Photo Mechanic key set.
+- Command Bar (`⌘K` or `?`) to search and run commands and browse shortcuts for the current view.
+- Right-click context menu on any photo to rate, label, reject, reveal in Finder, copy paths (`⌥⌘C`), share via macOS Share, edit in an external app, or export.
 - [Compare](docs/guide/compare.md) shows two photos side by side.
 - Focus mode hides every panel but the RAW badge and the decision.
 - Checks for sharpness and exposure: focus peaking, clipping and a histogram.

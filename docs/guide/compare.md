@@ -20,7 +20,8 @@ Press `C` in the Grid or in Loupe.
 
 | Key | Action |
 | --- | --- |
-| `⇥` | Change the active side. |
+| `⌥⇥` | Switch the active side. |
+| `⇥` | Focus mode (hide or show toolbar and panels). |
 | `←` `→` | Move the active side to another photo. It skips the photo on the other side. |
 | `↓` | Swap the select and the candidate. The ring stays on the same side. |
 | `↑` | The candidate becomes the select. The next photo becomes the candidate. |

@@ -2,7 +2,7 @@
 
 Oxys is licensed under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). The full text is in [LICENSE](../LICENSE). This audit is the V-17 record of what Oxys contains and under which terms. G-2 in STORIES.md has the decision.
 
-Checked on 2026-10-04 for version 0.1.0.
+Checked on 2026-11-26 (post-1.0.0).
 
 ## What is in the shipped app
 

@@ -18,7 +18,7 @@ Oxys never changes your original photos. It writes only `.xmp` sidecar files nex
 ## What Oxys keeps on your Mac
 
 - Your last folder and per-folder state, in `~/Library/Application Support`.
-- Thumbnails of the photos you opened, in `~/Library/Caches`. They stay until the cache limit removes them.
+- Thumbnails of the photos you opened, in `~/Library/Caches`. They stay until the cache limit removes them, or until you click **Clear Thumbnail Cache** in **Settings ▸ Memory**.
 
 ## Check the download
 
