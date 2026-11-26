@@ -97,10 +97,10 @@ public enum DevelopedExporter {
 
     private static func describe(_ error: Error) -> String {
         switch error {
-        case RawDevelopError.unsupported: "The system cannot develop this RAW"
-        case RawDevelopError.unreadable: "The file cannot be read"
-        case DevelopedError.cannotRender: "The image could not be rendered"
-        case DevelopedError.cannotEncode: "The image could not be encoded"
+        case RawDevelopError.unsupported: "The system can’t develop this RAW"
+        case RawDevelopError.unreadable: "The file can’t be read"
+        case DevelopedError.cannotRender: "The image couldn’t be rendered"
+        case DevelopedError.cannotEncode: "The image couldn’t be encoded"
         default: error.localizedDescription
         }
     }

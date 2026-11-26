@@ -10,7 +10,7 @@ public enum PeakingMode: String, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .edges: "Edges"
-        case .fineDetail: "Fine detail"
+        case .fineDetail: "Fine Detail"
         }
     }
 

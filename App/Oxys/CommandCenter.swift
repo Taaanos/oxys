@@ -105,10 +105,13 @@ final class CommandCenter {
         return KeyLabels.label(for: first)
     }
 
-    /// "the ⌥⌘I key" for a sentence in Settings, or `menu` (where to find the command) when it has no key.
+    /// "the ⌥⌘I shortcut" or "the I key" for a sentence in Settings, or `menu` (where to find the command) when it has no key.
     func keyPhrase(_ id: CommandID, menu: String) -> String {
-        let text = keyText(id)
-        return text.isEmpty ? menu : "the \(text) key"
+        _ = layoutRevision
+        guard let first = keymap.shortcuts(for: id).first else { return menu }
+        let text = KeyLabels.label(for: first)
+        guard !text.isEmpty else { return menu }
+        return first.modifiers.isEmpty ? "the \(text) key" : "the \(text) shortcut"
     }
 
     /// " (⌥⌘I)" for a tooltip, or nothing when the command has no key.

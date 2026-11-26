@@ -41,7 +41,7 @@ struct InspectorView: View {
                     exifSection
                     sidecarSection(photo, folder: folder)
                 } else {
-                    Text("No photo").foregroundStyle(.secondary)
+                    Text("No Photo Selected").foregroundStyle(.secondary)
                 }
             }
             .padding(12)
@@ -91,16 +91,16 @@ struct InspectorView: View {
         let target = folder.sidecarTarget(for: photo)
         rows.append(Row(id: "sidecar.file", label: "File", value: target?.path ?? "—"))
         let exists = side.file != nil ? "Yes"
-            : side.isEmbedded ? "No, the rating is read from the image file"
-            : side.isRead ? "No, none yet" : "Not read yet"
+            : side.isEmbedded ? "No (embedded in image)"
+            : side.isRead ? "No" : "Not read yet"
         rows.append(Row(id: "sidecar.exists", label: "Exists", value: exists))
         let d = photo.decision
         rows.append(Row(id: "sidecar.rating", label: "Rating",
                         value: d.isReject ? "Rejected" : d.stars == 0 ? "None" : String(repeating: "★", count: d.stars) + String(repeating: "☆", count: 5 - d.stars) + " (\(d.stars))"))
-        rows.append(Row(id: "sidecar.label", label: "Label", value: d.label.map { $0.name } ?? side.unknownLabel.map { "\($0) (not one of ours)" } ?? "None"))
+        rows.append(Row(id: "sidecar.label", label: "Label", value: d.label.map { $0.name } ?? side.unknownLabel.map { "\($0) (Custom)" } ?? "None"))
         rows.append(Row(id: "sidecar.saved", label: "Saved", value: side.unsaved ? "No, kept in memory" : "Yes", warning: side.unsaved))
         rows.append(Row(id: "sidecar.lastWrite", label: "Last write", value: lastWrite.map { $0.formatted(date: .abbreviated, time: .standard) } ?? "—"))
-        if let problem = side.problem { rows.append(Row(id: "sidecar.problem", label: "Problem", value: "\(problem). The file won't be overwritten", warning: true)) }
+        if let problem = side.problem { rows.append(Row(id: "sidecar.problem", label: "Problem", value: "\(problem). The file won’t be overwritten.", warning: true)) }
         if side.unsaved, let failure = folder.lastWriteFailure { rows.append(Row(id: "sidecar.failure", label: "Last error", value: failure, warning: true)) }
         if let outside = side.overwrittenOutsideChange { rows.append(Row(id: "sidecar.outside", label: "Changed outside", value: outside, warning: true)) }
         if let also = side.alsoPresent { rows.append(Row(id: "sidecar.also", label: "Also present", value: "\(also.lastPathComponent), not used")) }
@@ -149,7 +149,7 @@ struct InspectorView: View {
     @ViewBuilder private var exifSection: some View {
         section("EXIF") {
             if exifRows.isEmpty {
-                Text(exif == nil ? "Reading…" : "No EXIF in this file.").foregroundStyle(.secondary)
+                Text(exif == nil ? "Reading…" : "No EXIF data").foregroundStyle(.secondary)
             } else {
                 ForEach(exifRows) { row($0) }
             }

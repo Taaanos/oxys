@@ -70,16 +70,16 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate {
     static func detail(_ format: ExportFormat) -> String {
         switch format {
         case .embeddedJPEG:
-            "The camera's own JPEG from inside the RAW, unchanged. The fastest choice. Keeps EXIF, GPS location, rating, file dates and tags."
+            "The camera’s own JPEG from inside the RAW, unchanged. The fastest choice. Keeps EXIF, GPS location, rating, file dates, and tags."
         case .developedJPEG:
-            "Full size, developed by macOS. sRGB, 8-bit: opens the same everywhere. Keeps EXIF, GPS location, rating, file dates and tags."
+            "Full size, developed by macOS. sRGB, 8-bit: opens the same everywhere. Keeps EXIF, GPS location, rating, file dates, and tags."
         case .developedHEIC:
-            "Full size, developed by macOS. Display P3, 10-bit: more colors, smoother gradients. Keeps EXIF, GPS location, rating, file dates and tags; no maker note."
+            "Full size, developed by macOS. Display P3, 10-bit: more colors, smoother gradients. Keeps EXIF, GPS location, rating, file dates, and tags; no maker note."
         }
     }
 
     /// What the switch takes out, for the VoiceOver help and the summary.
-    static let removePrivateHelp = "Takes out the GPS position, the camera owner name, the camera and lens serial numbers and the maker note, and the place and contact fields of IPTC and XMP. The rating and label stay for a developed file, and not for an unchanged embedded JPEG."
+    static let removePrivateHelp = "Takes out the GPS position, camera owner name, camera and lens serial numbers, maker note, and IPTC/XMP place and contact fields. The rating and label stay for a developed file, and not for an unchanged embedded JPEG."
 
     @objc private func formatChanged() {
         let format = formats[max(0, menu.indexOfSelectedItem)]
@@ -186,7 +186,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate {
         let holds = sources.contains { $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL == chosen }
         if holds {
             throw NSError(domain: "com.thanosam.oxys.export", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Choose another folder.",
+                NSLocalizedDescriptionKey: "Choose Another Folder",
                 NSLocalizedRecoverySuggestionErrorKey: "This folder holds the photos. Oxys writes only sidecars into a photo folder.",
             ])
         }

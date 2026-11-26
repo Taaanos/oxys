@@ -27,7 +27,7 @@ extension ExifInfo {
         Entry(label: "Aperture", value: { $0.aperture }, core: true),
         Entry(label: "Shutter", value: { $0.shutter }, core: true),
         Entry(label: "ISO", value: { $0.iso }, core: true),
-        Entry(label: "Exposure comp.", value: { $0.exposureCompensation }, core: false),
+        Entry(label: "Exposure bias", value: { $0.exposureCompensation }, core: false),
         Entry(label: "White balance", value: { $0.whiteBalance }, core: false),
         Entry(label: "Metering", value: { $0.metering }, core: false),
         Entry(label: "Flash", value: { $0.flash }, core: false),

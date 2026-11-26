@@ -89,7 +89,7 @@ public struct SidecarInfo: Sendable, Hashable {
     public var notes: [String] {
         var lines: [String] = []
         if case .malformed(let file, _, let problem) = source {
-            lines.append("Can't read \(file.lastPathComponent): \(problem). It won't be overwritten")
+            lines.append("Can’t read \(file.lastPathComponent): \(problem). It won’t be overwritten.")
         }
         if unsaved { lines.insert("Not saved yet: the decision is kept in memory", at: 0) }
         if let overwrittenOutsideChange { lines.append(overwrittenOutsideChange) }

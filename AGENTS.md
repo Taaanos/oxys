@@ -4,6 +4,7 @@ Keyboard-first RAW culler for macOS. Swift 6, arm64 only, macOS 27+, no sandbox.
 [PRD.md](PRD.md) is the product; [STORIES.md](STORIES.md) has the workflow, DoD, and decisions.
 
 - **Architecture:** Put testable logic in `Packages/<Module>/`; keep `App/Oxys/` thin (SwiftUI + `NSViewRepresentable`).
+- **UI & HIG:** Always follow Apple's macOS Human Interface Guidelines (native controls, menu/shortcut conventions, Liquid Glass restraint, accessibility, and a neutral photo canvas).
 - **Build & test:** `make build-debug` (fast loop), `make build` (Release, before commit), `make test`. See `Makefile` for bench/stress/contrast targets.
 - **Tests:** For new package logic, write 2–3 sharp unit tests plus a seeded property/differential/simulation test (printing the failing seed).
 - **Git:** One story per commit on `main`.

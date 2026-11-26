@@ -30,7 +30,7 @@ struct EmptyStateView: View {
                     } description: {
                         Text(keyHint.isEmpty
                              ? "Drop a folder here or choose File > Open Folder…"
-                             : "Drop a folder here or press \(keyHint)")
+                             : "Drop a folder here or press \(keyHint).")
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Button("Open Folder…", action: openFolder)
@@ -55,7 +55,7 @@ struct EmptyStateView: View {
                         Label("No Photos in This Folder", systemImage: "folder")
                     } description: {
                         Text(hasSubfolderPhotos
-                             ? "No supported photos sit directly in this folder, but its subfolders have some. Open one of those subfolders."
+                             ? "This folder doesn’t directly contain any supported photos, but its subfolders do. Open a subfolder to view them."
                              : "Choose a folder containing supported RAW, JPEG, HEIC, or TIFF files.")
                     }
                     .fixedSize(horizontal: false, vertical: true)

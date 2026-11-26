@@ -114,7 +114,7 @@ struct CheatSheetView: View {
                                 }
                             }
                             if !keymapProblems.isEmpty {
-                                Text("Some of your Keymap.json was ignored; see Console for details.")
+                                Text("Some entries in Keymap.json were ignored. See Settings > Keys for details.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 10)

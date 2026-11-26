@@ -65,5 +65,5 @@ public struct TruthBadge: Equatable, Sendable {
 
 extension TruthBadge {
     /// What VoiceOver hears for the badge.
-    public var spoken: String { isWarning ? "warning, \(text)" : text }
+    public var spoken: String { isWarning ? "Warning: \(text)" : text }
 }

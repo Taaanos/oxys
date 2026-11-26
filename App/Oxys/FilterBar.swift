@@ -75,7 +75,7 @@ struct FilterBar: View {
                 Image(systemName: "star.slash").foregroundStyle(noStars ? Color.yellow : .secondary)
             }
             .buttonStyle(.borderless)
-            .help("No stars. ⌘-click to add it to other ratings\(model.commands.hint("filter.stars.unrated"))")
+            .help("No stars. ⌘-click to add to other ratings.\(model.commands.hint("filter.stars.unrated"))")
             .accessibilityLabel("No stars")
             .accessibilityAddTraits(noStars ? .isSelected : [])
             ForEach(1...5, id: \.self) { n in
@@ -89,7 +89,7 @@ struct FilterBar: View {
                     Image(systemName: lit ? "star.fill" : "star").foregroundStyle(lit ? Color.yellow : .secondary)
                 }
                 .buttonStyle(.borderless)
-                .help("\(n == 1 ? "1 star" : "\(n) stars"). ⌘-click to add another, ⇧-click for a range, ⌥-click for \(n) or more\(model.commands.hint(CommandID(rawValue: "filter.stars.\(n)")))")
+                .help("\(n == 1 ? "1 star" : "\(n) stars"). ⌘-click to add another, ⇧-click for a range, or ⌥-click for \(n) or more.\(model.commands.hint(CommandID(rawValue: "filter.stars.\(n)")))")
                 .accessibilityLabel(n == 1 ? "1 star" : "\(n) stars")
                 .accessibilityAddTraits(lit ? .isSelected : [])
             }

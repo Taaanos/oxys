@@ -54,7 +54,7 @@ final class EditorStore {
     /// Opens every file in one call. The caller flushes pending sidecar writes first.
     /// `completion` runs on the main actor with an error text, or nil when the editor accepted the files.
     func open(_ urls: [URL], in editor: ExternalEditor, completion: @escaping @MainActor (String?) -> Void) {
-        guard let app = appURL(for: editor) else { completion("\(editor.name) is not installed"); return }
+        guard let app = appURL(for: editor) else { completion("\(editor.name) isn’t installed"); return }
         if editor.launch == .arguments, let executable = Bundle(url: app)?.executableURL {
             // The files are plain path arguments, as on the app's command line. Nothing waits on the process.
             let process = Process()
@@ -71,14 +71,14 @@ final class EditorStore {
                 try process.run()
                 completion(nil)
             } catch {
-                completion("\(editor.name) could not open the files: \(error.localizedDescription)")
+                completion("\(editor.name) couldn’t open the files: \(error.localizedDescription)")
             }
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: configuration) { _, error in
-            let text = error.map { "\(editor.name) could not open the files: \($0.localizedDescription)" }
+            let text = error.map { "\(editor.name) couldn’t open the files: \($0.localizedDescription)" }
             Task { @MainActor in completion(text) }
         }
     }

@@ -19,7 +19,7 @@ public enum PreviewError: Error, Equatable, Sendable {
 extension PreviewError: LocalizedError {
     public var errorDescription: String? {
         switch self {
-        case .unreadable(let reason): "Can't read this file: \(reason)"
+        case .unreadable(let reason): "Can’t read this file: \(reason)"
         case .noPreview: "This file has no embedded preview."
         case .corrupt: "This file is damaged or incomplete."
         case .tooLarge(let megapixels): "Preview too large to show (\(megapixels) megapixels)."

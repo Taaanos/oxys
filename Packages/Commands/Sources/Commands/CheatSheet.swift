@@ -7,7 +7,7 @@ public enum CheatGroup: Int, CaseIterable, Sendable, Comparable {
 
     public var title: String {
         switch self {
-        case .cull: "Rate, Label and Reject"
+        case .cull: "Rate, Label, and Reject"
         case .navigation: "Move and Switch View"
         case .compare: "Compare"
         case .zoom: "Zoom and Pan"

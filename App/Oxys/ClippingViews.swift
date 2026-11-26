@@ -35,7 +35,7 @@ struct ClippingThresholdsPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Clipping thresholds").font(.headline)
+            Text("Clipping Thresholds").font(.headline)
             LabeledContent("Highlights from") {
                 percentField($highlight, ClippingThresholds.highlightRange, .highlight, label: "Highlight threshold, percent")
             }

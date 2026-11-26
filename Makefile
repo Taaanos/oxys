@@ -4,20 +4,61 @@ BUILD_DIR := build
 APP       := $(BUILD_DIR)/Build/Products/Release/Oxys.app
 # S-6: the same app with the OXYS_* developer hooks compiled in. Only benches and probes use it; it is never shipped.
 BENCH_APP := $(BUILD_DIR)/Build/Products/Bench/Oxys.app
+BUILD_NUMBER := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 BUILD_SETTINGS ?=
+INSTALL_DIR ?= /Applications
 PACKAGES  := $(sort $(dir $(wildcard Packages/*/Package.swift)))
 
-.PHONY: build build-debug build-bench testcheck-arch launch-time corpus manifest bench-folders perf-bench perf-gate perf-selftest perf-report sidecar-stress extract-bench sidecar-gate contrast contrast-quick contrast-selftest ui-walk ui-walk-compare keys-selftest clean
+.PHONY: help build build-debug build-bench install test check-arch launch-time corpus manifest bench-folders perf-bench perf-gate perf-selftest perf-report sidecar-stress extract-bench sidecar-gate contrast contrast-quick contrast-selftest ui-walk ui-walk-compare keys-selftest clean
+
+help:
+	@echo "Oxys Makefile targets:"
+	@echo ""
+	@echo "Build & Test:"
+	@echo "  build              Build Release Oxys.app (arm64)"
+	@echo "  build-debug        Fast Debug build"
+	@echo "  build-bench        Build Bench configuration (OXYS_DEV_HOOKS enabled)"
+	@echo "  install            Build Release and copy Oxys.app to INSTALL_DIR (default: /Applications)"
+	@echo "  test               Run swift test across all Packages/"
+	@echo "  check-arch         Verify architectures in Release binary"
+	@echo "  clean              Remove build/ and Packages/*/.build"
+	@echo ""
+	@echo "Performance & Benchmarks:"
+	@echo "  launch-time        Measure launch time on Bench build"
+	@echo "  perf-bench         Run one scenario (SCENARIO=... FOLDER=...)"
+	@echo "  perf-gate          Run full PRD perf suite (FOLDER=..., PERF_GATE_WARM=1)"
+	@echo "  perf-selftest      Self-test perf recording script"
+	@echo "  perf-report        Print report for TRACE=..."
+	@echo "  sidecar-stress     Run 60s/1000-decision sidecar stress test"
+	@echo "  sidecar-gate       Run 10,000-write sidecar safety gate"
+	@echo "  extract-bench      Benchmark JPEG/HEIC extraction/development (FOLDER=... EXTRA=...)"
+	@echo ""
+	@echo "Corpus, UI & Contrast:"
+	@echo "  corpus             Fetch test corpus and generate manifest"
+	@echo "  manifest           Generate TestData/manifest.json"
+	@echo "  bench-folders      Build benchmark photo folders"
+	@echo "  contrast           Run full contrast probe checks"
+	@echo "  contrast-quick     Run quick contrast probe checks"
+	@echo "  contrast-selftest  Self-test contrast report script"
+	@echo "  ui-walk            Run keyboard-only UI walkthrough"
+	@echo "  ui-walk-compare    Run Compare mode UI walkthrough"
+	@echo "  keys-selftest      Run in-app keymap self-tests"
 
 build:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
-		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) $(BUILD_SETTINGS) build
+		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) \
+		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) $(BUILD_SETTINGS) build
 
 # Fast loop for edit and check: Debug has no optimizer and compiles per file, so one edit builds in about 3 s (Release: 12 s).
 # It gives the same warnings and errors as `build`. Do not use it for timing: perf work needs `build` or `build-bench`.
 build-debug:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Debug \
-		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) $(BUILD_SETTINGS) build
+		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) \
+		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) $(BUILD_SETTINGS) build
+
+install: build
+	rm -rf "$(INSTALL_DIR)/Oxys.app"
+	ditto "$(APP)" "$(INSTALL_DIR)/Oxys.app"
 
 test:
 	@set -e; for p in $(PACKAGES); do \
@@ -27,7 +68,8 @@ test:
 # Same as `build`, with the OXYS_DEV_HOOKS compile condition (configuration "Bench").
 build-bench:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Bench \
-		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) $(BUILD_SETTINGS) build
+		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) \
+		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) $(BUILD_SETTINGS) build
 
 check-arch: build
 	lipo -archs $(APP)/Contents/MacOS/Oxys

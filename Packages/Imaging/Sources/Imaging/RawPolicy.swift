@@ -10,7 +10,7 @@ public enum RawMode: String, Sendable, CaseIterable {
     public var title: String {
         switch self {
         case .never: "Never"
-        case .onDemand: "On demand"
+        case .onDemand: "On Demand"
         case .always: "Always"
         }
     }

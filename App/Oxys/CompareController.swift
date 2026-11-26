@@ -209,7 +209,7 @@ final class ComparePane {
                 content = .preview(photo: photo, frame: previewFrame, developing: false)
             case .failure:
                 content = .preview(photo: photo, frame: previewFrame, developing: false)
-                done("\(side.title), this RAW cannot be developed. Showing the preview")
+                done("\(side.title), this RAW can’t be developed. Showing the preview")
             }
         }
         developTask = task
@@ -499,7 +499,7 @@ final class CompareController {
 
     /// `R`: Compare always shows the developed RAW, so there is nothing to toggle.
     func toggleRaw() {
-        guard loupe.canDevelop else { announce("RAW decode is off in Settings"); return }
+        guard loupe.canDevelop else { announce("RAW development is off in Settings"); return }
         announce("Compare always shows the RAW")
     }
 

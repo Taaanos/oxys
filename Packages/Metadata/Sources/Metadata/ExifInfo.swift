@@ -56,7 +56,7 @@ public struct ExifInfo: Sendable, Equatable {
         add("Aperture", aperture)
         add("Shutter", shutter)
         add("ISO", iso?.replacingOccurrences(of: "ISO ", with: ""))
-        add("Exposure comp.", exposureCompensation)
+        add("Exposure bias", exposureCompensation)
         add("White balance", whiteBalance)
         add("Metering", metering)
         add("Flash", flash)

@@ -83,10 +83,10 @@ final class ExtractJob {
     }
 
     static func spoken(_ s: ExportSummary, format: ExportFormat) -> String {
-        var parts = [s.cancelled ? "Export cancelled. \(s.written.formatted()) of \(s.total.formatted()) \(noun(format, plural: true)) saved"
+        var parts = [s.cancelled ? "Export canceled. \(s.written.formatted()) of \(s.total.formatted()) \(noun(format, plural: true)) saved"
                      : "Exported \(s.written.formatted()) \(noun(format, plural: s.written != 1))"]
         if !s.withoutEmbeddedJPEG.isEmpty { parts.append("\(s.withoutEmbeddedJPEG.count.formatted()) with no embedded JPEG") }
-        if !s.couldNotDevelop.isEmpty { parts.append("\(s.couldNotDevelop.count.formatted()) could not be developed") }
+        if !s.couldNotDevelop.isEmpty { parts.append("\(s.couldNotDevelop.count.formatted()) couldn’t be developed") }
         if !s.notRaw.isEmpty { parts.append("\(s.notRaw.count.formatted()) skipped, not RAW") }
         if !s.failed.isEmpty { parts.append("\(s.failed.count.formatted()) failed") }
         return parts.joined(separator: ", ")
@@ -142,7 +142,7 @@ private struct SummaryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(summary.cancelled ? "Export cancelled" : "Export done").font(.callout.weight(.semibold))
+            Text(summary.cancelled ? "Export Canceled" : "Export Complete").font(.callout.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
             Text(headline).font(.callout).foregroundStyle(Plate.secondary)
             if summary.exifAdded > 0 {
@@ -152,14 +152,14 @@ private struct SummaryView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         list("No embedded JPEG", summary.withoutEmbeddedJPEG, icon: "exclamationmark.triangle.fill")
-                        list("Could not be developed", summary.couldNotDevelop.map { "\($0.name): \($0.detail)" }, icon: "xmark.octagon.fill")
-                        list("XMP not copied (the packet could not be read)", summary.xmpSkipped, icon: "exclamationmark.triangle.fill")
+                        list("Couldn’t be developed", summary.couldNotDevelop.map { "\($0.name): \($0.detail)" }, icon: "xmark.octagon.fill")
+                        list("XMP not copied (the packet couldn’t be read)", summary.xmpSkipped, icon: "exclamationmark.triangle.fill")
                         list("Maker note not copied", summary.makerNoteSkipped, icon: "info.circle", tint: Plate.secondary,
-                             note: "It could not be moved into the new file. Most apps do not read maker notes.")
+                             note: "It couldn’t be moved into the new file. Most apps don’t read maker notes.")
                         list("File attributes not fully copied", summary.attributeWarnings.map { "\($0.name): \($0.detail)" }, icon: "exclamationmark.triangle.fill")
-                        list("Not a RAW file, skipped", summary.notRaw, icon: "minus.circle")
+                        list("Skipped (Not a RAW File)", summary.notRaw, icon: "minus.circle")
                         list("Failed", summary.failed.map { "\($0.name): \($0.detail)" }, icon: "xmark.octagon.fill")
-                        list("Renamed, the name was taken", summary.renamed.map { "\($0.name) → \($0.detail)" }, icon: "arrow.right.circle", tint: Plate.secondary)
+                        list("Renamed (Name Already Exists)", summary.renamed.map { "\($0.name) → \($0.detail)" }, icon: "arrow.right.circle", tint: Plate.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
@@ -183,15 +183,16 @@ private struct SummaryView: View {
         let what = summary.removedPrivate
             ? ["EXIF"] + (summary.xmpAdded > 0 ? ["XMP (rating and label)"] : [])
             : ["EXIF"] + (format.isDeveloped ? ["GPS"] : []) + (summary.xmpAdded > 0 ? ["XMP (rating and label)"] : [])
-        let who = summary.exifAdded == summary.written
-            ? (summary.written == 1 ? "The file got" : "All \(summary.written.formatted()) files got")
-            : "\(summary.exifAdded.formatted()) of \(summary.written.formatted()) files got"
-        var text = "\(who) the RAW's \(what.formatted(.list(type: .and, width: .standard))). File dates, permissions and extended attributes were copied."
-        if summary.removedPrivate { text += " Location, owner name, serial numbers and the maker note were removed." }
+        let list = what.formatted(.list(type: .and, width: .standard))
+        let destination = summary.exifAdded == summary.written
+            ? (summary.written == 1 ? "the file" : "all \(summary.written.formatted()) files")
+            : "\(summary.exifAdded.formatted()) of \(summary.written.formatted()) files"
+        var text = "Copied the RAW’s \(list) to \(destination). File dates, permissions, and extended attributes were copied."
+        if summary.removedPrivate { text += " Location, owner name, serial numbers, and the maker note were removed." }
         switch format {
         case .embeddedJPEG: text += " The image data is unchanged."
-        case .developedJPEG: text += " Developed at the decoder's defaults, as sRGB."
-        case .developedHEIC: text += " Developed at the decoder's defaults, as 10-bit Display P3. A HEIC holds no maker note."
+        case .developedJPEG: text += " Developed at the decoder’s defaults, as sRGB."
+        case .developedHEIC: text += " Developed at the decoder’s defaults, as 10-bit Display P3. HEIC files don’t store maker notes."
         }
         return text
     }

@@ -426,7 +426,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     }
 
     private func announceSelection(_ count: Int) {
-        announce(count == 0 ? "Selection cleared" : count == 1 ? "1 photo selected" : "\(count) photos selected")
+        announce(count == 0 ? "Selection cleared" : count == 1 ? "1 photo selected" : "\(count.formatted()) photos selected")
     }
 
     private func announce(_ phrase: String) {

@@ -74,7 +74,7 @@ private func fixture(_ id: String, _ json: String) throws -> KeymapPreset {
 @Test func aBadEntryInAPresetIsReportedUnderThePresetsName() throws {
     let preset = try fixture("test", #"{"version":1,"name":"Test","bindings":{"nope":[{"position":"x"}]}}"#)
     let r = Keymap.resolve(table: .standard, userFile: Data(#"{"version":1,"preset":"test","bindings":{}}"#.utf8), presets: [preset])
-    #expect(r.problems == ["Preset Test: unknown command \"nope\"."])
+    #expect(r.problems == ["Preset Test: unknown command “nope”."])
 }
 
 @Test func theLoaderReadsJSONFilesAndSkipsTheRest() throws {

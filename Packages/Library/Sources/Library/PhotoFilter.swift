@@ -6,9 +6,9 @@ public enum RejectFilter: String, Sendable, CaseIterable, Codable {
 
     public var title: String {
         switch self {
-        case .showAll: "Show rejected"
-        case .hideRejected: "Hide rejected"
-        case .onlyRejected: "Only rejected"
+        case .showAll: "Show Rejected"
+        case .hideRejected: "Hide Rejected"
+        case .onlyRejected: "Only Rejected"
         }
     }
 }
@@ -18,7 +18,7 @@ public enum SortKey: String, Sendable, CaseIterable, Codable {
 
     public var title: String {
         switch self {
-        case .captureTime: "Capture time"
+        case .captureTime: "Capture Time"
         case .filename: "Filename"
         }
     }

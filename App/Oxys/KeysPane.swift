@@ -99,7 +99,7 @@ final class KeysModel {
         case .cancel:
             stopRecording()
         case .unsupported:
-            interaction = .recording(target, error: "Oxys cannot use this key. Press another key.")
+            interaction = .recording(target, error: "Oxys can’t use this key. Press another key.")
         case .shortcut(let shortcut):
             attempt(shortcut, target: target, reassign: false)
         }
@@ -162,11 +162,13 @@ struct KeysPane: View {
     private enum ActiveDialog {
         case resetAll
         case importConfirm(ImportRequest)
-        case importError(String)
+        case fileError(title: String, message: String)
         case presetConfirm(PresetChoice)
 
         var importRequest: ImportRequest? { if case .importConfirm(let r) = self { r } else { nil } }
-        var importError: String? { if case .importError(let msg) = self { msg } else { nil } }
+        var fileError: (title: String, message: String)? {
+            if case .fileError(let title, let message) = self { (title, message) } else { nil }
+        }
         var presetChoice: PresetChoice? { if case .presetConfirm(let c) = self { c } else { nil } }
         var isResetAll: Bool { if case .resetAll = self { true } else { false } }
     }
@@ -220,24 +222,26 @@ struct KeysPane: View {
         } message: { request in
             Text(importMessage(request, current: store.editor.customizedCount))
         }
-        .alert("The file cannot be imported",
-               isPresented: Binding(get: { dialog?.importError != nil }, set: { if !$0 { dialog = nil } })) {
+        .alert(dialog?.fileError?.title ?? "",
+               isPresented: Binding(get: { dialog?.fileError != nil }, set: { if !$0 { dialog = nil } })) {
             Button("OK") {}
         } message: {
-            Text(dialog?.importError ?? "")
+            Text(dialog?.fileError?.message ?? "")
         }
         .confirmationDialog("Reset all keys?",
                             isPresented: Binding(get: { dialog?.isResetAll == true }, set: { if !$0 { dialog = nil } })) {
             Button("Reset All", role: .destructive) { store.resetAll() }
         } message: {
-            Text("\(store.editor.customizedCount.formatted()) changed commands go back to the \(store.editor.presetID == nil ? "Default" : "preset") keys. Export the keys first to keep them.")
+            let n = store.editor.customizedCount
+            Text("\(n.formatted()) changed \(n == 1 ? "command resets" : "commands reset") to the \(store.editor.presetID == nil ? "default" : "preset") shortcuts. Export your keymap first to keep them.")
         }
         .confirmationDialog("Use \(dialog?.presetChoice?.name ?? "this key set")?",
                             isPresented: Binding(get: { dialog?.presetChoice != nil }, set: { if !$0 { dialog = nil } }),
                             presenting: dialog?.presetChoice) { choice in
             Button("Use \(choice.name)", role: .destructive) { store.selectPreset(choice.id) }
         } message: { _ in
-            Text("Your \(store.editor.customizedCount.formatted()) changed commands are removed. Export the keys first to keep them.")
+            let n = store.editor.customizedCount
+            Text("Your \(n.formatted()) changed \(n == 1 ? "command will be" : "commands will be") removed. Export your keymap first to keep them.")
         }
     }
 
@@ -269,7 +273,7 @@ struct KeysPane: View {
         if store.editor.customizedCount == 0 {
             store.selectPreset(id)
         } else {
-            dialog = .presetConfirm(PresetChoice(id: id, name: id.flatMap { names[$0] } ?? "the Default keys"))
+            dialog = .presetConfirm(PresetChoice(id: id, name: id.flatMap { names[$0] } ?? "Default Keys"))
         }
     }
 
@@ -297,7 +301,7 @@ struct KeysPane: View {
         switch store.state {
         case .blocked(let reason, let recoveryError):
             VStack(alignment: .leading, spacing: 6) {
-                Label("Oxys cannot use Keymap.json, so the Default keys are on.", systemImage: "exclamationmark.triangle")
+                Label("Oxys can’t use Keymap.json, so the default shortcuts are active.", systemImage: "exclamationmark.triangle")
                     .font(.callout.bold())
                 Text(reason).font(.callout).foregroundStyle(.secondary)
                 if let recoveryError {
@@ -306,7 +310,7 @@ struct KeysPane: View {
                 HStack {
                     Button("Show File in Finder") { store.revealInFinder() }
                     Button("Start Over") { store.startOver() }
-                        .help("Moves the file to Keymap.json.bak and uses the Default keys")
+                        .help("Moves the file to Keymap.json.bak and restores the default shortcuts")
                 }
             }
             .padding(8)
@@ -343,8 +347,8 @@ struct KeysPane: View {
     }
 
     private func importMessage(_ request: ImportRequest, current: Int) -> String {
-        var lines = [current == 0 ? "The keys in the file are used from now on."
-                                  : "This replaces your \(current.formatted()) changed commands with the keys in the file."]
+        var lines = [current == 0 ? "The shortcuts in the file will be used from now on."
+                                  : "This replaces your \(current.formatted()) changed \(current == 1 ? "command" : "commands") with the shortcuts in the file."]
         if !request.preview.problems.isEmpty {
             lines.append("Oxys will ignore \(request.preview.problems.count.formatted()) \(request.preview.problems.count == 1 ? "entry" : "entries"):")
             lines += request.preview.problems.prefix(5)
@@ -358,13 +362,13 @@ struct KeysPane: View {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a keymap file."
+        panel.message = "Choose a keymap file"
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated {
                 switch keys.store.previewImport(from: url) {
                 case .success(let preview): dialog = .importConfirm(ImportRequest(name: url.lastPathComponent, preview: preview))
-                case .failure(let error): dialog = .importError(error.message)
+                case .failure(let error): dialog = .fileError(title: "Can’t Import Keymap", message: error.message)
                 }
             }
         }
@@ -377,7 +381,9 @@ struct KeysPane: View {
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated {
-                do { try keys.store.export(to: url) } catch { dialog = .importError("The keys could not be exported: \(error.localizedDescription)") }
+                do { try keys.store.export(to: url) } catch {
+                    dialog = .fileError(title: "Can’t Export Keymap", message: "The keymap couldn’t be exported: \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -423,7 +429,7 @@ private struct KeyRow: View {
                 if customized {
                     Button { store.reset(command.id) } label: { Image(systemName: "arrow.uturn.backward") }
                         .buttonStyle(.borderless)
-                        .help("Back to the Default keys")
+                        .help(store.editor.presetID == nil ? "Reset to default shortcut" : "Reset to preset shortcut")
                         .accessibilityLabel("Reset the keys of \(command.title)")
                 }
             }
@@ -459,7 +465,7 @@ private struct KeyRow: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("\(command.title), key \(label)")
-        .accessibilityHint("Opens a menu to change or remove the key")
+        .accessibilityHint("Changes or removes this shortcut")
     }
 
     private func noticeView(_ notice: KeysModel.Notice) -> some View {

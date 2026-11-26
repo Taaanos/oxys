@@ -124,7 +124,7 @@ final class LoupeController {
             switch self {
             case .off: "Info off"
             case .name: "Filename and rating"
-            case .exif: "Filename, rating and EXIF"
+            case .exif: "Filename, rating, and EXIF"
             }
         }
     }
@@ -776,7 +776,7 @@ final class LoupeController {
         guard isActive, let canvas, canvas.window != nil, let photo = shown, failure == nil else { return }
         guard RawPolicy.allowsDevelop(rawSetting) else { return }
         guard photo.showsRaw else {
-            announce("\(photo.name) is not a RAW file")
+            announce("\(photo.name) isn’t a RAW file")
             return
         }
         switch developState {
@@ -789,7 +789,7 @@ final class LoupeController {
             previewHeld.insert(photo.url)
             stopDeveloping()
             presented.setDeveloping(false)
-            announce("RAW cancelled, showing the preview")
+            announce("RAW canceled, showing preview")
         case .raw:
             rawWanted.remove(photo.url)
             previewHeld.insert(photo.url)
@@ -875,7 +875,7 @@ final class LoupeController {
             case .failure:
                 rawWanted.remove(photo.url)
                 presented.setDeveloping(false)
-                announce("This RAW cannot be developed. Showing the preview")
+                announce("This RAW can’t be developed. Showing the preview")
             }
         }
         inflightDevelop = InflightDevelop(url: photo.url, task: task)
@@ -1101,7 +1101,7 @@ final class LoupeController {
             return
         }
         if urls.count > 1 {
-            confirm(phrase: "\(urls.count) photos, \(decision.summary)", token: token)
+            confirm(phrase: "\(urls.count.formatted()) photos, \(decision.summary)", token: token)
         } else {
             confirm(phrase: advance ? "\(photo.name), \(decision.summary)" : decision.summary, token: token)
         }

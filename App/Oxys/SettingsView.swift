@@ -56,10 +56,10 @@ private struct GeneralPane: View {
             Section("Workflow") {
                 Toggle(isOn: $reopenLastFolder) {
                     Text("Reopen the last folder at launch")
-                    Text("Each folder remembers its photo, sort and selection, and any decision that could not be saved.")
+                    Text("Each folder remembers its photo, sort, and selection, and any decision that couldn’t be saved.")
                 }
                 Toggle(isOn: $autoAdvance) {
-                    Text("Advance after rating, label or reject")
+                    Text("Advance after rating, label, or reject")
                     Text("Hold ⇧ with a key to apply it and stay on the photo. To switch this on and off, use \(center.keyPhrase("cull.autoAdvance", menu: "Auto-Advance After Rating in the Photo menu")).")
                 }
                 Toggle(isOn: $pairRawJpeg) {
@@ -77,8 +77,8 @@ private struct GeneralPane: View {
                 Text("Sidecars")
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    footerNote("Set RawTherapee's “XMP sidecar style” to match: Adobe for name.xmp, darktable for name.ext.xmp.")
-                    footerNote("Sidecars that already exist are not renamed. New ones use this style, and a photo that only has the other style keeps using that file; the inspector shows which one.")
+                    footerNote("Set RawTherapee’s “XMP sidecar style” to match: Adobe for name.xmp, darktable for name.ext.xmp.")
+                    footerNote("Sidecars that already exist aren’t renamed. New ones use this style, and a photo that only has the other style keeps using that file; the inspector shows which one.")
                 }
             }
         }
@@ -97,21 +97,21 @@ private struct RawPane: View {
     var body: some View {
         Form {
             Section {
-                Picker("RAW decode", selection: $rawMode) {
+                Picker("RAW development", selection: $rawMode) {
                     ForEach(RawMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                 }
             } footer: {
-                footerNote("Never shows previews only. On demand decodes when you use \(center.keyPhrase("zoom.raw", menu: "Develop RAW in the View menu")). Always decodes every RAW. To switch to Always until you quit, use \(center.keyPhrase("zoom.rawAlways", menu: "Always Develop RAW in the View menu")).")
+                footerNote("Never shows previews only. On Demand decodes when you use \(center.keyPhrase("zoom.raw", menu: "Develop RAW in the View menu")). Always decodes every RAW. To switch to Always until you quit, use \(center.keyPhrase("zoom.rawAlways", menu: "Always Develop RAW in the View menu")).")
             }
             Section {
                 Toggle(isOn: $rawAutoActual) {
                     Text("Automatic RAW at 1:1")
-                    Text("In On demand mode, 1:1 decodes the RAW when the preview has fewer pixels than the sensor.")
+                    Text("In On Demand mode, 1:1 decodes the RAW when the preview has fewer pixels than the sensor.")
                 }
                 .disabled(rawMode == RawMode.never.rawValue)
                 Toggle(isOn: $lensCorrection) {
                     Text("Lens correction for RAW")
-                    Text("Applies only to cameras that the system decoder supports. Other cameras are not changed. Use \(center.keyPhrase("zoom.lensCorrection", menu: "Lens Correction in the View menu")).")
+                    Text("Applies only to cameras that the system decoder supports. Other cameras aren’t changed. Use \(center.keyPhrase("zoom.lensCorrection", menu: "Lens Correction in the View menu")).")
                 }
                 .disabled(rawMode == RawMode.never.rawValue)
             }
@@ -162,10 +162,10 @@ private struct AnalysisPane: View {
                 }
                 Button("Reset Peaking to Defaults") { PeakingSettings.reset() }
             } header: {
-                Text("Focus peaking")
+                Text("Focus Peaking")
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    footerNote("Edges marks the outlines of what is sharp. Fine detail marks small detail and texture, and shows more noise. To switch between them in Loupe, use \(center.keyPhrase("overlay.peakingMode", menu: "Peaking Mode in the View menu")).")
+                    footerNote("Edges marks the outlines of what is sharp. Fine Detail marks small detail and texture, and shows more noise. To switch between them in Loupe, use \(center.keyPhrase("overlay.peakingMode", menu: "Peaking Mode in the View menu")).")
                     footerNote("Strict marks only the strongest edges. Loose marks faint ones too. Magenta is rare in photos, so it stands out.")
                 }
             }
@@ -180,7 +180,7 @@ private struct AnalysisPane: View {
                 Toggle("Stripes instead of solid color", isOn: $pattern)
                 Button("Reset Clipping to Defaults") { ClippingSettings.reset() }
             } header: {
-                Text("Highlight and shadow clipping")
+                Text("Highlight and Shadow Clipping")
             } footer: {
                 footerNote("\(center.keyPhrase("overlay.highlights", menu: "Highlight Clipping in the View menu").sentenceCased) marks highlights in red and \(center.keyPhrase("overlay.shadows", menu: "Shadow Clipping in the View menu")) marks shadows in blue. A highlight has any channel at or above its threshold; a shadow has all channels at or below. To open the same values in Loupe, use \(center.keyPhrase("overlay.clippingThresholds", menu: "Clipping Thresholds in the View menu")).")
             }
@@ -240,7 +240,7 @@ private struct MemoryPane: View {
     var body: some View {
         Form {
             Section {
-                Picker("Size", selection: isBudgetAutomatic) {
+                Picker("Limit", selection: isBudgetAutomatic) {
                     Text("Automatic").tag(true)
                     Text("Custom").tag(false)
                 }
@@ -267,22 +267,22 @@ private struct MemoryPane: View {
                     }
                 }
             } header: {
-                Text("Frame cache")
+                Text("Frame Cache")
             } footer: {
                 footerNote("Memory for decoded frames. Automatic is 2 GB, or a quarter of the RAM when that is less.")
             }
 
             Section {
-                Picker("Number", selection: isCountAutomatic) {
+                Picker("Limit", selection: isCountAutomatic) {
                     Text("Automatic").tag(true)
                     Text("Custom").tag(false)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityLabel("Cached RAW frames mode")
                 if rawCount == 0 {
-                    LabeledContent("Number", value: "\(LoupeController.automaticRawCount) frames")
+                    LabeledContent("Maximum", value: "\(LoupeController.automaticRawCount) frames")
                 } else {
-                    LabeledContent("Number") {
+                    LabeledContent("Maximum") {
                         HStack {
                             // Exponential: the slider position is the logarithm of the count, so 1 to 20 keep room.
                             Slider(value: Binding(get: { log(Double(count.wrappedValue)) / log(Double(Self.maxRawCount)) },
@@ -301,9 +301,9 @@ private struct MemoryPane: View {
                     }
                 }
             } header: {
-                Text("Cached RAW frames")
+                Text("Cached RAW Frames")
             } footer: {
-                footerNote("The frame cache size is the higher limit. If the frames do not fit in it, the oldest ones go first.")
+                footerNote("Limited by the frame cache size above. If cached RAW frames exceed that limit, the oldest ones are evicted first.")
             }
 
             Section {
@@ -317,9 +317,9 @@ private struct MemoryPane: View {
                     }
                 }
             } header: {
-                Text("Thumbnail cache")
+                Text("Thumbnail Cache")
             } footer: {
-                footerNote("Small pictures kept so the grid opens fast, up to 2 GB. Clearing removes only these; they are made again as you browse. Your photos, decisions and recent folders stay.")
+                footerNote("Thumbnails are cached (up to 2 GB) so Grid opens quickly. Clearing removes only thumbnails, which are recreated as you browse. Your photos, decisions, and recent folders aren’t affected.")
             }
         }
         .formStyle(.grouped)
@@ -415,7 +415,7 @@ private struct EditorsPane: View {
                 }
                 Button("Add Editor…") { addEditor() }
             } header: {
-                Text("Configured editors")
+                Text("Configured Editors")
             } footer: {
                 footerNote("\(center.keyPhrase("file.edit", menu: "Edit in External Editor in the Photo menu").sentenceCased) opens the selected photos in the default editor. \(center.keyPhrase("file.editIn", menu: "Edit In in the Photo menu").sentenceCased) asks which one. A RAW with its JPEG opens as the RAW. Oxys writes the newest ratings to the sidecars first. Lightroom Classic may only start, or ask to import, instead of opening the files.")
             }

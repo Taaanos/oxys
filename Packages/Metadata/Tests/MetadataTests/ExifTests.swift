@@ -104,7 +104,7 @@ import Testing
 
     @Test func fieldsKeepAFixedOrder() {
         let labels = ExifReader.parse(properties).fields.map(\.label)
-        #expect(labels == ["Camera", "Lens", "Focal length", "Aperture", "Shutter", "ISO", "Exposure comp.", "White balance",
+        #expect(labels == ["Camera", "Lens", "Focal length", "Aperture", "Shutter", "ISO", "Exposure bias", "White balance",
                            "Metering", "Flash", "Taken", "Dimensions", "GPS"])
     }
 }
@@ -156,7 +156,7 @@ import Testing
         a.exposureCompensation = "+0.7 EV"
         b.exposureCompensation = "0 EV"
         let labels = a.compareFields(against: b).map(\.label)
-        #expect(labels.contains("Exposure comp."))
+        #expect(labels.contains("Exposure bias"))
         #expect(!labels.contains("White balance"))
     }
 

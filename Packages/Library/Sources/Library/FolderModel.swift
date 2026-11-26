@@ -90,7 +90,7 @@ public final class FolderModel {
 
     public var banner: Banner? {
         guard !isBannerDismissed else { return nil }
-        if unsavedCount > 0 { return .writeFailed(lastWriteFailure ?? "Could not write sidecars") }
+        if unsavedCount > 0 { return .writeFailed(lastWriteFailure ?? "Couldn’t write sidecars") }
         if let savedCopy { return .savedCopy(savedCopy.folder, count: savedCopy.count) }
         return isReadOnly ? .readOnly : nil
     }
@@ -201,7 +201,7 @@ public final class FolderModel {
             for index in photos.indices where photos[index].sidecar.file == url { photos[index].sidecar.markMalformed(reason: reason) }
             for i in indices(forSidecar: url) { setUnsaved(true, at: i) }
         case .failed(let url, let reason):
-            lastWriteFailure = "Could not write \(url.lastPathComponent): \(reason)"
+            lastWriteFailure = "Couldn’t write \(url.lastPathComponent): \(reason)"
             for i in indices(forSidecar: url) { setUnsaved(true, at: i) }
         }
     }

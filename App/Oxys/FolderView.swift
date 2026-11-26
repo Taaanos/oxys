@@ -96,7 +96,7 @@ struct FolderView: View {
         let head = selected > 0 ? "\(photos) · \(selected.formatted()) selected" : photos
         let new = folder.newFileCount
         guard new > 0 else { return head }
-        return "\(head) · \(new == 1 ? "1 new file" : "\(new) new files"), reload \(reloadKey.isEmpty ? "from the File menu" : "with \(reloadKey)")"
+        return "\(head) · \(new == 1 ? "1 new file" : "\(new.formatted()) new files") (\(reloadKey.isEmpty ? "reload from the File menu" : "\(reloadKey) to reload"))"
     }
 }
 
@@ -126,7 +126,7 @@ private struct ToolbarItems: CustomizableToolbarContent {
                 Text("Compare").tag(ViewMode.compare)
             }
             .pickerStyle(.segmented)
-            .help("Grid\(model.commands.hint("view.grid")), Loupe\(model.commands.hint("view.loupe")) or Compare\(model.commands.hint("compare.enter"))")
+            .help("Grid\(model.commands.hint("view.grid")), Loupe\(model.commands.hint("view.loupe")), or Compare\(model.commands.hint("compare.enter"))")
             .accessibilityLabel("View mode")
             .disabled(model.folder.content != .photos)
         }
@@ -226,9 +226,9 @@ private struct WriteBanner: View {
         case .readOnly:
             "This folder is read-only. Your decisions are kept in memory; save them to another folder, then move the .xmp files next to the photos."
         case .writeFailed(let reason):
-            "\(unsaved == 1 ? "1 decision is" : "\(unsaved) decisions are") not saved: \(reason). They are kept in memory."
+            "\(unsaved == 1 ? "1 decision isn’t" : "\(unsaved.formatted()) decisions aren’t") saved: \(reason). Kept in memory."
         case .savedCopy(let folder, let count):
-            "Saved \(count == 1 ? "1 sidecar" : "\(count) sidecars") to \(folder.lastPathComponent). Move them next to the photos to reunite them."
+            "Saved \(count == 1 ? "1 sidecar" : "\(count.formatted()) sidecars") to \(folder.lastPathComponent). Move them next to the photos to reunite them."
         }
     }
 

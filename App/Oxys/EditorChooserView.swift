@@ -23,9 +23,9 @@ struct EditorChooserView: View {
                     HStack {
                         Text(index < 9 ? "\(index + 1)" : "").foregroundStyle(.secondary).frame(width: 16)
                         Text(editor.name)
-                        if editor.id == model.editors.defaultEditor?.id { Text("default").foregroundStyle(.secondary) }
+                        if editor.id == model.editors.defaultEditor?.id { Text("Default").foregroundStyle(.secondary) }
                         Spacer()
-                        if !installed { Text("not installed").foregroundStyle(.secondary) }
+                        if !installed { Text("Not Installed").foregroundStyle(.secondary) }
                     }
                     .padding(.horizontal, 8).padding(.vertical, 5)
                     .background(index == model.editorChooserIndex ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))

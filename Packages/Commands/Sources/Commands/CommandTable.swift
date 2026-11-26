@@ -198,7 +198,7 @@ public struct CommandTable: Sendable {
                        Shortcut(.position(.equal), [.command, .shift])]),
 
         // Zoom (M-14). `Z` toggles Fit and 1:1, and shows 1:1 only while held; `⌘1` and `⌘0` are explicit.
-        Command("zoom.toggle", "Toggle Fit / 1:1", menu: .init(.view, group: 1), modes: loupeAndCompare, requires: .photos,
+        Command("zoom.toggle", "Zoom to Fit or 1:1", menu: .init(.view, group: 1), modes: loupeAndCompare, requires: .photos,
                 kind: .toggleOrHold, keys: [Shortcut(.position(.z))]),
         Command("zoom.actual", "Actual Size (1:1)", menu: .init(.view, group: 1), modes: loupeAndCompare, requires: .photos,
                 keys: [Shortcut(.position(.digit1), [.command])]),
@@ -297,7 +297,7 @@ public struct CommandTable: Sendable {
         // `⌥⌘T` is the toolbar alone.
         Command("view.chrome", "Hide Toolbar", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.t), [.option, .command])]),
-        Command("view.focus", "Focus Mode", menu: .init(.view, group: 2),
+        Command("view.focus", "Enter Focus Mode", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.tab))]),
         // The film strip (V-20): a row of thumbnails under the picture in Loupe, off at first launch, hidden by focus mode.
         Command("view.filmstrip", "Show Film Strip", menu: .init(.view, group: 2), modes: loupe, requires: .photos,
@@ -354,7 +354,7 @@ public struct CommandTable: Sendable {
         // and runs in the background; `⌘.` cancels it or closes its summary.
         Command("file.extract", "Export…", menu: .init(.photo, group: 4), requires: .photos,
                 symbol: "square.and.arrow.down", keys: [Shortcut(.position(.e), [.command, .shift])]),
-        Command("file.extractCancel", "Cancel or Close Export", menu: .init(.photo, group: 5),
+        Command("file.extractCancel", "Cancel Export", menu: .init(.photo, group: 5),
                 keys: [Shortcut(.position(.period), [.command])]),
 
         // The command bar (M-23): `⌘K` (and `?` alias) in every mode. Lists the mode's shortcuts and runs any enabled command.

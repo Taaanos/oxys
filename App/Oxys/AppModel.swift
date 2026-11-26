@@ -488,7 +488,8 @@ final class AppModel {
         commands.register("file.extract", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && !extract.isRunning }) { [unowned self] _ in
             exportPhotos()
         }
-        commands.register("file.extractCancel", isAvailable: { [unowned self] in extract.isShowing }) { [unowned self] _ in
+        commands.register("file.extractCancel", isAvailable: { [unowned self] in extract.isShowing },
+                          title: { [unowned self] in extract.isRunning ? "Cancel Export" : "Close Export Summary" }) { [unowned self] _ in
             if extract.isRunning { extract.cancel() } else { extract.dismiss() }
         }
         commands.register("help.cheatsheet") { [unowned self] _ in toggleCheatSheet() }
@@ -502,7 +503,7 @@ final class AppModel {
         commands.register("view.chrome", title: { [unowned self] in toolbarVisible ? "Hide Toolbar" : "Show Toolbar" }) { [unowned self] _ in
             panelKey(.toolbar, saved: showToolbar, toggle: { setToolbar(!showToolbar) }, turnOn: { setToolbar(true) })
         }
-        commands.register("view.focus", title: { [unowned self] in focus.isOn ? "Leave Focus Mode" : "Focus Mode" }) { [unowned self] _ in
+        commands.register("view.focus", title: { [unowned self] in focus.isOn ? "Exit Focus Mode" : "Enter Focus Mode" }) { [unowned self] _ in
             toggleFocus()
         }
         commands.register("view.fullscreen", title: {
@@ -797,7 +798,7 @@ final class AppModel {
     private func announceSelection() {
         guard commands.mode != .grid else { return }
         let count = folder.selection.count
-        announce(count == 0 ? "Selection cleared" : count == 1 ? "1 photo selected" : "\(count) photos selected")
+        announce(count == 0 ? "Selection cleared" : count == 1 ? "1 photo selected" : "\(count.formatted()) photos selected")
     }
 
     func setInspector(_ on: Bool) {
@@ -890,8 +891,10 @@ final class AppModel {
         let count = folder.photos.filter(\.sidecar.unsaved).count
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = count == 1 ? "1 decision is not saved" : "\(count.formatted()) decisions are not saved"
-        alert.informativeText = "Their sidecars could not be written to the photo folder. Save them to another folder, or quit: Oxys keeps them and tries again when you reopen this folder."
+        alert.messageText = count == 1 ? "1 Unsaved Decision" : "\(count.formatted()) Unsaved Decisions"
+        alert.informativeText = count == 1
+            ? "Its sidecar couldn’t be written to the photo folder. Save it to another folder, or quit now—Oxys keeps it and will try again when you reopen this folder."
+            : "Their sidecars couldn’t be written to the photo folder. Save them to another folder, or quit now—Oxys keeps them and will try again when you reopen this folder."
         alert.addButton(withTitle: "Save Decisions To…")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit Anyway")

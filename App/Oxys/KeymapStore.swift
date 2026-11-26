@@ -78,7 +78,7 @@ final class KeymapStore {
                 editor.load(KeymapFile())
                 return
             }
-            return block("The file cannot be read: \(error.localizedDescription)")
+            return block("The file can’t be read: \(error.localizedDescription)")
         }
         do {
             let file = try KeymapFile.decode(data)
@@ -88,7 +88,7 @@ final class KeymapStore {
             state = .ready()
             editor.load(file)
         } catch {
-            block("The file is not valid: \(error.localizedDescription)")
+            block("The file isn’t valid: \(error.localizedDescription)")
         }
     }
 
@@ -143,7 +143,7 @@ final class KeymapStore {
             return result
         } catch {
             editor = previous
-            state = .ready(writeError: "The keys could not be saved: \(error.localizedDescription)")
+            state = .ready(writeError: "The shortcuts couldn’t be saved: \(error.localizedDescription)")
             Self.log.error("Keymap write failed: \(error.localizedDescription, privacy: .public)")
             return nil
         }
@@ -177,7 +177,7 @@ final class KeymapStore {
             }
             return .success(ImportPreview(file: file, problems: Keymap.resolve(table: editor.table, file: file).problems))
         } catch {
-            return .failure(KeymapImportError("The file is not a keymap file: \(error.localizedDescription)"))
+            return .failure(KeymapImportError("The file isn’t a valid keymap: \(error.localizedDescription)"))
         }
     }
 
@@ -198,7 +198,7 @@ final class KeymapStore {
             try? FileManager.default.removeItem(at: backup)
             try FileManager.default.moveItem(at: url, to: backup)
         } catch {
-            state = .blocked(reason: reason, recoveryError: "The old file could not be moved: \(error.localizedDescription)")
+            state = .blocked(reason: reason, recoveryError: "The old file couldn’t be moved: \(error.localizedDescription)")
             return
         }
         reload()

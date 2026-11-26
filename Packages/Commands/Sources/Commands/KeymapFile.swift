@@ -79,22 +79,22 @@ extension KeymapFile.Entry {
             case "control": mods.insert(.control)
             case "option": mods.insert(.option)
             case "command": mods.insert(.command)
-            default: return .failure(.init("unknown modifier \"\(name)\"."))
+            default: return .failure(.init("unknown modifier “\(name)”."))
             }
         }
         switch (position, character) {
         case (let name?, nil):
-            guard let key = PhysicalKey(name: name) else { return .failure(.init("unknown key \"\(name)\".")) }
+            guard let key = PhysicalKey(name: name) else { return .failure(.init("unknown key “\(name)”.")) }
             return .success(Shortcut(.position(key), mods))
         case (nil, let text?):
-            guard text.count == 1, let c = text.first else { return .failure(.init("\"character\" must be one character.")) }
+            guard text.count == 1, let c = text.first else { return .failure(.init("“character” must be one character.")) }
             // ⇧ and ⌥ are part of producing the character, so a character binding cannot name them.
             guard mods.isDisjoint(with: [.shift, .option]) else {
-                return .failure(.init("a character key cannot list shift or option; use \"position\"."))
+                return .failure(.init("a character key can’t list shift or option; use “position”."))
             }
             return .success(Shortcut(.character(c), mods))
         default:
-            return .failure(.init("give exactly one of \"position\" and \"character\"."))
+            return .failure(.init("give exactly one of “position” and “character”."))
         }
     }
 }
@@ -128,7 +128,7 @@ extension Keymap {
         let file: KeymapFile
         do { file = try KeymapFile.decode(userFile) } catch {
             let defaults = resolve(table: table, file: nil, presets: presets)
-            return ResolvedKeymap(keymap: defaults.keymap, problems: ["Keymap file is not valid: \(error.localizedDescription)"])
+            return ResolvedKeymap(keymap: defaults.keymap, problems: ["Keymap file isn’t valid: \(error.localizedDescription)"])
         }
         return resolve(table: table, file: file, presets: presets)
     }
@@ -146,7 +146,7 @@ extension Keymap {
             if let preset = presets.first(where: { $0.id == id }) {
                 apply(preset.file, to: &bindings, table: table, label: "Preset \(preset.name)", problems: &problems)
             } else {
-                problems.append("Keymap: unknown preset \"\(id)\".")
+                problems.append("Keymap: unknown preset “\(id)”.")
             }
         }
         apply(file, to: &bindings, table: table, label: "Keymap", problems: &problems)
@@ -160,7 +160,7 @@ extension Keymap {
         var overridden: Set<CommandID> = []
         for (name, entries) in file.bindings.sorted(by: { $0.key < $1.key }) {
             guard let command = table[CommandID(rawValue: name)] else {
-                problems.append("\(label): unknown command \"\(name)\".")
+                problems.append("\(label): unknown command “\(name)”.")
                 continue
             }
             overridden.insert(command.id)
