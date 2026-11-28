@@ -35,6 +35,8 @@ public final class LoupeGPU: @unchecked Sendable {
     let peaking: PeakingGPU?
     /// Highlight and shadow clipping (V-07); nil only if its shaders failed to build.
     let clipping: ClippingGPU?
+    /// AF-point reticle and box overlay; nil only if its shaders failed to build.
+    let focusOverlay: FocusOverlayGPU?
 
     private init?() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
@@ -65,6 +67,7 @@ public final class LoupeGPU: @unchecked Sendable {
         (self.device, self.queue, self.pipeline, self.sampler, self.nearestSampler) = (device, queue, pipeline, sampler, nearestSampler)
         peaking = PeakingGPU(device: device, vertex: vertex, pixelFormat: Self.pixelFormat)
         clipping = ClippingGPU(device: device, vertex: vertex, pixelFormat: Self.pixelFormat)
+        focusOverlay = FocusOverlayGPU(device: device, pixelFormat: Self.pixelFormat)
         ciContext = CIContext(mtlCommandQueue: queue, options: [
             .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) as Any,
             .cacheIntermediates: false,

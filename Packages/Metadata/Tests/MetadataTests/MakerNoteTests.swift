@@ -11,10 +11,31 @@ import Testing
 
     // MARK: Sony
 
-    private func sonyFile(orientation: Int = 1, location: [Int] = [7008, 4672, 3810, 2423], header: Bool = true) -> Data {
-        le.file(make: "SONY", orientation: orientation, exif: [le.ascii(0xA434, "Viltrox 20mm F2.8 FE")]) { position in
+    private func sonyFile(
+        model: String? = nil,
+        orientation: Int = 1,
+        location: [Int] = [7008, 4672, 3810, 2423],
+        header: Bool = true,
+        focusMode: UInt8? = nil,
+        areaMode: UInt8? = nil,
+        tracking: UInt8? = nil,
+        frameSize: (width: Int, height: Int, valid: Int, asShorts: Bool)? = nil
+    ) -> Data {
+        let ifd0Extra = model.map { [le.ascii(0x0110, $0)] } ?? []
+        return le.file(make: "SONY", orientation: orientation, exif: [le.ascii(0xA434, "Viltrox 20mm F2.8 FE")], ifd0Extra: ifd0Extra) { position in
             let prefix: [UInt8] = header ? Array("SONY DSC ".utf8) + [0, 0, 0] : []
-            return prefix + le.ifd([le.shorts(0x2027, location)], origin: position + prefix.count, base: 0).bytes
+            var entries: [TIFFFixture.Entry] = [le.shorts(0x2027, location)]
+            if let focusMode { entries.append(le.bytes(0x201B, [focusMode])) }
+            if let areaMode { entries.append(le.bytes(0x201C, [areaMode])) }
+            if let tracking { entries.append(le.bytes(0x2021, [tracking])) }
+            if let frameSize {
+                if frameSize.asShorts {
+                    entries.append(le.shorts(0x2037, [frameSize.width, frameSize.height, frameSize.valid]))
+                } else {
+                    entries.append(le.blob(0x2037, le.u16(frameSize.width) + le.u16(frameSize.height) + le.u16(frameSize.valid)))
+                }
+            }
+            return prefix + le.ifd(entries, origin: position + prefix.count, base: 0).bytes
         }
     }
 
@@ -40,6 +61,87 @@ import Testing
     @Test func sonyPointOutsideTheFrameIsRejected() throws {
         let info = try #require(MakerNoteReader.read(from: sonyFile(location: [100, 100, 500, 50])))
         #expect(info.afPoints.isEmpty)
+    }
+
+    @Test func sonyFocusFrameSizePopulatesAreaAndSwapsWhenRotated() throws {
+        // UNDEFINED[6] encoding (standard ILCE-7CM2 / ILCE-7RM5 layout) with orientation 8 (.left).
+        let undefinedInfo = try #require(MakerNoteReader.read(from: sonyFile(
+            model: "ILCE-7CM2", orientation: 8, frameSize: (438, 285, 257, false)
+        )))
+        let rawPt = try #require(undefinedInfo.afPoints.first)
+        #expect(abs((rawPt.width ?? 0) - 438.0 / 7008) < 1e-9)
+        #expect(abs((rawPt.height ?? 0) - 285.0 / 4672) < 1e-9)
+        let uprightPt = try #require(undefinedInfo.uprightAFPoints.first)
+        #expect(abs(uprightPt.x - 2423.0 / 4672) < 1e-9)
+        #expect(abs(uprightPt.y - (1 - 3810.0 / 7008)) < 1e-9)
+        #expect(abs((uprightPt.width ?? 0) - 285.0 / 4672) < 1e-9)
+        #expect(abs((uprightPt.height ?? 0) - 438.0 / 7008) < 1e-9)
+
+        // SHORT[3] encoding is also accepted.
+        let shortInfo = try #require(MakerNoteReader.read(from: sonyFile(
+            model: "ILCE-7RM5", frameSize: (208, 211, 1, true)
+        )))
+        #expect(abs((shortInfo.afPoints.first?.width ?? 0) - 208.0 / 7008) < 1e-9)
+        #expect(abs((shortInfo.afPoints.first?.height ?? 0) - 211.0 / 4672) < 1e-9)
+
+        // Unavailable flag (0), zero size, or size larger than frame drop area while keeping coordinates.
+        for bad in [(438, 285, 0, false), (0, 285, 1, false), (8000, 285, 1, false), (438, 5000, 1, false)] {
+            let info = try #require(MakerNoteReader.read(from: sonyFile(frameSize: bad)))
+            let p = try #require(info.afPoints.first)
+            #expect(p.area == nil)
+        }
+    }
+
+    @Test func sonyManualFocusSuppressesAFPointExceptOnExcludedDSCModels() throws {
+        // Confirmed manual focus on ILCE, exempt DSC, and unknown nil model suppresses stale FocusLocation.
+        for model in [String?("ILCE-7CM2"), "DSC-RX100M7", nil] {
+            let info = try #require(MakerNoteReader.read(from: sonyFile(
+                model: model, focusMode: 0, areaMode: 3, tracking: 1, frameSize: (208, 211, 1, false)
+            )))
+            #expect(info.afMode == "Manual focus")
+            #expect(info.af == nil)
+            #expect(info.focusAnchor == nil)
+            #expect(info.uprightAFPoints.isEmpty)
+            #expect(info.afFields == [
+                ExifInfo.Field("AF mode", "Manual focus"),
+                ExifInfo.Field("AF point", "None (manual focus)"),
+            ])
+        }
+
+        // Legacy DSC- models always write 0 for 0x201B and must NOT be suppressed.
+        let legacyDSC = try #require(MakerNoteReader.read(from: sonyFile(
+            model: "DSC-RX100M3", focusMode: 0, areaMode: 3, tracking: 1
+        )))
+        #expect(legacyDSC.afMode == nil)
+        #expect(legacyDSC.afPoints.count == 1)
+
+        // DMF keeps AF point.
+        let dmf = try #require(MakerNoteReader.read(from: sonyFile(
+            model: "ILCE-7RM5", focusMode: 6, areaMode: 3
+        )))
+        #expect(dmf.afMode == "DMF, Flexible Spot")
+        #expect(dmf.afPoints.count == 1)
+    }
+
+    @Test func sonyAFModeCombinesFocusAreaAndTracking() throws {
+        let face = try #require(MakerNoteReader.read(from: sonyFile(model: "ILCE-7CM2", focusMode: 3, areaMode: 0, tracking: 1)))
+        #expect(face.afMode == "AF-C, Wide, Face tracking")
+
+        let zone = try #require(MakerNoteReader.read(from: sonyFile(model: "ZV-1", focusMode: 3, areaMode: 11, tracking: 0)))
+        #expect(zone.afMode == "AF-C, Zone")
+
+        let spot = try #require(MakerNoteReader.read(from: sonyFile(model: "ILCE-7RM4", focusMode: 3, areaMode: 3, tracking: 0)))
+        #expect(spot.afMode == "AF-C, Flexible Spot")
+
+        let center = try #require(MakerNoteReader.read(from: sonyFile(model: "ILCE-7RM4A", focusMode: 4, areaMode: 1, tracking: 0)))
+        #expect(center.afMode == "AF-A, Center")
+
+        let lockOn = try #require(MakerNoteReader.read(from: sonyFile(model: "ILCE-7RM4", focusMode: 3, areaMode: 0, tracking: 2)))
+        #expect(lockOn.afMode == "AF-C, Wide, Lock-on AF")
+
+        // Older A-mount bodies use a different area table, so 0x201C is omitted while 0x201B stays.
+        let aMount = try #require(MakerNoteReader.read(from: sonyFile(model: "SLT-A99", focusMode: 2, areaMode: 3, tracking: 0)))
+        #expect(aMount.afMode == "AF-S")
     }
 
     @Test func theAnchorIsInTheUprightPicture() throws {
@@ -128,14 +230,23 @@ import Testing
     // MARK: Nikon
 
     /// A type 3 Nikon note: "Nikon\0", version, two pad bytes, then a TIFF header that its offsets count from.
-    private func nikonFile(afInfo: [UInt8]?, lens: Bool = true) -> Data {
-        be.file(make: "NIKON CORPORATION", orientation: 1) { position in
+    private func nikonFile(
+        afInfo: [UInt8]?,
+        lens: Bool = true,
+        fileBigEndian: Bool = true,
+        noteBigEndian: Bool = true,
+        orientation: Int = 1,
+        extra: [TIFFFixture.Entry] = []
+    ) -> Data {
+        let file = fileBigEndian ? be : le
+        let noteFix = noteBigEndian ? be : le
+        return file.file(make: "NIKON CORPORATION", orientation: orientation) { position in
             let start = position + 10
-            var entries: [TIFFFixture.Entry] = []
-            if lens { entries.append(be.rationals(0x0084, [(240, 10), (700, 10), (28, 10), (28, 10)])) }
-            if let afInfo { entries.append(be.blob(0x00B7, afInfo)) }
-            let note = be.ifd(entries, origin: start + 8, base: start).bytes
-            return Array("Nikon\0".utf8) + [2, 0x10, 0, 0] + be.header + note
+            var entries: [TIFFFixture.Entry] = extra
+            if lens { entries.append(noteFix.rationals(0x0084, [(240, 10), (700, 10), (28, 10), (28, 10)])) }
+            if let afInfo { entries.append(noteFix.blob(0x00B7, afInfo)) }
+            let note = noteFix.ifd(entries, origin: start + 8, base: start).bytes
+            return Array("Nikon\0".utf8) + [2, 0x10, 0, 0] + noteFix.header + note
         }
     }
 
@@ -144,6 +255,27 @@ import Testing
         b.replaceSubrange(0..<4, with: Array(version.utf8))
         for (offset, value) in [(0x10, frame.0), (0x12, frame.1), (0x14, x), (0x16, y), (0x18, area.0), (0x1A, area.1)] {
             b.replaceSubrange(offset..<offset + 2, with: be.u16(value))
+        }
+        return b
+    }
+
+    private func nikonZAF(
+        fixture: TIFFFixture,
+        version: String,
+        available: UInt8 = 1,
+        frame: (Int, Int) = (5568, 3712),
+        x: Int = 3776,
+        y: Int = 1741,
+        area: (Int, Int) = (552, 540)
+    ) -> [UInt8] {
+        let base = version.hasPrefix("04") ? 0x3E : 0x2A
+        var b = [UInt8](repeating: 0, count: base + 12 + 8)
+        b.replaceSubrange(0..<4, with: Array(version.utf8))
+        b[4] = 2
+        b[7] = available
+        for (index, value) in [frame.0, frame.1, x, y, area.0, area.1].enumerated() {
+            let offset = base + 2 * index
+            b.replaceSubrange(offset..<offset + 2, with: fixture.u16(value))
         }
         return b
     }
@@ -162,13 +294,96 @@ import Testing
     }
 
     @Test func nikonVersionsThatAreNotReadGiveNoPoint() throws {
-        let info = try #require(MakerNoteReader.read(from: nikonFile(afInfo: nikonAF(version: "0300"))))
-        #expect(info.afPoints.isEmpty)
+        for version in ["0200", "0500"] {
+            let info = try #require(MakerNoteReader.read(from: nikonFile(afInfo: nikonZAF(fixture: be, version: version))))
+            #expect(info.afPoints.isEmpty)
+        }
     }
 
     @Test func nikonPointOutsideTheFrameIsRejected() throws {
         let info = try #require(MakerNoteReader.read(from: nikonFile(afInfo: nikonAF(x: 9000))))
         #expect(info.afPoints.isEmpty)
+    }
+
+    @Test func nikonZAFInfo2ReadsVersions03xxAnd04xxAcrossEndianness() throws {
+        for (fileBE, noteBE) in [(false, false), (false, true), (true, true)] {
+            let noteFix = noteBE ? be : le
+            for version in ["0300", "0301", "0400", "0401", "0402"] {
+                let blob = nikonZAF(fixture: noteFix, version: version, available: 1, frame: (5568, 3712), x: 3776, y: 1741, area: (552, 540))
+                let data = nikonFile(afInfo: blob, fileBigEndian: fileBE, noteBigEndian: noteBE)
+                let info = try #require(MakerNoteReader.read(from: data))
+                let p = try #require(info.afPoints.first)
+                #expect(info.afFrameWidth == 5568 && info.afFrameHeight == 3712)
+                #expect(abs(p.x - 3776.0 / 5568) < 1e-9 && abs(p.y - 1741.0 / 3712) < 1e-9)
+                #expect(abs((p.width ?? 0) - 552.0 / 5568) < 1e-9)
+                #expect(abs((p.height ?? 0) - 540.0 / 3712) < 1e-9)
+            }
+        }
+    }
+
+    @Test func nikonZZeroAreaLeavesAreaNilAndUnavailableGivesNoPoint() throws {
+        let zeroArea = nikonFile(afInfo: nikonZAF(fixture: le, version: "0301", frame: (6048, 4024), x: 3024, y: 1160, area: (0, 0)),
+                                 fileBigEndian: false, noteBigEndian: false)
+        let info = try #require(MakerNoteReader.read(from: zeroArea))
+        let p = try #require(info.afPoints.first)
+        #expect(p.area == nil)
+
+        for blob in [
+            nikonZAF(fixture: le, version: "0400", available: 0, frame: (8256, 5504), x: 4905, y: 2461, area: (291, 323)),
+            nikonZAF(fixture: le, version: "0301", available: 1, frame: (8256, 5504), x: 0, y: 0, area: (291, 323)),
+            nikonZAF(fixture: le, version: "0301", available: 1, frame: (0, 0), x: 4905, y: 2461, area: (291, 323)),
+            Array(nikonZAF(fixture: le, version: "0301").prefix(0x2A + 10)),
+        ] {
+            let emptyInfo = try #require(MakerNoteReader.read(from: nikonFile(afInfo: blob, fileBigEndian: false, noteBigEndian: false)))
+            #expect(emptyInfo.af == nil)
+        }
+    }
+
+    @Test func nikonZCropModeRemapsPointAndAreaAndRejectsOutsideCrop() throws {
+        // DX crop (3984x2656) on a 6048x4032 FX frame shifts by ((6048-3984)/2, (4032-2656)/2) = (1032, 688).
+        for (fileBE, noteBE) in [(false, false), (false, true), (true, true)] {
+            let fix = noteBE ? be : le
+            let extra = [
+                fix.shorts(0x001B, [1, 6064, 4040, 3984, 2656, 0, 0]),
+                fix.shorts(0x0045, [8, 8, 3984, 2656]),
+            ]
+            let blob = nikonZAF(fixture: fix, version: "0401", frame: (6048, 4032), x: 4000, y: 1000, area: (300, 200))
+            let info = try #require(MakerNoteReader.read(from: nikonFile(
+                afInfo: blob, fileBigEndian: fileBE, noteBigEndian: noteBE, extra: extra
+            )))
+            let p = try #require(info.afPoints.first)
+            #expect(info.afFrameWidth == 3984 && info.afFrameHeight == 2656)
+            #expect(abs(p.x - 2968.0 / 3984) < 1e-9 && abs(p.y - 312.0 / 2656) < 1e-9)
+            #expect(abs((p.width ?? 0) - 300.0 / 3984) < 1e-9 && abs((p.height ?? 0) - 200.0 / 2656) < 1e-9)
+        }
+
+        // Points just outside the crop rectangle [1032..<5016, 688..<3344] are dropped.
+        for (x, y) in [(1031, 2016), (3023, 687), (5016, 2016), (3023, 3344)] {
+            let extra = [
+                be.shorts(0x001B, [1, 6064, 4040, 3984, 2656, 0, 0]),
+                be.shorts(0x0045, [8, 8, 3984, 2656]),
+            ]
+            let blob = nikonZAF(fixture: be, version: "0401", frame: (6048, 4032), x: x, y: y, area: (300, 200))
+            let info = try #require(MakerNoteReader.read(from: nikonFile(afInfo: blob, extra: extra)))
+            #expect(info.af == nil)
+        }
+
+        // Uncropped, zeroed, or malformed CropArea leaves original 6048x4024 frame intact.
+        for extra in [
+            [le.shorts(0x001B, [1, 6064, 4040, 6064, 4040, 0, 0])],
+            [le.shorts(0x001B, [1, 6064, 4040, 0, 0, 0, 0]), le.shorts(0x0045, [8, 8, 3984, 2656])],
+            [le.shorts(0x001B, [1, 6064, 4040, 3984, 2656, 0, 0]), le.longs(0x0045, [8, 8, 3984, 2656])],
+            [le.shorts(0x001B, [1, 6064, 4040, 3984, 2656, 0, 0]), le.shorts(0x0045, [0, 0, 3984])],
+            [le.shorts(0x001B, [1, 6064, 4040, 3984, 2656, 0, 0]), le.shorts(0x0045, [8, 8, 0, 0])],
+        ] {
+            let blob = nikonZAF(fixture: le, version: "0301", frame: (6048, 4024), x: 1512, y: 580, area: (300, 200))
+            let info = try #require(MakerNoteReader.read(from: nikonFile(
+                afInfo: blob, fileBigEndian: false, noteBigEndian: false, extra: extra
+            )))
+            #expect(info.afFrameWidth == 6048 && info.afFrameHeight == 4024)
+            let p = try #require(info.afPoints.first)
+            #expect(abs(p.x - 1512.0 / 6048) < 1e-9 && abs(p.y - 580.0 / 4024) < 1e-9)
+        }
     }
 
     // MARK: Fujifilm

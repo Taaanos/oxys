@@ -69,6 +69,24 @@ struct TIFFDirectory {
         return base + Int(offset)
     }
 
+    /// Single BYTE value, bounds-checked.
+    func byte(_ tag: UInt16) -> UInt8? {
+        guard let e = entry(tag), e.type == .byte, e.count == 1, let start = valuePosition(e) else { return nil }
+        return reader.u8(start)
+    }
+
+    /// Fixed-length array of unsigned SHORT values, bounds-checked.
+    func exactShorts(_ tag: UInt16, count: Int) -> [Int]? {
+        guard count > 0, let e = entry(tag), e.type == .short, e.count == count, let start = valuePosition(e) else { return nil }
+        var values: [Int] = []
+        values.reserveCapacity(count)
+        for i in 0..<count {
+            guard let v = reader.u16(start + i * 2) else { return nil }
+            values.append(Int(v))
+        }
+        return values
+    }
+
     /// Integer values of BYTE, SHORT, LONG and their signed kinds, up to `limit` of them.
     func integers(_ tag: UInt16, limit: Int = 4096) -> [Int] {
         guard let e = entry(tag), let start = valuePosition(e) else { return [] }

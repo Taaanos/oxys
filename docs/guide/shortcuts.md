@@ -62,6 +62,7 @@ This page lists the Default keys. You can change any key, or use the Photo Mecha
 | `H` | Highlight clipping, tap or hold | Loupe, Compare |
 | `S` | Shadow clipping, tap or hold | Loupe, Compare |
 | `⌥H` | Clipping thresholds | Loupe, Compare |
+| `P` | AF points, tap or hold | Loupe, Compare |
 | `I` | Cycle info: off, filename and rating, EXIF | Loupe, Compare |
 | `⇧I` | Histogram on or off | Loupe |
 | `⌥I` | Show or hide decision | Loupe, Compare |

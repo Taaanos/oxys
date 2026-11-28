@@ -57,13 +57,39 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
     let afX = rng.int(in: 0...6000)
     let afY = rng.int(in: 0...4000)
     let afMode = rng.int(in: 0...10)
+    let sonyModel = rng.pick(["ILCE-7RM5", "ILCE-7CM2", "ZV-1", "DSC-RX100M3", "DSC-RX100M7", "SLT-A99"])
+    let fw = rng.int(in: 0...800)
+    let fh = rng.int(in: 0...800)
+    let valid = rng.pick([0, 1, 257])
+    let sonyFocusMode = UInt8(rng.pick([0, 2, 3, 4, 6]))
+    let sonyAreaMode = UInt8(rng.pick([0, 1, 3, 11, 12, 13]))
+    let sonyTracking = UInt8(rng.pick([0, 1, 2]))
+    let nikonSub = TIFFFixture(bigEndian: rng.bool())
+    let nikonVer = rng.pick(["0101", "0300", "0301", "0400", "0401", "0402"])
+    let nikonCropped = rng.bool()
+    let nikonCropW = 3984, nikonCropH = 2656
+    let nikonAFBlob: [UInt8] = {
+        let base = nikonVer.hasPrefix("01") ? 0x10 : (nikonVer.hasPrefix("04") ? 0x3E : 0x2A)
+        var b = [UInt8](repeating: 0, count: base + 16)
+        b.replaceSubrange(0..<4, with: Array(nikonVer.utf8))
+        if !nikonVer.hasPrefix("01") { b[7] = 1 }
+        for (i, val) in [6000, 4000, afX, afY, 240, 200].enumerated() {
+            b.replaceSubrange((base + 2 * i)..<(base + 2 * i + 2), with: nikonSub.u16(val))
+        }
+        return b
+    }()
 
-    return fixture.file(make: make, orientation: orient, exif: exif) { position in
+    return fixture.file(make: make, orientation: orient, exif: exif, ifd0Extra: [fixture.ascii(0x0110, sonyModel)]) { position in
         switch make {
         case "SONY":
-            // Sony maker note IFD with focus location (0x2027) and lens spec
+            // Sony maker note IFD with FocusMode (0x201B), AFAreaModeSetting (0x201C), AFTracking (0x2021),
+            // FocusLocation (0x2027), and FocusFrameSize (0x2037).
             let entries = [
+                TIFFFixture.Entry(tag: 0x201B, type: 1, count: 1, data: [sonyFocusMode]),
+                TIFFFixture.Entry(tag: 0x201C, type: 1, count: 1, data: [sonyAreaMode]),
+                TIFFFixture.Entry(tag: 0x2021, type: 1, count: 1, data: [sonyTracking]),
                 fixture.shorts(0x2027, [6000, 4000, afX, afY]),
+                fixture.blob(0x2037, fixture.u16(fw) + fixture.u16(fh) + fixture.u16(valid)),
                 fixture.shorts(0xB029, [afMode]),
             ]
             return fixture.ifd(entries, origin: position, base: 0).bytes
@@ -75,10 +101,15 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
             return fixture.ifd(entries, origin: position, base: 0).bytes
         case "NIKON CORPORATION":
             // Nikon Type 3 maker note has 10-byte "Nikon\0\2\x10\0\0" prefix followed by an embedded TIFF header.
-            let sub = TIFFFixture(bigEndian: fixture.bigEndian)
-            let inner = sub.header + sub.ifd([
-                sub.rationals(0x0084, [(24, 1), (70, 1), (28, 10), (28, 10)]),
-            ], origin: 8, base: 0).bytes
+            var entries = [
+                nikonSub.rationals(0x0084, [(24, 1), (70, 1), (28, 10), (28, 10)]),
+                nikonSub.blob(0x00B7, nikonAFBlob),
+            ]
+            if nikonCropped {
+                entries.append(nikonSub.shorts(0x001B, [1, 6000, 4000, nikonCropW, nikonCropH, 0, 0]))
+                entries.append(nikonSub.shorts(0x0045, [0, 0, nikonCropW, nikonCropH]))
+            }
+            let inner = nikonSub.header + nikonSub.ifd(entries, origin: 8, base: 0).bytes
             return Array("Nikon\0".utf8) + [2, 0x10, 0, 0] + inner
         case "FUJIFILM":
             // Fujifilm maker note: "FUJIFILM" + LE u32(12) + IFD relative to maker note start.
@@ -379,6 +410,143 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
             let baDiff = Set(b.compareFields(against: a).filter(\.differs).map(\.label))
             #expect(abDiff == baDiff,
                     "seed=\(hex(seed)) step=\(step): EXIF diff not symmetric (\(abDiff) != \(baDiff))")
+        }
+    }
+
+    @Test(arguments: [UInt64(0x9801), 0x9802, 0x9803, 0x9804])
+    func sonyAFDecodingInvariants(seed: UInt64) throws {
+        var rng = SeededRNG(seed: seed)
+        let exemptDSCs = ["DSC-RX100M7", "DSC-RX10M4", "DSC-HX99"]
+        let excludedDSCs = ["DSC-RX100M3", "DSC-RX10M2", "DSC-W800"]
+        let models: [String?] = [nil, "ILCE-7RM5", "ILCE-7CM2", "ZV-1", "SLT-A99"] + exemptDSCs + excludedDSCs
+        let eps = 1e-9
+
+        for step in 0..<200 {
+            let fixture = TIFFFixture(bigEndian: rng.bool())
+            let model = rng.pick(models)
+            let orient = rng.pick(ExifOrientation.allCases)
+            let frameW = rng.int(in: 1200...9504)
+            let frameH = rng.int(in: 800...6336)
+            let x = rng.int(in: 0...frameW)
+            let y = rng.int(in: 0...frameH)
+            let focusMode = rng.pick([UInt8(0), 2, 3, 4, 6, 99])
+            let areaMode = rng.pick([UInt8(0), 1, 3, 11, 12, 13, 99])
+            let tracking = rng.pick([UInt8(0), 1, 2, 99])
+            let valid = rng.pick([0, 1, 257])
+            let fw = rng.int(in: 0...(frameW + 200))
+            let fh = rng.int(in: 0...(frameH + 200))
+            let asShorts = rng.bool()
+
+            let ifd0Extra = model.map { [fixture.ascii(0x0110, $0)] } ?? []
+            let data = fixture.file(make: "SONY", orientation: Int(orient.rawValue), ifd0Extra: ifd0Extra) { pos in
+                var entries: [TIFFFixture.Entry] = [
+                    TIFFFixture.Entry(tag: 0x201B, type: 1, count: 1, data: [focusMode]),
+                    TIFFFixture.Entry(tag: 0x201C, type: 1, count: 1, data: [areaMode]),
+                    TIFFFixture.Entry(tag: 0x2021, type: 1, count: 1, data: [tracking]),
+                    fixture.shorts(0x2027, [frameW, frameH, x, y]),
+                ]
+                if asShorts {
+                    entries.append(fixture.shorts(0x2037, [fw, fh, valid]))
+                } else {
+                    entries.append(fixture.blob(0x2037, fixture.u16(fw) + fixture.u16(fh) + fixture.u16(valid)))
+                }
+                return fixture.ifd(entries, origin: pos, base: 0).bytes
+            }
+
+            let info = try #require(MakerNoteReader.read(from: data), "seed=\(hex(seed)) step=\(step): nil MakerNoteInfo")
+            let isExcludedDSC = MakerNoteReader.isExcludedSonyDSC(model)
+            let suppressedManual = focusMode == 0 && !isExcludedDSC
+
+            if suppressedManual {
+                #expect(info.af == nil && info.afMode == "Manual focus",
+                        "seed=\(hex(seed)) step=\(step): manual focus did not suppress AF on \(String(describing: model))")
+            } else {
+                let af = try #require(info.af, "seed=\(hex(seed)) step=\(step): expected AFDetection")
+                let pt = try #require(af.points.first)
+                #expect(abs(pt.x - Double(x) / Double(frameW)) < eps && abs(pt.y - Double(y) / Double(frameH)) < eps,
+                        "seed=\(hex(seed)) step=\(step): normalized point mismatch")
+                let expectArea = valid != 0 && fw > 0 && fh > 0 && fw <= frameW && fh <= frameH
+                if expectArea {
+                    let area = try #require(pt.area, "seed=\(hex(seed)) step=\(step): missing valid FocusFrameSize")
+                    #expect(abs(area.width - Double(fw) / Double(frameW)) < eps &&
+                            abs(area.height - Double(fh) / Double(frameH)) < eps,
+                            "seed=\(hex(seed)) step=\(step): area size mismatch")
+                } else {
+                    #expect(pt.area == nil, "seed=\(hex(seed)) step=\(step): invalid FocusFrameSize kept")
+                }
+
+                for up in info.uprightAFPoints {
+                    #expect(up.x >= -1e-12 && up.x <= 1 + 1e-12 && up.y >= -1e-12 && up.y <= 1 + 1e-12,
+                            "seed=\(hex(seed)) step=\(step): upright point out of [0,1]")
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [UInt64(0x9701), 0x9702, 0x9703, 0x9704])
+    func nikonZCropRemapInvariants(seed: UInt64) throws {
+        var rng = SeededRNG(seed: seed)
+        let versions = ["0300", "0301", "0400", "0401", "0402"]
+        let eps = 1e-9
+
+        for step in 0..<200 {
+            let fileFix = TIFFFixture(bigEndian: rng.bool())
+            let noteFix = TIFFFixture(bigEndian: rng.bool())
+            let version = rng.pick(versions)
+            let base = version.hasPrefix("04") ? 0x3E : 0x2A
+            let sensorW = rng.int(in: 4000...8256)
+            let sensorH = rng.int(in: 2600...5504)
+            let cropW = rng.int(in: 1800...(sensorW - 2))
+            let cropH = rng.int(in: 1200...(sensorH - 2))
+            let cropped = rng.bool()
+            let x = rng.int(in: 1...sensorW)
+            let y = rng.int(in: 1...sensorH)
+            let aw = rng.int(in: 0...400)
+            let ah = rng.int(in: 0...400)
+
+            var afBlob = [UInt8](repeating: 0, count: base + 16)
+            afBlob.replaceSubrange(0..<4, with: Array(version.utf8))
+            afBlob[7] = 1
+            for (i, val) in [sensorW, sensorH, x, y, aw, ah].enumerated() {
+                afBlob.replaceSubrange((base + 2 * i)..<(base + 2 * i + 2), with: noteFix.u16(val))
+            }
+
+            let data = fileFix.file(make: "NIKON CORPORATION") { _ in
+                var entries = [noteFix.blob(0x00B7, afBlob)]
+                if cropped {
+                    entries.append(noteFix.shorts(0x001B, [1, sensorW, sensorH, cropW, cropH, 0, 0]))
+                    entries.append(noteFix.shorts(0x0045, [0, 0, cropW, cropH]))
+                }
+                let inner = noteFix.header + noteFix.ifd(entries, origin: 8, base: 0).bytes
+                return Array("Nikon\0".utf8) + [2, 0x10, 0, 0] + inner
+            }
+
+            let info = try #require(MakerNoteReader.read(from: data), "seed=\(hex(seed)) step=\(step): nil MakerNoteInfo")
+            if !cropped {
+                let p = try #require(info.afPoints.first, "seed=\(hex(seed)) step=\(step): expected uncropped point")
+                #expect(info.afFrameWidth == sensorW && info.afFrameHeight == sensorH)
+                #expect(abs(p.x - Double(x) / Double(sensorW)) < eps && abs(p.y - Double(y) / Double(sensorH)) < eps)
+            } else {
+                let dx = (sensorW - cropW) / 2
+                let dy = (sensorH - cropH) / 2
+                let inside = x >= dx && y >= dy && x - dx < cropW && y - dy < cropH
+                if inside {
+                    let p = try #require(info.afPoints.first, "seed=\(hex(seed)) step=\(step): expected remapped crop point")
+                    #expect(info.afFrameWidth == cropW && info.afFrameHeight == cropH)
+                    #expect(abs(p.x - Double(x - dx) / Double(cropW)) < eps &&
+                            abs(p.y - Double(y - dy) / Double(cropH)) < eps,
+                            "seed=\(hex(seed)) step=\(step): crop shift mismatch")
+                    if aw > 0 && ah > 0 {
+                        let area = try #require(p.area)
+                        #expect(abs(area.width - min(Double(aw) / Double(cropW), 1)) < eps &&
+                                abs(area.height - min(Double(ah) / Double(cropH), 1)) < eps)
+                    } else {
+                        #expect(p.area == nil)
+                    }
+                } else {
+                    #expect(info.af == nil, "seed=\(hex(seed)) step=\(step): out-of-crop point should be nil")
+                }
+            }
         }
     }
 }

@@ -47,6 +47,8 @@ public enum PerfInterval: String, CaseIterable, Sendable {
     case peaking = "peaking"
     /// A clipping command → the overlay is on screen (V-07; one display frame). The first frame also runs the analysis.
     case clipping = "clipping"
+    /// An AF-point overlay command → the reticle is on screen (one display frame).
+    case focusPoints = "focus-points"
     /// Extracting one embedded JPEG (V-13): locate, read, add EXIF if needed, write. A job has one per file.
     case extractFile = "extract-file"
     /// Developing one RAW into a full-size CGImage for export (V-21): the decode and the render. A job has one per file.
@@ -80,6 +82,7 @@ public enum PerfInterval: String, CaseIterable, Sendable {
         case .rawWasted: "raw-wasted"
         case .peaking: "peaking"
         case .clipping: "clipping"
+        case .focusPoints: "focus-points"
         case .extractFile: "extract-file"
         case .exportDevelop: "export-develop"
         case .exportEncode: "export-encode"

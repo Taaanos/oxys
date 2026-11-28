@@ -108,6 +108,8 @@ final class LoupeController {
 
     /// EXIF of the photo on screen (M-16), formatted; nil while it is being read and for a file without any.
     private(set) var exif: ExifInfo?
+    @ObservationIgnored private var exifLoaded = false
+    @ObservationIgnored var compareExifLoaded: () -> Bool = { false }
     /// How much sits on the image (M-18): `I` steps through the levels. The histogram is not a level; `⇧I` owns it. Remembered across launches.
     enum InfoLevel: Int, CaseIterable, Comparable {
         case off, name, exif
@@ -251,6 +253,39 @@ final class LoupeController {
 
     private var canPeak: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && failure == nil) }
 
+    // MARK: AF points
+
+    /// Whether the on-canvas AF-point overlay is on. Session-only, like peaking and clipping.
+    private(set) var focusPointsOn = false
+
+    static func focusMarks(from exif: ExifInfo?) -> [FocusMark] {
+        (exif?.maker?.uprightAFPoints ?? []).map { point in
+            FocusMark(center: CGPoint(x: point.x, y: point.y),
+                      size: point.area.map { CGSize(width: $0.width, height: $0.height) })
+        }
+    }
+
+    /// `P`: AF points on or off. A held `P` calls this again on release.
+    func toggleFocusPoints(isReleaseHold: Bool = false) {
+        guard canPeak else { return }
+        let token = Perf.begin(.focusPoints)
+        focusPointsOn.toggle()
+        paint(token: token) { $0.setShowFocusPoints(focusPointsOn, token: $1) }
+        let compare = compareCanvases()
+        let hasMarks = compare.isEmpty ? !(canvas?.focusMarks.isEmpty ?? true) : compare.contains { !$0.focusMarks.isEmpty }
+        if focusPointsOn {
+            let exifReady = compare.isEmpty ? exifLoaded : compareExifLoaded()
+            if !isReleaseHold, exifReady, !hasMarks {
+                HUD.shared.show("No AF data")
+                announce("AF points on, no AF data for this photo")
+            } else {
+                announce("AF points on")
+            }
+        } else {
+            announce("AF points off")
+        }
+    }
+
     // MARK: Compare's panes (V-09)
 
     /// The canvases of Compare's two panes while Compare is up; empty otherwise. Overlays are painted on these
@@ -273,6 +308,7 @@ final class LoupeController {
     func applyOverlays(to canvas: LoupeView) {
         canvas.setPeaking(peakingOn ? PeakingSettings.style : nil)
         canvas.setClipping(clippingStyle)
+        canvas.setShowFocusPoints(focusPointsOn)
     }
 
     /// Settings changed (color, sensitivity, or the mode in the Peaking pane): the canvas redraws with them.
@@ -435,6 +471,8 @@ final class LoupeController {
             canvas?.setPeaking(peakingOn ? PeakingSettings.style : nil)
             canvas?.onClippingStats = { [weak self] in self?.clippingStats = $0 }
             canvas?.setClipping(clippingStyle)
+            canvas?.setFocusMarks(Self.focusMarks(from: exif), redraw: false)
+            canvas?.setShowFocusPoints(focusPointsOn)
             guard let canvas, canvas !== oldValue, let last = lastRequest else { return }
             Task { await load(last.photo, in: last.folder) }
         }
@@ -457,7 +495,7 @@ final class LoupeController {
         if !active {
             stopDeveloping()
             presented = .empty
-            setExif(nil)
+            setExif(nil, loaded: false, redrawMarks: false)
             canvas?.show(nil)
         }
     }
@@ -655,12 +693,13 @@ final class LoupeController {
         let wantsRaw = rawWanted.contains(photo.url) || (rawMode == .always && photo.showsRaw && !previewHeld.contains(photo.url))
         if wantsRaw, rawSetting != .never, let developed = rawCache.cached(target) {
             earlyQuick?.task.cancel()
-            canvas.show(developed.image, keyToFrame: takeToken(), sameZoom: shown?.url == photo.url && failure == nil)
+            let same = shown?.url == photo.url && failure == nil
             presented = .raw(photo: photo,
                              pixels: PixelSize(width: developed.width, height: developed.height),
                              histogram: developed.histogram,
                              lensCorrection: developed.lensCorrection ?? .off)
-            updateExif(for: photo)
+            updateExif(for: photo, redrawMarks: false)
+            canvas.show(developed.image, keyToFrame: takeToken(), sameZoom: same)
             folder.setPreview(PreviewInfo(pixelWidth: developed.width, pixelHeight: developed.height), for: photo.url)
             lastPreviewLongSide = CGFloat(max(developed.width, developed.height))
             canvas.setAccessibilityLabel("\(photo.name), RAW, \(developed.width) by \(developed.height) pixels")
@@ -678,6 +717,7 @@ final class LoupeController {
                 quickShown = true
                 let same = shown?.url == photo.url
                 let token = takeToken()
+                canvas.setFocusMarks(Self.focusMarks(from: exifCache.cached(photo.url)?.info), redraw: false)
                 canvas.show(quick.image, keyToFrame: token, sameZoom: same, zoomSizeFactor: quick.sizeFactor, isStandIn: true)
                 FrameLog.record(cursor: folder.currentURL, displayed: photo.url, kind: "screen")
                 // The frame goes to the screen first; SwiftUI's update for the new photo waits one turn of the run
@@ -688,7 +728,7 @@ final class LoupeController {
                                         pixels: PixelSize(width: quick.width, height: quick.height),
                                         histogram: quick.histogram,
                                         developing: isDeveloping(photo))
-                updateExif(for: photo)
+                updateExif(for: photo, redrawMarks: true)
                 folder.setPreview(PreviewInfo(pixelWidth: quick.width, pixelHeight: quick.height), for: photo.url)
                 lastPreviewLongSide = CGFloat(max(quick.width, quick.height))
                 wantsFullSizeNow = false
@@ -715,7 +755,7 @@ final class LoupeController {
             if let stand, !finished.withLock({ $0 }), isCurrent(photo, in: folder) {
                 let same = shown?.url == photo.url
                 presented = .thumbnail(photo: photo, developing: isDeveloping(photo))
-                updateExif(for: photo)
+                updateExif(for: photo, redrawMarks: false)
                 canvas.setAccessibilityLabel(photo.name)
                 let long = max(stand.displaySize.width, stand.displaySize.height)
                 let factor = lastPreviewLongSide.map { long > 0 ? $0 / long : 1 } ?? 1
@@ -741,7 +781,7 @@ final class LoupeController {
                              pixels: PixelSize(width: frame.width, height: frame.height),
                              histogram: frame.histogram,
                              developing: isDeveloping(photo))
-        updateExif(for: photo)
+        updateExif(for: photo, redrawMarks: false)
         folder.setPreview(PreviewInfo(pixelWidth: frame.width, pixelHeight: frame.height), for: photo.url)
         lastPreviewLongSide = CGFloat(max(frame.width, frame.height))
         canvas.setAccessibilityLabel("\(photo.name), \(frame.width) by \(frame.height) pixels")
@@ -936,7 +976,7 @@ final class LoupeController {
         let token = takeToken()
         let message = (error as? PreviewError)?.localizedDescription ?? error.localizedDescription
         presented = .failed(photo: photo, message: message)
-        updateExif(for: photo)
+        updateExif(for: photo, redrawMarks: false)
         canvas.setAccessibilityLabel("\(photo.name). \(message)")
         canvas.show(nil, keyToFrame: token)
         FrameLog.record(cursor: photo.url, displayed: photo.url, kind: "error")
@@ -951,24 +991,26 @@ final class LoupeController {
 
     /// Shows `photo`'s EXIF: at once when the cache has it (it was read with the prefetch), otherwise after a
     /// background read. A read that finishes after the photo changed is dropped.
-    private func updateExif(for photo: Photo) {
+    private func updateExif(for photo: Photo, redrawMarks: Bool = true) {
         if let hit = exifCache.cached(photo.url) {
-            setExif(hit.info)
+            setExif(hit.info, loaded: true, redrawMarks: redrawMarks)
             return
         }
-        setExif(nil)
+        setExif(nil, loaded: false, redrawMarks: redrawMarks)
         let cache = exifCache, url = photo.url
         Task { [weak self] in
             let info = await Task.detached(priority: .userInitiated) { cache.info(for: url) }.value
             guard let self, shown?.url == url else { return }
-            setExif(info)
+            setExif(info, loaded: true, redrawMarks: true)
         }
     }
 
-    /// Keeps the canvas's AF anchor (V-01) in step with the EXIF on screen, so `Z` goes to the point the camera focused on.
-    private func setExif(_ info: ExifInfo?) {
+    /// Keeps the canvas's AF anchor (V-01) and AF marks in step with the EXIF on screen, so `Z` goes to the point the camera focused on.
+    private func setExif(_ info: ExifInfo?, loaded: Bool = true, redrawMarks: Bool = true) {
         exif = info
+        exifLoaded = loaded
         canvas?.focusAnchor = info?.maker?.focusAnchor.map { CGPoint(x: $0.x, y: $0.y) }
+        canvas?.setFocusMarks(Self.focusMarks(from: info), redraw: redrawMarks)
     }
 
     /// EXIF of any photo, for the inspector when Grid is in front (M-18). Shares the cache with the Loupe panel.

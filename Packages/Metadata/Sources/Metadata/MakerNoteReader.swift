@@ -10,6 +10,7 @@ import Foundation
 public enum MakerNoteReader {
     private enum Tag {
         static let make: UInt16 = 0x010F
+        static let model: UInt16 = 0x0110
         static let orientation: UInt16 = 0x0112
         static let dngPrivateData: UInt16 = 0xC634
         static let exifIFD: UInt16 = 0x8769
@@ -100,10 +101,11 @@ public enum MakerNoteReader {
         info.lens = exif?.string(Tag.lensModel) ?? exif.flatMap { lens(from: $0.rationals(Tag.lensInfo, limit: 4)) }
 
         let make = (ifd0.string(Tag.make) ?? "").uppercased()
+        let model = ifd0.string(Tag.model)
         let note = noteOverride ?? locateNote(make: make, exif: exif, ifd0: ifd0)
         guard let note else { return info }
         if make.contains("SONY") {
-            decodeSony(note, into: &info)
+            decodeSony(note, model: model, into: &info)
         } else if make.contains("CANON") {
             decodeCanon(note, into: &info)
         } else if make.contains("NIKON") {
@@ -173,13 +175,70 @@ public enum MakerNoteReader {
 
     // MARK: Sony
 
-    /// 0x2027 FocusLocation: the frame's width and height, then the focus point in that frame.
-    private static func decodeSony(_ note: TIFFDirectory, into info: inout MakerNoteInfo) {
+    private static let sonyDSCExceptions = [
+        "DSC-RX10M4", "DSC-RX100M6", "DSC-RX100M7", "DSC-RX100M5A",
+        "DSC-HX95", "DSC-HX99", "DSC-RX0M2", "DSC-RX1RM3",
+    ]
+
+    private static let sonyFocusModes: [UInt8: String] = [
+        0: "Manual focus", 2: "AF-S", 3: "AF-C", 4: "AF-A", 6: "DMF",
+    ]
+
+    private static let sonyAreaModes: [UInt8: String] = [
+        0: "Wide", 1: "Center", 3: "Flexible Spot", 4: "Flexible Spot (LA-EA4)",
+        9: "Center (LA-EA4)", 11: "Zone", 12: "Expanded Flexible Spot", 13: "Custom AF Area",
+    ]
+
+    private static let sonyTrackingModes: [UInt8: String] = [
+        1: "Face tracking", 2: "Lock-on AF",
+    ]
+
+    /// Legacy `DSC-` bodies always report `0` for `FocusMode` (0x201B) and `AFTracking` (0x2021), except the models listed.
+    static func isExcludedSonyDSC(_ model: String?) -> Bool {
+        guard let upper = model?.uppercased(), upper.hasPrefix("DSC-") else { return false }
+        return !sonyDSCExceptions.contains { upper.hasPrefix($0) }
+    }
+
+    static func usesModernSonyAreaTable(_ model: String?) -> Bool {
+        guard !isExcludedSonyDSC(model) else { return false }
+        guard let upper = model?.uppercased() else { return true }
+        return !upper.hasPrefix("SLT-") && !upper.hasPrefix("DSLR-") && !upper.hasPrefix("ILCA-")
+    }
+
+    /// Reads Sony AF tags: FocusMode (0x201B), AFAreaModeSetting (0x201C), AFTracking (0x2021), FocusLocation (0x2027),
+    /// and FocusFrameSize (0x2037). Confirmed manual focus suppresses stale FocusLocation coordinates.
+    private static func decodeSony(_ note: TIFFDirectory, model: String?, into info: inout MakerNoteInfo) {
+        let excludedDSC = isExcludedSonyDSC(model)
+        let focusMode = excludedDSC ? nil : note.byte(0x201B)
+        let isManualFocus = (focusMode == 0)
+        if isManualFocus {
+            info.afMode = sonyFocusModes[0]
+            return
+        }
+
+        let areaMode = usesModernSonyAreaTable(model) ? note.byte(0x201C).flatMap { sonyAreaModes[$0] } : nil
+        let tracking = excludedDSC ? nil : note.byte(0x2021).flatMap { sonyTrackingModes[$0] }
+        let parts = [focusMode.flatMap { sonyFocusModes[$0] }, areaMode, tracking].compactMap { $0 }
+        if !parts.isEmpty { info.afMode = parts.joined(separator: ", ") }
+
         let v = note.integers(0x2027, limit: 4)
         guard v.count == 4, v[0] > 0, v[1] > 0, v[2] >= 0, v[3] >= 0, v[2] <= v[0], v[3] <= v[1] else { return }
+        let frameW = v[0], frameH = v[1]
+
+        var area: AFAreaSize?
+        if let e = note.entry(0x2037),
+           (e.type == .undefined && e.count == 6) || (e.type == .short && e.count == 3),
+           let start = note.valuePosition(e),
+           let fw = note.reader.u16(start).map(Int.init),
+           let fh = note.reader.u16(start + 2).map(Int.init),
+           let valid = note.reader.u16(start + 4),
+           valid != 0, fw > 0, fh > 0, fw <= frameW, fh <= frameH {
+            area = AFAreaSize(width: Double(fw) / Double(frameW), height: Double(fh) / Double(frameH))
+        }
+
         info.af = AFDetection(
-            points: [AFPoint(x: Double(v[2]) / Double(v[0]), y: Double(v[3]) / Double(v[1]))],
-            frameSize: FrameDimensions(width: v[0], height: v[1])
+            points: [AFPoint(x: Double(v[2]) / Double(frameW), y: Double(v[3]) / Double(frameH), area: area)],
+            frameSize: FrameDimensions(width: frameW, height: frameH)
         )
     }
 
@@ -222,21 +281,65 @@ public enum MakerNoteReader {
 
     // MARK: Nikon
 
-    /// 0x0084 is the lens as four rationals. 0x00B7 (AFInfo2) in version 01xx: the AF image size and the area's
-    /// middle, width and height at fixed offsets. Version 03xx (Z cameras) is not read.
+    /// 0x0084 is the lens as four rationals. 0x00B7 (`AFInfo2`) carries the AF image size and area:
+    /// - Version `01xx` (DSLRs): fixed offsets from `0x10`, no coordinates-available flag.
+    /// - Versions `0300`/`0301` (`0x2A`) and `0400`/`0401`/`0402` (`0x3E`, Z bodies): gated by `AFCoordinatesAvailable`
+    ///   at offset `7 == 1`. Crop modes (`0x001B` `CropHiSpeed` + `0x0045` `CropArea`) shift the FX coordinate frame into
+    ///   the centered crop of the embedded preview.
     private static func decodeNikon(_ note: TIFFDirectory, into info: inout MakerNoteInfo) {
         if info.lens == nil { info.lens = lens(from: note.rationals(0x0084, limit: 4)) }
-        guard let af = note.bytes(0x00B7), af.count >= 0x1C, af.prefix(2) == Data("01".utf8) else { return }
+        guard let af = note.bytes(0x00B7), af.count >= 4 else { return }
+        let version = af.prefix(4)
+        let base: Int
+        let requiresAvailableFlag: Bool
+        let supportsCropRemap: Bool
+        if af.prefix(2) == Data("01".utf8) {
+            base = 0x10
+            requiresAvailableFlag = false
+            supportsCropRemap = false
+        } else if version == Data("0300".utf8) || version == Data("0301".utf8) {
+            base = 0x2A
+            requiresAvailableFlag = true
+            supportsCropRemap = true
+        } else if version == Data("0400".utf8) || version == Data("0401".utf8) || version == Data("0402".utf8) {
+            base = 0x3E
+            requiresAvailableFlag = true
+            supportsCropRemap = true
+        } else {
+            return
+        }
+        guard af.count >= base + 12 else { return }
         let r = ByteReader(data: af, order: note.reader.order)
-        guard let w = r.u16(0x10).map(Int.init), let h = r.u16(0x12).map(Int.init),
-              let x = r.u16(0x14).map(Int.init), let y = r.u16(0x16).map(Int.init),
-              let aw = r.u16(0x18).map(Int.init), let ah = r.u16(0x1A).map(Int.init),
+        if requiresAvailableFlag, r.u8(7) != 1 { return }
+        guard var w = r.u16(base).map(Int.init), var h = r.u16(base + 2).map(Int.init),
+              var x = r.u16(base + 4).map(Int.init), var y = r.u16(base + 6).map(Int.init),
+              let aw = r.u16(base + 8).map(Int.init), let ah = r.u16(base + 10).map(Int.init),
               w > 0, h > 0, x <= w, y <= h, x > 0 || y > 0 else { return }
+
+        if supportsCropRemap,
+           let (cropW, cropH) = nikonCropSize(in: note),
+           cropW > 0, cropH > 0, cropW <= w, cropH <= h, cropW < w || cropH < h {
+            let dx = (w - cropW) / 2
+            let dy = (h - cropH) / 2
+            guard x >= dx, y >= dy, x - dx < cropW, y - dy < cropH else { return }
+            (w, h, x, y) = (cropW, cropH, x - dx, y - dy)
+        }
+
+        let area: AFAreaSize? = (aw > 0 && ah > 0)
+            ? AFAreaSize(width: min(Double(aw) / Double(w), 1), height: min(Double(ah) / Double(h), 1))
+            : nil
         info.af = AFDetection(
-            points: [AFPoint(x: Double(x) / Double(w), y: Double(y) / Double(h),
-                             area: AFAreaSize(width: Double(aw) / Double(w), height: Double(ah) / Double(h)))],
+            points: [AFPoint(x: Double(x) / Double(w), y: Double(y) / Double(h), area: area)],
             frameSize: FrameDimensions(width: w, height: h)
         )
+    }
+
+    private static func nikonCropSize(in note: TIFFDirectory) -> (Int, Int)? {
+        guard let hi = note.exactShorts(0x001B, count: 7) else { return nil }
+        let (ow, oh, cw, ch) = (hi[1], hi[2], hi[3], hi[4])
+        guard cw > 0, ch > 0, cw <= ow, ch <= oh, cw < ow || ch < oh else { return nil }
+        guard let area = note.exactShorts(0x0045, count: 4) else { return nil }
+        return (area[2], area[3])
     }
 
     // MARK: Fujifilm

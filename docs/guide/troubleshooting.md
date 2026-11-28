@@ -48,7 +48,7 @@ They stay where they are. A reject is a mark in the sidecar (rating -1). Oxys do
 
 These features are planned. They are **not** in the app now:
 
-- **Burst stacks, a focus-point overlay, lights out, a 3-up or 4-up view, progress statistics, a rejects folder, and a hot folder.**
+- **Burst stacks, lights out, a 3-up or 4-up view, progress statistics, a rejects folder, and a hot folder.**
 
 ## Report a problem
 

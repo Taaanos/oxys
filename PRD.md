@@ -104,11 +104,12 @@ Checking sharpness is the reason this app exists, so zoom and RAW development ar
 | --- | --- | --- |
 | Grid / Loupe / Compare | `G` / `E` / `C` | LR. Esc returns to Grid; Return or Space opens Loupe from Grid |
 | Grid thumbnail size | `−` / `=` | LR. Grid only; in Loupe and Compare the same keys zoom |
-| Focus peaking | `F` | new. Tap toggles, hold is momentary. FRV uses P; P is unassigned here |
+| Focus peaking | `F` | new. Tap toggles, hold is momentary. FRV uses P; here `P` shows AF points |
 | Peaking mode: edges / fine detail | `⇧F` | new. FRV offers both modes |
 | Highlight clipping overlay | `H` | new. FRV: ⇧H |
 | Shadow clipping overlay | `S` | new. FRV: U |
 | Clipping thresholds (custom %) | `⌥H` | new. Popover with a highlight % and a shadow % field, fully keyboard-operable |
+| AF points overlay | `P` | new. Tap toggles, hold is momentary. Draws camera AF boxes or crosshairs in Loupe and Compare |
 | Cycle info overlay | `I` | LR. Levels: off, filename + stars, + EXIF |
 | Histogram on / off | `⇧I` | new |
 | Show / hide inspector (EXIF, histogram) | `⌥⌘I` | HIG |
@@ -278,7 +279,7 @@ Seven small additions belong in v1 because the cull loop feels incomplete withou
 | Cheat sheet and remappable keys | Shortcuts are the primary interface | v1 | FRV, PM |
 | Session resume | Reopening a folder returns to the last frame, sort and selection (the filter starts clear) | v1 | new |
 | Burst and similar-shot stacks | Groups by capture-time gap and sequence number (no AI needed); rate a stack once, expand to pick the best; brackets and panorama sequences group the same way | v1.x | PhotoCuller stacks and similar scenes |
-| Focus-point overlay | Draw the camera's AF point from the maker note: shows whether focus landed on the subject, decisive for sports and wildlife | v1.x | new |
+| Focus-point overlay | Draw the camera's AF point from the maker note: shows whether focus landed on the subject, decisive for sports and wildlife | Shipped (post-1.0) | new |
 | Lights out (`L`) | Dims the surroundings so exposure judgments aren't skewed by the UI | v1.x | Lightroom |
 | Survey view, 3–4 up | Compare more than two candidates at once | v1.x | Lightroom Survey, FRV 4-up |
 | Progress and stats | "1,240 of 3,000 reviewed", counts per star and color; an Unreviewed filter | v1.x | PhotoCuller statistics |
@@ -385,7 +386,7 @@ The MVP proves the two riskiest promises first, keyboard speed and sidecar inter
 | --- | --- | --- |
 | MVP | Open folder; Grid and Loupe from embedded JPEGs with one-key 1:1 zoom; full keyboard cull (stars, colors, reject, ⇧ apply-and-advance); XMP sidecar writing; filter bar; undo; EXIF and histogram; select all then Reveal in Finder; menu bar and shortcut cheat sheet | Performance targets met on the test set; Lightroom Classic and RawTherapee matrix passes |
 | v1.0 | RAW decode on R and automatic at 1:1; focus peaking; highlight and shadow overlays with custom %; Compare; Edit in external program; Extract embedded JPEGs; RAW+JPEG pairs; truth badge; key remapping and presets; session resume; auto-advance | Every "Done when" in Core features holds; success metrics met |
-| v1.x | Stacks, AF-point overlay, Survey view, Lights out, progress and stats, `_Rejected` folder, save selection as list, hot folder, Finder tags mirror | Chosen by user feedback after v1.0 |
+| v1.x | Stacks, Survey view, Lights out, progress and stats, `_Rejected` folder, save selection as list, hot folder, Finder tags mirror (AF-point overlay shipped post-1.0) | Chosen by user feedback after v1.0 |
 | Later | RAW-level histogram and clipping stats, waveform and parade, shadow boost, second-display Loupe, card ingest | Only if they keep the app small and fast |
 
 ## Risks and unknowns
@@ -419,7 +420,7 @@ Your answers are recorded below, and anything you didn't answer keeps my default
 | --- | --- |
 | Default keymap | Lightroom-style; a Photo Mechanic preset ships too (a FastRawViewer preset was dropped, 4 Oct 2026) |
 | Purple label | Menu-only until remapped |
-| Focus peaking key | Bare `F`; `P` is unassigned |
+| Focus peaking key | Bare `F`; `P` toggles AF points |
 | `⇥` in Compare | Switches the active side there; hides panels elsewhere |
 | Flags | Pick and Unflag dropped; `X` rejects, stored as rating -1 |
 | Custom % for clipping | Both: brightness thresholds and a clipped-area readout |

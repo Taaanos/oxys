@@ -93,12 +93,21 @@ public struct MakerNoteInfo: Sendable, Equatable {
         return mid.upright(orientation: orientation)
     }
 
+    /// Every recorded AF point transformed into the upright picture (0...1, top-left origin).
+    public var uprightAFPoints: [AFPoint] {
+        guard let af else { return [] }
+        return af.points.map { $0.upright(orientation: orientation) }
+    }
+
     /// Rows for the inspector. "Not available" stands in for a brand or a body whose AF data is not read.
     public var afFields: [ExifInfo.Field] {
         var out: [ExifInfo.Field] = []
         if let afMode { out.append(.init("AF mode", afMode)) }
         guard let af, let anchor = focusAnchor else {
-            out.append(.init("AF point", "AF data not available"))
+            let value = (afMode == "Manual focus" || afMode == "Off (manual focus)")
+                ? "None (manual focus)"
+                : "AF data not available"
+            out.append(.init("AF point", value))
             return out
         }
         let percent = "\(Int((anchor.x * 100).rounded()))%, \(Int((anchor.y * 100).rounded()))%"

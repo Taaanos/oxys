@@ -26,6 +26,10 @@ struct TIFFFixture {
         Entry(tag: tag, type: signed ? 8 : 3, count: values.count, data: values.flatMap(u16))
     }
 
+    func bytes(_ tag: UInt16, _ values: [UInt8]) -> Entry {
+        Entry(tag: tag, type: 1, count: values.count, data: values)
+    }
+
     func longs(_ tag: UInt16, _ values: [Int]) -> Entry {
         Entry(tag: tag, type: 4, count: values.count, data: values.flatMap(u32))
     }

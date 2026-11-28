@@ -408,6 +408,7 @@ final class AppModel {
         compare = CompareController(folder: folder, loupe: loupe)
         filmStrip = FilmStripController(folder: folder)
         loupe.compareCanvases = { [compare] in compare.canvases }
+        loupe.compareExifLoaded = { [compare] in compare.anyExifLoaded }
         loupe.onLensCorrectionChange = { [compare] in compare.lensCorrectionChanged() }
         grid.onOpen = { [unowned self] in commands.mode = .loupe }
         grid.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: true) }
@@ -579,6 +580,9 @@ final class AppModel {
         }
         commands.register("overlay.clippingThresholds") { [unowned self] _ in
             loupe.toggleClippingPopover()
+        }
+        commands.register("overlay.focusPoints", isOn: { [unowned self] in loupe.focusPointsOn }) { [unowned self] phase in
+            loupe.toggleFocusPoints(isReleaseHold: phase == .releaseHold)
         }
         // In focus mode `I` first shows the info alone (turning it on if it was off), then cycles as usual.
         commands.register("info.level.off", isOn: { [unowned self] in !infoVisible }) { [unowned self] _ in

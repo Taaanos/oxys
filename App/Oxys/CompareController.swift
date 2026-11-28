@@ -67,6 +67,7 @@ final class ComparePane {
     var failure: String? { content.failure }
     private(set) var zoomInfo: ZoomInfo?
     private(set) var exif: ExifInfo?
+    @ObservationIgnored private(set) var exifLoaded = false
     /// The pane's own RAW state (V-09): `R` develops both panes, and each keeps its own state until its photo changes.
     var developState: LoupeController.DevelopState { content.developState }
     /// V-19: what the decoder did about the lens for this pane's RAW; non-nil only while `content` is `.raw`.
@@ -87,6 +88,7 @@ final class ComparePane {
             canvas.onZoomChange = { [weak self] in self?.zoomInfo = $0 }
             canvas.onClippingStats = { [weak self] in self?.clippingStats = $0 }
             canvas.focusAnchor = exif?.maker?.focusAnchor.map { CGPoint(x: $0.x, y: $0.y) }
+            canvas.setFocusMarks(LoupeController.focusMarks(from: exif), redraw: false)
             configure?(canvas)
             canvas.setAccessibilityLabel(accessibilityName)
             if let frame = content.previewFrame {
@@ -160,7 +162,9 @@ final class ComparePane {
             case .success(let loaded?):
                 content = .preview(photo: photo, frame: loaded)
                 self.exif = exif
+                exifLoaded = true
                 canvas?.focusAnchor = exif?.maker?.focusAnchor.map { CGPoint(x: $0.x, y: $0.y) }
+                canvas?.setFocusMarks(LoupeController.focusMarks(from: exif), redraw: false)
                 folder.setPreview(PreviewInfo(pixelWidth: loaded.width, pixelHeight: loaded.height), for: photo.url)
                 canvas?.setAccessibilityLabel(accessibilityName)
                 canvas?.show(loaded.image, keyToFrame: token)
@@ -171,7 +175,10 @@ final class ComparePane {
                 let message = (error as? PreviewError)?.localizedDescription ?? error.localizedDescription
                 content = .failed(photo: photo, message: message)
                 self.exif = exif
+                exifLoaded = true
                 zoomInfo = nil
+                canvas?.focusAnchor = nil
+                canvas?.setFocusMarks([], redraw: false)
                 canvas?.setAccessibilityLabel(accessibilityName)
                 canvas?.show(nil, keyToFrame: token)
             }
@@ -249,6 +256,9 @@ final class ComparePane {
         content = .empty
         zoomInfo = nil
         exif = nil
+        exifLoaded = false
+        canvas?.focusAnchor = nil
+        canvas?.setFocusMarks([], redraw: false)
         canvas?.show(nil)
     }
 }
@@ -309,8 +319,9 @@ final class CompareController {
         }
     }
 
-    /// Both panes' canvases while Compare is up, for the overlays (`F`, `H`, `S`).
+    /// Both panes' canvases while Compare is up, for the overlays (`F`, `H`, `S`, `P`).
     var canvases: [LoupeView] { isActive ? [select.canvas, candidate.canvas].compactMap { $0 } : [] }
+    var anyExifLoaded: Bool { select.exifLoaded || candidate.exifLoaded }
 
     func pane(_ side: ComparePair.Side) -> ComparePane { side == .select ? select : candidate }
 

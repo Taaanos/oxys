@@ -81,6 +81,14 @@ A pixel is a highlight when any channel is at or above the highlight threshold. 
 
 A readout shows how much of the photo is clipped. It also shows the source of the data. Small blown spots stay visible when you zoom out. To see the photo through the marks, turn on **Stripes instead of solid color** in **Settings ▸ Analysis**.
 
+## AF points
+
+Press `P` in Loupe or Compare to draw the camera's autofocus area over the photo.
+
+- **Tap** `P` to turn AF points on or off. **Hold** `P` to show them only while the key is down.
+- When the camera records an AF area size (such as Canon, Nikon Z, and newer Sony bodies), Oxys draws the AF box; otherwise it draws a crosshair at the focus point.
+- Manual-focus Sony shots suppress stale AF coordinates so neither `P` nor `Z` uses an old point.
+
 ## Information on the photo
 
 Press `I` to change what Oxys shows on the photo:
@@ -97,6 +105,6 @@ Press `⌥⌘I` to open the inspector. It shows the histogram, the full EXIF lis
 
 ## EXIF
 
-Oxys reads EXIF without decoding the image. The values show at once. They include camera, lens, focal length, aperture, shutter speed, ISO, exposure compensation, white balance, metering, flash, capture time, size, GPS, and focus data. Lens and focus data come from the maker note. Oxys reads them for Sony, Canon, and Fujifilm, and for other makes where the format allows.
+Oxys reads EXIF without decoding the image. The values show at once. They include camera, lens, focal length, aperture, shutter speed, ISO, exposure compensation, white balance, metering, flash, capture time, size, GPS, and focus data. Lens and focus data come from the maker note. Oxys reads them for Sony, Canon, Nikon, and Fujifilm, and for other makes where the format allows.
 
 In Loupe, press `↑` or `↓` to go through the values. Press `⌘C` to copy the selected value. If no value is selected, `⌘C` copies all values. If the photo has GPS data, choose **View ▸ Show in Maps**.

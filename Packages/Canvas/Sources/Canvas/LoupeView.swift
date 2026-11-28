@@ -109,6 +109,11 @@ public final class LoupeView: NSView {
     /// Where the camera focused in the upright picture (0...1, top-left origin), for the photo on screen; nil when the
     /// file does not say. The zoom goes here when the pointer is not over the image.
     public var focusAnchor: CGPoint?
+    /// Every AF point and box in the upright picture (0...1, top-left origin), for the AF-point overlay.
+    /// Updated via ``setFocusMarks(_:redraw:)`` so a photo switch never renders stale marks against the wrong frame.
+    public private(set) var focusMarks: [FocusMark] = []
+    /// AF-point overlay state; set with ``setShowFocusPoints(_:token:)``.
+    public private(set) var showFocusPoints = false
     /// Sticky zoom (M-15): a different photo keeps the zoom level and the spot. Off, it opens at Fit.
     public var stickyZoom = true
     private var spaceHeld = false {
@@ -233,6 +238,29 @@ public final class LoupeView: NSView {
     public func releaseIdleMasks() {
         if peaking == nil { peakingMask = nil }
         if clipping == nil { clippingCache = .empty }
+    }
+
+    /// Updates `focusMarks`. Pass `redraw: false` right before ``show(_:keyToFrame:sameZoom:zoomSizeFactor:keepView:isStandIn:)``
+    /// so the frame and marks commit in one render pass.
+    public func setFocusMarks(_ marks: [FocusMark], redraw: Bool = true) {
+        guard marks != focusMarks else { return }
+        focusMarks = marks
+        if redraw, showFocusPoints, image != nil, window != nil { render() }
+    }
+
+    /// Shows or hides the AF-point overlay. `token` (a `focus-points` interval) ends when the result is presented.
+    public func setShowFocusPoints(_ show: Bool, token: Perf.Token? = nil) {
+        guard show != showFocusPoints else { if let token { Perf.end(token) }; return }
+        showFocusPoints = show
+        if !focusMarks.isEmpty, image != nil, window != nil {
+            if let token {
+                if let stale = pendingToken { Perf.end(stale) }
+                pendingToken = token
+            }
+            render()
+        } else if let token {
+            Perf.end(token)
+        }
     }
 
     /// The mask and parameters for this frame, encoding the analysis into `buffer` when the picture or thresholds changed.
@@ -724,6 +752,10 @@ public final class LoupeView: NSView {
                 encoder.setFragmentTexture(mask.texture, index: 0)
                 encoder.setFragmentBytes(&params, length: MemoryLayout<ClipParams>.stride, index: 0)
                 encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            }
+            if showFocusPoints, !focusMarks.isEmpty, Self.paintsOverlays, let focusGPU = gpu.focusOverlay {
+                let rects = FocusOverlayGeometry.rects(for: focusMarks, imageRect: rect, viewSize: pixelSize, backingScale: scale)
+                focusGPU.draw(rects: rects, in: pixelSize, encoder: encoder)
             }
         }
         encoder.endEncoding()

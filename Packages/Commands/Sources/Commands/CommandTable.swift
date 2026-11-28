@@ -264,6 +264,9 @@ public struct CommandTable: Sendable {
                 kind: .toggleOrHold, symbol: "moon.fill", keys: [Shortcut(.position(.s))]),
         Command("overlay.clippingThresholds", "Clipping Thresholds…", menu: .init(.view, group: 5), modes: loupeAndCompare, requires: .photos,
                 keys: [Shortcut(.position(.h), [.option])]),
+        // AF points (PRD v1.x): `P` toggles the camera's autofocus points on the canvas and shows them only while held.
+        Command("overlay.focusPoints", "AF Points", menu: .init(.view, group: 5), modes: loupeAndCompare, requires: .photos,
+                kind: .toggleOrHold, symbol: "viewfinder", keys: [Shortcut(.position(.p))]),
 
         // Info on the image (M-18). `I` cycles off, filename and stars, plus EXIF; `⇧I` toggles the
         // histogram on its own; `⌥I` shows the decision and `⌥P` the RAW badge (V-24). `⌥⌘I` opens the inspector (every mode). In Loupe `↑` and `↓` walk the EXIF values (M-16), `⌘C` copies the

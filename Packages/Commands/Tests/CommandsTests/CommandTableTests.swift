@@ -328,6 +328,22 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(handle(.s, at: 7, .grid).isEmpty)
 }
 
+@Test func pKeyTogglesFocusPointsAndHoldReleases() {
+    var router = KeyRouter(keymap: resolve(nil).keymap)
+    func handle(_ key: PhysicalKey, _ mods: KeyModifiers = [], down: Bool = true, at t: Double, _ mode: ViewMode = .loupe) -> [RoutedAction] {
+        router.handle(KeyInput(keyCode: key.rawValue, modifiers: mods, isDown: down, timestamp: t), mode: mode, focus: .canvas).actions
+    }
+    // Tap: down toggles, quick up does nothing.
+    #expect(handle(.p, at: 0) == [.perform("overlay.focusPoints")])
+    #expect(handle(.p, down: false, at: 0.05).isEmpty)
+    // Hold: down toggles, release after threshold toggles back.
+    #expect(handle(.p, at: 1, .compare) == [.perform("overlay.focusPoints")])
+    #expect(handle(.p, down: false, at: 2, .compare) == [.releaseHold("overlay.focusPoints")])
+    // Disabled in Grid; ⌥P remains the RAW badge toggle.
+    #expect(handle(.p, at: 3, .grid).isEmpty)
+    #expect(handle(.p, [.option], at: 4, .loupe) == [.perform("info.truthBadge")])
+}
+
 @Test func exifKeysLiveInLoupeOnly() {
     var router = KeyRouter(keymap: resolve(nil).keymap)
     func press(_ key: PhysicalKey, _ mode: ViewMode, _ mods: KeyModifiers = [], at t: Double) -> [RoutedAction] {
@@ -450,6 +466,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
         #expect(press(.r, mode) == [.perform("zoom.raw")])
         #expect(press(.f, mode, .shift) == [.perform("overlay.peakingMode")])
         #expect(press(.h, mode, .option) == [.perform("overlay.clippingThresholds")])
+        #expect(press(.p, mode) == [.perform("overlay.focusPoints")])
         #expect(press(.i, mode) == [.perform("info.cycle")])
     }
     // Shift-R (always develop) stays in Loupe: in Compare, `R` develops both panes.
