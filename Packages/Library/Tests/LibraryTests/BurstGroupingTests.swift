@@ -80,45 +80,61 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         #expect(membersHalf[photos[5].url] == nil)
     }
 
-    @Test func burstSteppingAndMarksNavigateMonotonicallyAcrossBurstsAndSingletons() {
+    @Test func burstSteppingJumpsAcrossMultiFrameBurstsAndSkipsSingletons() {
         let photos = [
-            makePhoto("b0_0.ARW", at: 0.0),
-            makePhoto("b0_1.ARW", at: 0.3),
-            makePhoto("b0_2.ARW", at: 0.6),
-            makePhoto("single.ARW", at: 5.0),
-            makePhoto("b1_0.ARW", at: 10.0),
-            makePhoto("b1_1.ARW", at: 10.5),
+            makePhoto("s_lead.ARW", at: 0.0),
+            makePhoto("b0_0.ARW", at: 5.0),
+            makePhoto("b0_1.ARW", at: 5.3),
+            makePhoto("b0_2.ARW", at: 5.6),
+            makePhoto("single1.ARW", at: 10.0),
+            makePhoto("single2.ARW", at: 15.0),
+            makePhoto("b1_0.ARW", at: 20.0),
+            makePhoto("b1_1.ARW", at: 20.5),
+            makePhoto("s_tail.ARW", at: 25.0),
         ]
         let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
 
-        // Forward from inside burst 0 skips straight to singleton (index 3), then to burst 1 (index 4), then clamps.
-        #expect(BurstGrouping.step(in: photos, current: 0, direction: 1, members: members) == 3)
-        #expect(BurstGrouping.step(in: photos, current: 1, direction: 1, members: members) == 3)
-        #expect(BurstGrouping.step(in: photos, current: 3, direction: 1, members: members) == 4)
-        #expect(BurstGrouping.step(in: photos, current: 4, direction: 1, members: members) == 4)
-        #expect(BurstGrouping.step(in: photos, current: 5, direction: 1, members: members) == 5)
+        // Forward jumps strictly to the first frame of the next multi-frame burst, skipping singletons.
+        #expect(BurstGrouping.step(in: photos, current: 0, direction: 1, members: members) == 1)
+        #expect(BurstGrouping.step(in: photos, current: 1, direction: 1, members: members) == 6)
+        #expect(BurstGrouping.step(in: photos, current: 2, direction: 1, members: members) == 6)
+        #expect(BurstGrouping.step(in: photos, current: 3, direction: 1, members: members) == 6)
+        #expect(BurstGrouping.step(in: photos, current: 4, direction: 1, members: members) == 6)
+        #expect(BurstGrouping.step(in: photos, current: 5, direction: 1, members: members) == 6)
+        // Already in or past the last burst: clamps on current.
+        #expect(BurstGrouping.step(in: photos, current: 6, direction: 1, members: members) == 6)
+        #expect(BurstGrouping.step(in: photos, current: 7, direction: 1, members: members) == 7)
+        #expect(BurstGrouping.step(in: photos, current: 8, direction: 1, members: members) == 8)
 
-        // Backward from middle of burst 1 lands on start of burst 1 (4), then singleton (3), then start of burst 0 (0).
-        #expect(BurstGrouping.step(in: photos, current: 5, direction: -1, members: members) == 4)
-        #expect(BurstGrouping.step(in: photos, current: 4, direction: -1, members: members) == 3)
-        #expect(BurstGrouping.step(in: photos, current: 3, direction: -1, members: members) == 0)
-        #expect(BurstGrouping.step(in: photos, current: 2, direction: -1, members: members) == 0)
+        // Backward lands on the start of the current burst if past it, else jumps to the previous multi-frame burst.
+        #expect(BurstGrouping.step(in: photos, current: 8, direction: -1, members: members) == 6)
+        #expect(BurstGrouping.step(in: photos, current: 7, direction: -1, members: members) == 6)
+        #expect(BurstGrouping.step(in: photos, current: 6, direction: -1, members: members) == 1)
+        #expect(BurstGrouping.step(in: photos, current: 5, direction: -1, members: members) == 1)
+        #expect(BurstGrouping.step(in: photos, current: 4, direction: -1, members: members) == 1)
+        #expect(BurstGrouping.step(in: photos, current: 3, direction: -1, members: members) == 1)
+        #expect(BurstGrouping.step(in: photos, current: 2, direction: -1, members: members) == 1)
+        // At start of first burst or before it: clamps on current.
+        #expect(BurstGrouping.step(in: photos, current: 1, direction: -1, members: members) == 1)
         #expect(BurstGrouping.step(in: photos, current: 0, direction: -1, members: members) == 0)
 
         // Visual marks connect adjacent burst cells and omit singletons.
         let marks = BurstGrouping.marks(for: photos, members: members)
-        #expect(marks[0] == BurstMark(burstID: 0, connectsPrevious: false, connectsNext: true, position: 0, count: 3))
-        #expect(marks[1] == BurstMark(burstID: 0, connectsPrevious: true, connectsNext: true, position: 1, count: 3))
-        #expect(marks[2] == BurstMark(burstID: 0, connectsPrevious: true, connectsNext: false, position: 2, count: 3))
-        #expect(marks[3] == nil)
-        #expect(marks[4]?.isConnected == true)
-        #expect(marks[5]?.isConnected == true)
+        #expect(marks[0] == nil)
+        #expect(marks[1] == BurstMark(burstID: 0, connectsPrevious: false, connectsNext: true, position: 0, count: 3))
+        #expect(marks[2] == BurstMark(burstID: 0, connectsPrevious: true, connectsNext: true, position: 1, count: 3))
+        #expect(marks[3] == BurstMark(burstID: 0, connectsPrevious: true, connectsNext: false, position: 2, count: 3))
+        #expect(marks[4] == nil)
+        #expect(marks[6]?.isConnected == true)
+        #expect(marks[7]?.isConnected == true)
 
-        // If a filter leaves only one member of burst 0 visible, it is no longer visually connected to neighbors.
-        let filtered = [photos[1], photos[3]]
+        // If a filter leaves only one member of burst 0 visible, it is neither visually connected nor a jump target.
+        let filtered = [photos[0], photos[2], photos[6], photos[7]]
         let filteredMarks = BurstGrouping.marks(for: filtered, members: members)
-        #expect(filteredMarks[0]?.isConnected == false)
-        #expect(filteredMarks[0]?.position == 1 && filteredMarks[0]?.count == 3)
+        #expect(filteredMarks[1]?.isConnected == false)
+        #expect(filteredMarks[1]?.position == 1 && filteredMarks[1]?.count == 3)
+        #expect(BurstGrouping.step(in: filtered, current: 0, direction: 1, members: members) == 2)
+        #expect(BurstGrouping.step(in: filtered, current: 2, direction: -1, members: members) == 2)
     }
 
     @Test func rejectRestPreservesKeeperAndStarredSiblings() {
@@ -186,12 +202,13 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         ]
         let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
 
-        // Forward from b0_0 when singleton (index 2) is on the other pane: skips singleton to b1_0 (index 3).
+        // Forward from b0_0 skips singleton (index 2) and lands on b1_0 (index 3); if b1_0 is blocked, lands on b1_1 (4).
         #expect(BurstGrouping.step(in: photos, current: 0, direction: 1, members: members, avoiding: photos[2].url) == 3)
+        #expect(BurstGrouping.step(in: photos, current: 0, direction: 1, members: members, avoiding: photos[3].url) == 4)
         // Forward from singleton when b1_0 (index 3) is on the other pane: lands on b1_1 (index 4).
         #expect(BurstGrouping.step(in: photos, current: 2, direction: 1, members: members, avoiding: photos[3].url) == 4)
-        // Backward from b1_1 when b1_0 (index 3) is on the other pane: skips b1_0 to singleton (index 2).
-        #expect(BurstGrouping.step(in: photos, current: 4, direction: -1, members: members, avoiding: photos[3].url) == 2)
+        // Backward from b1_1 when b1_0 (index 3) is on the other pane: skips b1_0 and singleton to b0_0 (index 0).
+        #expect(BurstGrouping.step(in: photos, current: 4, direction: -1, members: members, avoiding: photos[3].url) == 0)
         // Backward from b0_1 when b0_0 (index 0) is on the other pane: cannot move further left, stays on index 1.
         #expect(BurstGrouping.step(in: photos, current: 1, direction: -1, members: members, avoiding: photos[0].url) == 1)
     }
@@ -360,13 +377,23 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
                 #expect(res == .empty, "seed=\(seed) trial=\(trial) non-burst produced rejectRest result")
             }
 
-            // Invariant 3: Stepping stays within bounds, is monotonic, and avoiding a URL never lands on it.
+            // Invariant 3: Stepping stays within bounds, is monotonic, lands only on visible multi-frame bursts when moving,
+            // and avoiding a URL never lands on it.
             let visible = photos.sorted(by: Photo.isOrderedBefore)
+            let visibleMarks = BurstGrouping.marks(for: visible, members: members)
             for idx in visible.indices {
                 let next = BurstGrouping.step(in: visible, current: idx, direction: 1, members: members)
                 let prev = BurstGrouping.step(in: visible, current: idx, direction: -1, members: members)
                 #expect(visible.indices.contains(next) && next >= idx, "seed=\(seed) trial=\(trial) forward step")
                 #expect(visible.indices.contains(prev) && prev <= idx, "seed=\(seed) trial=\(trial) backward step")
+                if next != idx {
+                    #expect(visibleMarks[next]?.isConnected == true, "seed=\(seed) trial=\(trial) forward landed on singleton")
+                    #expect(visibleMarks[next]?.connectsPrevious == false, "seed=\(seed) trial=\(trial) forward did not land on burst start")
+                }
+                if prev != idx {
+                    #expect(visibleMarks[prev]?.isConnected == true, "seed=\(seed) trial=\(trial) backward landed on singleton")
+                    #expect(visibleMarks[prev]?.connectsPrevious == false, "seed=\(seed) trial=\(trial) backward did not land on burst start")
+                }
                 if visible.count >= 2 {
                     let otherIdx = (idx + 1 + rng.int(in: 0..<(visible.count - 1))) % visible.count
                     let blocked = visible[otherIdx].url
@@ -374,6 +401,12 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
                     let prevAvoid = BurstGrouping.step(in: visible, current: idx, direction: -1, members: members, avoiding: blocked)
                     #expect(visible[nextAvoid].url != blocked, "seed=\(seed) trial=\(trial) forward hit blocked")
                     #expect(visible[prevAvoid].url != blocked, "seed=\(seed) trial=\(trial) backward hit blocked")
+                    if nextAvoid != idx {
+                        #expect(visibleMarks[nextAvoid]?.isConnected == true, "seed=\(seed) trial=\(trial) forward avoid landed on singleton")
+                    }
+                    if prevAvoid != idx {
+                        #expect(visibleMarks[prevAvoid]?.isConnected == true, "seed=\(seed) trial=\(trial) backward avoid landed on singleton")
+                    }
                 }
             }
         }

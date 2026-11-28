@@ -23,6 +23,7 @@ This page lists every shortcut in the **Default** key set. Press `⌘K` (or `?`)
 | `⇥` | Focus mode (hide/show panels except RAW badge and decision) | All |
 | `⌥⌘T` | Hide / show toolbar | All |
 | `⌥⌘F` | Show / hide film strip | Loupe |
+| `⌥⌘B` | Toggle Group Bursts | All |
 | `⌃⌘F` | Enter / exit Full Screen | All |
 
 ## Culling

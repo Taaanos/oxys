@@ -178,63 +178,71 @@ public enum BurstGrouping {
         }
     }
 
-    /// Target index for stepping to the next (`direction > 0`) or previous (`direction < 0`) burst run in `displayed`.
+    /// Target index for jumping to the next (`direction > 0`) or previous (`direction < 0`) multi-frame burst in `displayed`.
     ///
-    /// - Forward: skips past any remaining consecutive frames of the current burst run and lands on the first frame
-    ///   of the next run (or clamps at the current index if already in the last run).
-    /// - Backward: jumps to the first frame of the current burst run if not already there; otherwise jumps to the
-    ///   first frame of the preceding run (or clamps at 0).
-    /// - Singletons count as runs of length 1, so stepping never gets stuck between bursts.
+    /// - Singletons (photos outside a burst, or bursts reduced by a filter to a single visible frame) are skipped.
+    /// - Forward: skips any remaining frames of the current burst and any singletons, landing on the first frame of
+    ///   the next visible multi-frame burst (or staying on `current` if there is no later burst).
+    /// - Backward: jumps to the first frame of the current multi-frame burst if past it; otherwise skips preceding
+    ///   singletons and lands on the first frame of the previous visible multi-frame burst (or stays on `current`).
     /// - `avoiding`: optional URL already shown on the other pane in Compare; never lands on that URL.
     public static func step(in displayed: [Photo], current: Int, direction: Int,
                             members: [URL: BurstMember], avoiding blockedURL: URL? = nil) -> Int {
         guard !displayed.isEmpty, direction != 0 else { return current }
         let clamped = min(max(current, 0), displayed.count - 1)
 
-        func groupKey(at index: Int) -> Int {
-            members[displayed[index].url]?.burstID ?? -(index + 1)
+        func burstID(at index: Int) -> Int? {
+            members[displayed[index].url]?.burstID
         }
-        func runStart(of index: Int) -> Int {
-            let key = groupKey(at: index)
-            var i = index
-            while i > 0, groupKey(at: i - 1) == key { i -= 1 }
-            return i
-        }
-        func runEnd(of index: Int) -> Int {
-            let key = groupKey(at: index)
-            var i = index
-            while i + 1 < displayed.count, groupKey(at: i + 1) == key { i += 1 }
-            return i
+        func burstRun(containing index: Int) -> ClosedRange<Int>? {
+            guard let id = burstID(at: index) else { return nil }
+            var start = index
+            while start > 0, burstID(at: start - 1) == id { start -= 1 }
+            var end = index
+            while end + 1 < displayed.count, burstID(at: end + 1) == id { end += 1 }
+            return end > start ? start...end : nil
         }
         func isBlocked(_ index: Int) -> Bool {
             blockedURL.map { displayed[index].url == $0 } ?? false
         }
+        func firstUnblocked(in range: Range<Int>) -> Int? {
+            for i in range where !isBlocked(i) { return i }
+            return nil
+        }
 
         if direction > 0 {
-            var nextStart = runEnd(of: clamped) + 1
-            while nextStart < displayed.count {
-                if !isBlocked(nextStart) { return nextStart }
-                // The first frame of this burst run is on the other Compare pane: take the next frame of the same
-                // burst if one exists, otherwise skip to the following burst run.
-                let end = runEnd(of: nextStart)
-                if nextStart + 1 <= end { return nextStart + 1 }
-                nextStart = end + 1
+            var cursor = (burstRun(containing: clamped)?.upperBound ?? clamped) + 1
+            while cursor < displayed.count {
+                if let run = burstRun(containing: cursor) {
+                    if let target = firstUnblocked(in: run.lowerBound..<(run.upperBound + 1)) {
+                        return target
+                    }
+                    cursor = run.upperBound + 1
+                } else {
+                    cursor += 1
+                }
             }
             return clamped
         } else {
-            let currentStart = runStart(of: clamped)
-            // First try landing on the start of the current burst run (if we're past it and the start isn't blocked).
-            if currentStart < clamped {
-                if !isBlocked(currentStart) { return currentStart }
-                if currentStart + 1 < clamped { return currentStart + 1 }
+            var cursor: Int
+            if let currentRun = burstRun(containing: clamped) {
+                if currentRun.lowerBound < clamped,
+                   let target = firstUnblocked(in: currentRun.lowerBound..<clamped) {
+                    return target
+                }
+                cursor = currentRun.lowerBound - 1
+            } else {
+                cursor = clamped - 1
             }
-            // Otherwise walk backward across preceding burst runs until an unblocked target is found.
-            var searchEnd = currentStart - 1
-            while searchEnd >= 0 {
-                let start = runStart(of: searchEnd)
-                if !isBlocked(start) { return start }
-                if start + 1 <= searchEnd { return start + 1 }
-                searchEnd = start - 1
+            while cursor >= 0 {
+                if let run = burstRun(containing: cursor) {
+                    if let target = firstUnblocked(in: run.lowerBound..<(run.upperBound + 1)) {
+                        return target
+                    }
+                    cursor = run.lowerBound - 1
+                } else {
+                    cursor -= 1
+                }
             }
             return clamped
         }

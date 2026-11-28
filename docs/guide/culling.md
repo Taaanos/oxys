@@ -47,7 +47,7 @@ Oxys automatically groups consecutive photos taken within a configurable EXIF ca
 - **Visual cues:** When sorted by capture time, connecting bands link adjacent burst frames in Grid and the film strip. The Loupe and Compare info strip shows `Burst 3/7`, and the inspector shows `Burst 3 of 7`.
 - **Jump between bursts:** Press `⌥⌘→` (**Next Burst**) or `⌥⌘←` (**Previous Burst**) in Grid, Loupe, or Compare when burst grouping is enabled and the folder is sorted by capture time.
 - **Reject Rest of Burst (`⌥X`):** Keeps your chosen photo (the current photo in Loupe, the active side in Compare, or all selected photos in Grid) plus any burst siblings that already have 1–5 stars, and rejects every other unstarred frame in that burst in one undo step. Also available in the **Photo** menu and the right-click menu.
-- **Configure the gap:** Choose **Off**, **0.5 s**, **1 s** (default), or **2 s** in **Settings > General > Burst grouping**, or toggle grouping on and off from **View > Group Bursts**.
+- **Configure the gap:** Choose **Off**, **0.5 s**, **1 s** (default), or **2 s** in **Settings > General > Burst grouping**, or toggle grouping on and off with `⌥⌘B` (**View > Group Bursts**).
 
 ## Select multiple photos
 

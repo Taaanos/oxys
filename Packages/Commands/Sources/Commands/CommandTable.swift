@@ -310,7 +310,8 @@ public struct CommandTable: Sendable {
         Command("view.filmstrip", "Show Film Strip", menu: .init(.view, group: 2), modes: loupe, requires: .photos,
                 keys: [Shortcut(.position(.f), [.command, .option])]),
         Command("view.burstGrouping", "Group Bursts", menu: .init(.view, group: 2),
-                kind: .toggle, symbol: "square.stack"),
+                kind: .toggle, symbol: "square.stack",
+                keys: [Shortcut(.position(.b), [.command, .option])]),
         Command("view.fullscreen", "Enter Full Screen", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.f), [.control, .command])]),
 
