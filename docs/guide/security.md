@@ -1,25 +1,30 @@
 # Security and privacy
 
-## What Oxys opens, and the risk
+Oxys runs offline with no telemetry and never modifies original photo files. This page summarizes the security model, accepted risks, and local data stored on your Mac.
 
-Oxys opens every photo in the folder you choose. To show a photo, it uses the image decoders of macOS (ImageIO and Core Image). These are the same decoders that Preview and Finder use. Apple fixes their bugs in macOS updates.
+## Image decoders and sandboxing
 
-Oxys is not sandboxed. A decoder runs inside the Oxys process, with the same file access as you. This means:
+Oxys decodes images using Apple's macOS frameworks (ImageIO and Core Image), the same system decoders used by Preview and Finder. Apple delivers security fixes for these decoders through macOS updates.
 
-- A photo file that was made to attack a decoder bug could run code with your access. This risk is the same as in other apps that open photos, but Preview and Quick Look run in a sandbox and Oxys does not.
-- Open only folders and cards that you trust, and keep macOS up to date. This is the best protection.
+Unlike Preview and Quick Look, Oxys is not sandboxed. Image decoders run inside the Oxys process with your user account's file permissions. A photo crafted to exploit a decoder vulnerability could execute code with your access.
 
-We decided to accept this risk for now. A later version may move the decoding into a separate sandboxed process (audit S-4).
+**Recommended precautions:**
 
-## What Oxys writes
+- Open only photo folders and camera cards you trust.
+- Keep macOS up to date.
 
-Oxys never changes your original photos. It writes only `.xmp` sidecar files next to them, and short-lived hidden temporary files for the same purpose. It does not use the network.
+For full audit details and accepted risks, see [docs/security-audit.md](../security-audit.md).
 
-## What Oxys keeps on your Mac
+## File access and network
 
-- Your last folder and per-folder state, in `~/Library/Application Support`.
-- Thumbnails of the photos you opened, in `~/Library/Caches`. They stay until the cache limit removes them, or until you click **Clear Thumbnail Cache** in **Settings ▸ Memory**.
+- **Zero network activity:** Oxys makes no network connections and sends no analytics or crash reports.
+- **Photo folders:** Oxys never alters original photos. It writes only `.xmp` sidecars and short-lived hidden temporary files used for atomic sidecar replacement. See [Sidecars and other apps](sidecars.md).
 
-## Check the download
+## Local data stored on your Mac
 
-Releases are signed. See [Check the download](install.md#check-the-download).
+- **Sessions and keymap:** Last opened folder, per-folder session state (pruned after 90 days unused or 500 folders), and `Keymap.json` live in `~/Library/Application Support/Oxys/`.
+- **Thumbnail cache:** Cached thumbnails (up to 2 GB) live in `~/Library/Caches/com.thanosam.Oxys/thumbnails/`. Clear them at any time with **Clear Thumbnail Cache** in **Settings > Memory**.
+
+## Download verification
+
+Every official release archive is signed with the Taaanos release key. Verify signatures before removing quarantine by following [Check the download](install.md#check-the-download).

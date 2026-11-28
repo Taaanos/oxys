@@ -1,78 +1,66 @@
 # Sidecars and other apps
 
-## What Oxys saves
+Oxys saves every rating, color label, and reject in a standard `.xmp` sidecar file next to your photo. Oxys never modifies original photo files.
 
-Oxys saves each rating, label, and reject in an **XMP sidecar**. A sidecar is a small text file next to the photo. The sidecar for `IMG_0042.ARW` is `IMG_0042.xmp`.
+## XMP format
 
-| Choice | Saved as |
+| Decision | XMP property and value |
 | --- | --- |
-| 1 to 5 stars | `xmp:Rating` = 1 to 5 |
-| No rating | `xmp:Rating` = 0 |
-| Reject | `xmp:Rating` = -1 (the Adobe Bridge way) |
-| Color | `xmp:Label` = `Red`, `Yellow`, `Green`, `Blue`, or `Purple`. No label removes the property. |
+| 1 to 5 stars | `xmp:Rating` = `1` to `5` |
+| No rating | `xmp:Rating` = `0` |
+| Reject | `xmp:Rating` = `-1` (Adobe Bridge convention) |
+| Color label | `xmp:Label` = `Red`, `Yellow`, `Green`, `Blue`, or `Purple` (removed when cleared) |
 
-Oxys follows these rules:
+## How Oxys writes sidecars
 
-- **It never changes your original files.** It writes only sidecars.
-- **It makes a sidecar at your first choice for a photo.** If you only look at photos, it makes nothing.
-- **It keeps other data.** If a sidecar has Lightroom or Camera Raw settings, Oxys changes only its own properties.
-- **It writes in a safe way.** Oxys writes a temporary file and then renames it. A crash never leaves half a sidecar. For a short time, a hidden temporary file is in the folder.
-- **It never makes you wait.** The badge shows at once. The write runs in the background.
-- **It never overwrites a damaged sidecar.** Oxys keeps your choice in memory. It shows a banner and tells you in the inspector.
+- **Created on demand:** Oxys creates a sidecar only when you make a decision on a photo. Browsing alone creates no files.
+- **Preserves existing metadata:** If a sidecar already contains Lightroom, Camera Raw, or other metadata, Oxys updates only its own rating and label properties.
+- **Atomic writes:** Oxys writes a short-lived hidden temporary file and renames it into place so a crash never leaves a partial file. Writes run in the background without blocking input.
+- **Protects damaged files:** If an existing sidecar is malformed or unreadable, Oxys refuses to overwrite it, keeps your decision in memory, and warns you in a banner and the inspector (`⌥⌘I`).
+- **Merges external edits:** If another app modifies a sidecar while the folder is open, Oxys reloads it before writing and merges changes property by property.
 
-Press `⌥⌘I` to open the inspector. It shows which sidecar a photo uses. It also shows if Oxys saved the choice. If not, the **Saved** row says "No, kept in memory".
+## Sidecar naming
 
-## Sidecar names
+By default, Oxys names sidecars `name.xmp` (for example, `IMG_0042.xmp`), matching Lightroom Classic and FastRawViewer. To match tools like darktable (`IMG_0042.ARW.xmp`), change **Sidecar name** in **Settings > General**.
 
-By default, the sidecar for `IMG_0042.ARW` is `IMG_0042.xmp`. Lightroom Classic and FastRawViewer use this name. Some tools, for example darktable, use `IMG_0042.ARW.xmp`. Choose the name in **Settings ▸ General** (under Sidecars).
-
-- Oxys does not rename existing sidecars.
-- If a photo has a sidecar with the other name, Oxys keeps that file.
-- Oxys uses your chosen name for new sidecars.
-
-## When another program changes a sidecar
-
-Lightroom, RawTherapee, or another tool can change a sidecar while Oxys has the folder open. Oxys sees the change. It reloads the sidecar before the next write. It merges property by property. If the other tool changed the label, Oxys keeps that change and your stars.
+- Existing sidecars are never renamed.
+- If a photo already has a sidecar in the other naming style, Oxys keeps updating that file.
+- New sidecars use your selected style. Check the **File** and **Saved** rows in the inspector (`⌥⌘I`) to see which sidecar a photo uses.
 
 ## If Oxys cannot save
 
-A locked SD card, a read-only network share, or a full disk can stop the save. Oxys shows one banner. The banner does not block you. You can continue to cull. Oxys keeps your choices in memory.
+If a photo folder is read-only, a camera card is locked or removed, or the disk is full, Oxys displays a non-blocking banner and keeps your decisions in memory so you can continue culling:
 
-- **Retry** tries again. Oxys also tries again when you return to the app.
-- **Save Decisions To…** (`⇧⌘S`, or in the banner) writes only the sidecars to a folder you choose. Later, move them next to the photos. Keep the same names. The banner tells you where Oxys put them.
+- Click **Retry** after fixing the issue (Oxys also retries automatically when you return to the app).
+- Press `⇧⌘S` (or click **Save Decisions To…**) to save the `.xmp` sidecars to another folder. Later, move those sidecars next to the matching photos without renaming them.
 
-> **Note:** If you quit while decisions are unsaved, Oxys asks whether to **Save Decisions To…**, **Cancel**, or **Quit Anyway**. If you choose **Quit Anyway**, Oxys keeps those unsaved decisions with the folder's session and tries to write them again when you reopen the folder.
+> [!NOTE]
+> If you quit with unsaved decisions, Oxys asks whether to **Save Decisions To…**, **Cancel**, or **Quit Anyway**. If you choose **Quit Anyway**, Oxys retains those decisions in the folder's session and retries writing them the next time you open the folder.
 
-## Use Oxys with other programs
+## Use Oxys with other apps
 
-| Program | Stars | Colors | Reject | What to do |
+| App | Stars | Color labels | Reject (`-1`) | Setup required |
 | --- | --- | --- | --- | --- |
-| **Lightroom Classic** | Yes | Yes | Not confirmed | See below. |
-| **RawTherapee 5.11 or later** | Yes | Yes | No | Turn on one setting. See below. |
-| **RawTherapee 5.10 or earlier** | No | No | No | Install a newer version. |
-| **ART** | Yes | Yes | Yes (as trash) | Check the metadata settings in ART. |
-| **RapidRAW** | Yes | Yes | Not confirmed | Reads Oxys `name.xmp` ratings and color labels. |
+| **Lightroom Classic** | Yes | Yes | Unconfirmed | Copy files to disk first; read metadata if already imported. |
+| **RawTherapee 5.11+** | Yes | Yes | No | Enable XMP sidecars in Preferences; match naming style. |
+| **RawTherapee 5.10 and earlier** | No | No | No | Upgrade to 5.11 or later. |
+| **ART** | Yes | Yes | Yes (trash) | Match sidecar naming style in ART metadata preferences. |
+| **RapidRAW** | Yes | Yes | Unconfirmed | Reads `name.xmp` ratings and color labels directly. |
 
 ### Lightroom Classic
 
-- The photos must be on your disk first. Copy them from the card. Then add the folder. If you import straight from a card, Lightroom does not read the sidecars.
-- For photos already in the catalog, select them. Then choose **Metadata ▸ Read Metadata from Files**.
-- **JPEG, HEIC, TIFF, and DNG are different.** Lightroom keeps metadata inside these files. It can ignore a sidecar next to them. Oxys still saves your choices in the sidecar. Lightroom can show no stars for these formats.
+- Copy photos from the camera card to local storage before adding the folder. Lightroom ignores sidecars when importing directly from a card.
+- For photos already in your catalog, select them and choose **Metadata > Read Metadata from Files**.
+- **JPEG, HEIC, TIFF, and DNG:** Lightroom stores metadata inside these formats and may ignore `.xmp` sidecars next to them. Oxys still writes the sidecar and never modifies the photo file.
 
 ### RawTherapee
 
-1. Open **Preferences ▸ File Browser**.
-2. Turn on "Load/Save thumbnail rank and color from/to XMP sidecars".
-3. Set **XMP sidecar style** to match Oxys:
-   - Choose Adobe if Oxys uses `name.xmp`.
-   - Choose darktable if Oxys uses `name.ext.xmp`.
+1. Open **Preferences > File Browser**.
+2. Enable **Load/Save thumbnail rank and color from/to XMP sidecars**.
+3. Set **XMP sidecar style** to match Oxys: **Adobe** for `name.xmp`, or **darktable** for `name.ext.xmp`.
 
-RawTherapee keeps its trash state outside XMP. It ignores a rating of -1. A reject from Oxys does not show in RawTherapee.
+RawTherapee stores its trash state outside XMP and ignores `xmp:Rating="-1"`, so rejects from Oxys do not appear in RawTherapee.
 
-### ART
+### Verification status
 
-ART reads sidecars. Check the metadata settings in ART. Make the sidecar names match.
-
-### About testing
-
-We tested the sidecar format with ART. We did not finish the tests with Lightroom Classic and RawTherapee. The table above comes from the documentation of those programs. If a program shows something different, trust the program. Then [tell us](troubleshooting.md#report-a-problem).
+Sidecar compatibility has been verified with ART. Lightroom Classic and RawTherapee behavior in the table above is based on their documentation. If an app behaves differently, trust the app and [report an issue](README.md#report-an-issue) with a copy of the `.xmp` file.

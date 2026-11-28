@@ -1,74 +1,73 @@
 # Install Oxys
 
-Oxys needs an Apple silicon Mac with macOS 27 or newer.
+Install Oxys on an Apple silicon Mac running macOS 27 or later.
 
-The Oxys build is not signed with an Apple Developer ID and Apple has not checked it. This is why macOS shows a warning the first time you open it. Oxys is safe to open if you got it from the Oxys page on GitHub Releases. Do the steps below once.
+> [!NOTE]
+> Oxys is not signed with an Apple Developer ID and is not notarized by Apple. Because macOS attaches a quarantine attribute to browser downloads, Gatekeeper blocks the app on first launch until you verify the download and remove that attribute once.
+
+## Install with Homebrew
+
+Homebrew installs without setting the browser quarantine attribute:
+
+```sh
+brew install --cask taaanos/tap/oxys
+```
+
+The cask lives in [Taaanos/homebrew-tap](https://github.com/Taaanos/homebrew-tap) and verifies the archive's SHA-256 checksum. To also verify the cryptographic release signature, follow [Check the download](#check-the-download).
 
 ## Install from GitHub Releases
 
-1. Download `Oxys.zip` from the latest release.
-2. Check the download. See [Check the download](#check-the-download). This takes one minute and it is the best protection you have, because Apple does not check Oxys.
-3. Double-click the zip. Move `Oxys.app` to `/Applications`.
-4. Remove the quarantine mark. Choose one method:
+1. Download `Oxys.zip` from [GitHub Releases](https://github.com/Taaanos/oxys/releases).
+2. Verify the release signature by following [Check the download](#check-the-download).
+3. Unzip `Oxys.zip` and move `Oxys.app` into `/Applications`.
+4. Remove the quarantine attribute using one of these methods:
 
-   **Method A: Terminal (one command)**
+   **Terminal (fastest):**
 
    ```sh
    xattr -dr com.apple.quarantine /Applications/Oxys.app
    ```
 
-   Then open Oxys as usual.
+   **System Settings:**
 
-   **Method B: System Settings**
+   1. Open Oxys. When macOS warns that it cannot verify the app, click **Done**.
+   2. Open **System Settings > Privacy & Security**.
+   3. Scroll to the Oxys notice and click **Open Anyway**.
+   4. Authenticate and click **Open Anyway** again.
 
-   1. Open Oxys. macOS shows a message that it cannot check the app. Click **Done**.
-   2. Open **System Settings → Privacy & Security**.
-   3. Scroll down to the message about Oxys. Click **Open Anyway**.
-   4. Enter your password. Click **Open Anyway** again.
-
-You do this one time. Oxys opens normally after that.
+Removing the quarantine attribute clears the Gatekeeper flag without modifying `Oxys.app`. You only need to do this once per download.
 
 ## Check the download
 
-Each release has a file `Oxys.zip.sig`. It is a signature made with the Oxys release key. If someone changes `Oxys.zip` on GitHub, the signature does not match. Do this before you remove the quarantine mark:
+Each release includes an `Oxys.zip.sig` signature created with the Taaanos release key. A `.sha256` checksum confirms the download is intact, while the signature confirms who built it. Verify the signature before removing quarantine:
 
-1. Download `Oxys.zip`, `Oxys.zip.sig` and [`release-signers`](https://github.com/Taaanos/oxys/blob/main/docs/release-signers) into one folder.
-2. Show the fingerprint of the key:
+1. Download `Oxys.zip`, `Oxys.zip.sig`, and [`release-signers`](https://github.com/Taaanos/oxys/blob/main/docs/release-signers) into the same folder.
+2. Print the key fingerprint:
 
    ```sh
    ssh-keygen -lf release-signers
    ```
 
-3. Compare it with the fingerprint in the README and in the other places that the README names. Do not trust a fingerprint that only the same download page shows. If they differ, stop and do not open the app.
-4. Check the signature:
+3. Confirm that the fingerprint matches:
+
+   ```text
+   SHA256:LwCXsIldlnJTEIbwsXmy8q/6twNbhYRjW9FjZ/nLyC0
+   ```
+
+   Cross-check this value on [github.com/Taaanos](https://github.com/Taaanos) and [thanosam.com/about](https://www.thanosam.com/about). If the fingerprints do not match, stop and do not open the app.
+4. Verify the archive signature:
 
    ```sh
    ssh-keygen -Y verify -f release-signers -I taaanos-release -n oxys-release -s Oxys.zip.sig < Oxys.zip
    ```
 
-   The answer must start with `Good "taaanos-release" signature`. Any other answer means: do not open the app.
+   The output must begin with `Good "taaanos-release" signature`. If it shows anything else, delete the download.
 
-After the first time, keep the `release-signers` file you checked and use it for later releases. If the file on GitHub is different from yours, the key changed: look for an announcement before you go on.
+Keep your verified `release-signers` file for future releases. If the file in the repository changes without an announcement, do not trust the new key.
 
-The `.sha256` file only shows that the download is complete. It does not show who made it.
+## Other installation methods
 
-## Why the warning shows
-
-macOS puts a quarantine mark on each file a browser downloads. For an app that has no Developer ID, Gatekeeper blocks the app while this mark is on it. The `xattr` command removes the mark from the app. It does not change the app.
-
-## Other ways to install
-
-These ways do not set the quarantine mark, so macOS does not show the warning.
-
-- **Homebrew.** Install from the [Taaanos/homebrew-tap](https://github.com/Taaanos/homebrew-tap) tap:
-
-  ```sh
-  brew install --cask taaanos/tap/oxys
-  ```
-
-  The cask checks the SHA-256 of the download. It does not check the release signature: for that, use the steps in [Check the download](#check-the-download).
-
-- **Download in Terminal.** Files that `curl` downloads have no quarantine mark. Check the signature before you open the app:
+- **Download with `curl`:** Files downloaded with `curl` are not quarantined. Verify the signature before extracting:
 
   ```sh
   curl -LO https://github.com/Taaanos/oxys/releases/latest/download/Oxys.zip
@@ -77,8 +76,9 @@ These ways do not set the quarantine mark, so macOS does not show the warning.
   ditto -x -k Oxys.zip /Applications
   ```
 
-- **Build from source.** An app you build on your Mac is not quarantined. See [Build from source](../../README.md#build-from-source).
+- **Build from source:** Local builds are not quarantined. See [Build from source](../../README.md#build-from-source).
 
-## Update or remove
+## Update or uninstall
 
-To update, download the new release and do the steps again. To remove Oxys, drag `Oxys.app` to the Trash. Your choices stay in the `.xmp` files next to your photos.
+- **Update:** Run `brew upgrade --cask oxys`, or download and verify the latest release from GitHub.
+- **Uninstall:** Drag `Oxys.app` to the Trash. Your `.xmp` sidecars remain next to your photos.

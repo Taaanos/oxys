@@ -1,101 +1,66 @@
 # Cull photos
 
-## The three views
+Switch between views, apply ratings, labels, and rejects, cull capture bursts, and work with selections. All shortcuts on this page use the Default key set; see [Keyboard shortcuts](shortcuts.md) for the complete key table.
 
-| View | Key | Use it to |
-| --- | --- | --- |
-| **Grid** | `G` or `Esc` | See many photos. Select a group. Change the thumbnail size. |
-| **Loupe** | `E`, `Return`, or `Space` | Look at one photo in large size. |
-| **Compare** | `C` | Look at two photos side by side. See [Compare two photos](compare.md). |
+## Views and window layout
 
-You can also use the picker in the toolbar. In the Grid, a double-click or a pinch out on a thumbnail opens Loupe. In Loupe, press `⌥⌘F` to show or hide a film strip of thumbnails under the photo.
+Oxys has three views, available from the toolbar picker or the keyboard:
 
-## Move
+- **Grid (`G` or `Esc`):** Browse thumbnails, adjust thumbnail size (`-` and `=`), and select multiple photos. Double-click or pinch out on a thumbnail to open Loupe.
+- **Loupe (`E`, `Return`, or `Space`):** Review one photo at full window size. Swipe left or right with two fingers on a trackpad to move between photos, or pinch in at Fit to return to Grid. Press `⌥⌘F` to toggle the **film strip** beneath the photo.
+- **Compare (`C`):** Review two photos side by side. See [Compare two photos](compare.md).
 
-| Key | Action |
-| --- | --- |
-| `→` `←` | Next photo, previous photo. Hold to move fast. |
-| `↑` `↓` | Up one row, down one row (Grid). |
-| `Home` `End` | First photo, last photo. |
-| `-` `=` | Smaller thumbnails, larger thumbnails (Grid). |
+Use these window controls in any view:
 
-On a trackpad, swipe left or right with two fingers in Loupe to move to the next or previous photo. Pinch out on a thumbnail in the Grid to open Loupe, and pinch in while at Fit in Loupe to return to the Grid.
+- **Title and subtitle:** Shows the folder name, visible photo count (for example, `312 of 1,204 shown`), selection count, and reload notices.
+- **Focus mode (`⇥`):** Hides the toolbar and all panels except the RAW badge and current decision. Press `⇥` again to restore the previous layout. Moving the pointer does not reveal hidden panels.
+- **Toolbar (`⌥⌘T`) and Full Screen (`⌃⌘F`):** Toggle the toolbar independently or enter macOS full screen.
 
-Oxys loads the next photos before you need them.
+## Rate, label, and reject
 
-## Stars, colors, and rejects
+Use `1`–`5` for stars, `0` to clear stars, `[` / `]` to step stars down or up, `6`–`9` for red, yellow, green, and blue labels, and `X` to reject. Numeric keypad digits work identically. Purple has no default shortcut; apply it from the **Photo** menu or assign a key in **Settings > Keys**.
 
-| Key | Action |
-| --- | --- |
-| `1` `2` `3` `4` `5` | Set the stars. |
-| `0` | Clear the stars. |
-| `[` `]` | One star less, one star more. |
-| `X` | Reject. |
-| `6` `7` `8` `9` | Red, yellow, green, blue label. |
+Decision rules:
 
-The keypad number keys work the same way. Purple has no key. Use the Photo menu.
+- Pressing a photo's current star rating does nothing.
+- Pressing a photo's current color label removes that label.
+- Pressing `X` on a rejected photo clears the reject and leaves the photo unrated (previous stars are not restored).
+- Pressing `]` on a rejected photo sets it to 1 star; pressing `[` does nothing.
+- Cull keys ignore key repeat, so holding `⇧3` modifies only one photo.
+- Color labels render as colored circles. When macOS **Differentiate Without Color** is enabled, each circle also displays its initial letter.
+- Rejected photos stay on disk. Rejecting only writes an XMP mark; Oxys never moves or deletes files.
 
-Know these rules:
+### Auto-advance
 
-- A rating key does nothing if the photo already has that rating.
-- A label key removes the label if the photo already has it.
-- `X` on a rejected photo removes the reject. The photo has no stars. It does not get its old stars back.
-- `]` on a rejected photo gives it 1 star.
-- `[` on a rejected photo does nothing.
-- Labels appear as clean colored circles. When macOS's **Differentiate Without Color** accessibility setting is on, each circle also shows its first letter.
-- Cull keys ignore key repeat. If you hold `⇧3`, only one photo changes.
+Hold `⇧` with any rating, label, or reject key (for example, `⇧3` or `⇧X`) to apply the decision and step to the next photo. In Compare view, `⇧` advances only the active side.
 
-## Apply and go to the next photo
+Press `A` (or enable **Advance after rating, label, or reject** in **Settings > General**) to advance automatically after every cull key. While auto-advance is on, hold `⇧` to apply a decision and stay on the current photo.
 
-Hold `⇧` and press a rating, label, or reject key. Oxys applies the choice and goes to the next photo.
+### Undo and redo
 
-- `⇧X` rejects and moves on.
-- `⇧3` gives 3 stars and moves on.
+Press `⌘Z` to undo and `⇧⌘Z` to redo the last cull action, including the `.xmp` sidecar write on disk. Batch edits (such as rating a Grid selection or rejecting the rest of a burst) count as one undo step. The **Edit** menu names the exact action (for example, **Undo Set Rating**).
 
-To advance automatically without holding `⇧`, press `A` (or turn on **Advance after rating, label or reject** in Settings ▸ General). While auto-advance is on, hold `⇧` to apply the choice and stay on the photo.
+## Cull capture bursts
 
-In Compare, `⇧` moves only the active side. See [Compare two photos](compare.md).
+Oxys automatically groups consecutive photos taken within a configurable EXIF capture-time gap into bursts. Photos without an EXIF capture time are never grouped (file modification times are ignored).
 
-## Undo and redo
+- **Visual cues:** When sorted by capture time, connecting bands link adjacent burst frames in Grid and the film strip. The Loupe and Compare info strip shows `Burst 3/7`, and the inspector shows `Burst 3 of 7`.
+- **Jump between bursts:** Press `⌥⌘→` (**Next Burst**) or `⌥⌘←` (**Previous Burst**) in Grid, Loupe, or Compare when burst grouping is enabled and the folder is sorted by capture time.
+- **Reject Rest of Burst (`⌥X`):** Keeps your chosen photo (the current photo in Loupe, the active side in Compare, or all selected photos in Grid) plus any burst siblings that already have 1–5 stars, and rejects every other unstarred frame in that burst in one undo step. Also available in the **Photo** menu and the right-click menu.
+- **Configure the gap:** Choose **Off**, **0.5 s**, **1 s** (default), or **2 s** in **Settings > General > Burst grouping**, or toggle grouping on and off from **View > Group Bursts**.
 
-- `⌘Z` undoes the last cull action. It also undoes the sidecar on disk.
-- `⇧⌘Z` does the action again.
+## Select multiple photos
 
-The Edit menu names the action, for example "Undo Set Rating". A change to many photos is one undo step.
+In **Grid** view, cull keys apply to all selected photos. In **Loupe** and **Compare** views, cull keys apply only to the displayed photo (or active side).
 
-## Select many photos
+- Extend a Grid selection with `⇧` + arrow keys.
+- Press `⌘A` to select all visible photos (respecting any active filter), `⇧⌘A` (or `Esc` in Grid) to clear the selection, `⇧⌘I` to invert it, and `/` to deselect the active photo.
+- Press `⌥⌘A` to open the **Select by Rating or Label** overlay. Click icons or press keys (`1`–`5` exact stars, `⇧1`–`⇧5` at most, `⌥1`–`⌥5` at least, `0` unrated, `X` rejected, `6`–`9` color labels, `-` no label), then press `Return` or `Esc` to close.
 
-Select photos to change them together.
+## Right-click context menu
 
-| Key | Action |
-| --- | --- |
-| `⇧` + arrow | Add to the selection (Grid). |
-| `⌘A` | Select all visible photos. |
-| `⇧⌘A` or `Esc` | Select none (`Esc` clears the selection in Grid). |
-| `⇧⌘I` | Invert the selection. |
-| `/` | Remove the active photo from the selection. |
-| `⌥⌘A` | Select by rating or label. |
-
-In the Grid, cull keys change **all selected photos**. In Loupe and Compare, they change only the photo you see.
-
-`⌘A` selects only the photos you can see. If a filter is on, it selects the filtered photos.
-
-`⌥⌘A` opens the **Select by Rating or Label** overlay. Click icons or press keys (`1`–`5` for exact stars, `⇧1`–`⇧5` for at most, `⌥1`–`⌥5` for at least, `0` for unrated, `X` for rejected, `6`–`9` for color labels, `-` for no label). Press `Return` or `Esc` to close it.
-
-## Right-click menu
-
-Right-clicking any photo in Grid, Loupe, Compare, or the film strip opens a menu to **Rate**, **Reject**, **Label**, **Reveal in Finder**, **Copy Path** (`⌥⌘C`), **Share** (via the macOS Share menu, including AirDrop), **Edit in External Editor** / **Edit In**, or **Export**. In Grid, right-clicking outside your selection selects only the clicked photo; right-clicking inside an existing selection keeps the selection.
-
-## When a choice hides the photo
-
-Sometimes a choice makes a photo leave the filter. For example, you press `2` while you show 3 stars or more. The photo stays on screen until you move away. The view does not jump.
-
-## Typing in a text field
-
-Bare keys do nothing while you type in a text field. Press `Esc` one time to leave the field. Press `Esc` again to go to the Grid.
-
-Shortcuts use key position, not the letter. They work with Greek, Cyrillic, Japanese, and other input sources.
+Right-click any photo in Grid, Loupe, Compare, or the film strip to access **Rate**, **Reject**, **Reject Rest of Burst**, **Label**, **Reveal in Finder**, **Copy Path** (`⌥⌘C`), **Share** (macOS Share menu, including AirDrop), **Edit in External Editor** / **Edit In**, and **Export**. In Grid, right-clicking inside your current selection keeps the selection; right-clicking outside it selects only the clicked photo.
 
 ## Accessibility
 
-You can reach every control with the keyboard. VoiceOver reads the state of a photo as one phrase, for example "3 stars, red label". If Full Keyboard Access is on, `⇥` moves between controls. Use `⌥⌘T` to hide the toolbar.
+Every control is reachable from the keyboard, and VoiceOver announces each photo's state as one phrase (for example, "3 stars, red label"). When macOS Full Keyboard Access is enabled, `⇥` moves focus between controls; use `⌥⌘T` to hide the toolbar instead.

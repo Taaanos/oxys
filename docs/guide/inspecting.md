@@ -1,110 +1,76 @@
-# Check sharpness and exposure
+# Inspect sharpness and exposure
 
-These tools work in Loupe. Most of them also work in Compare.
+Verify true sensor sharpness, focus placement, and exposure in Loupe and Compare views. See [Keyboard shortcuts](shortcuts.md#zoom-and-raw) for the full list of zoom, pan, and overlay keys.
 
-## Zoom to 1:1
+## Zoom and pan
 
-Press `Z` to zoom to 1:1. At 1:1, one image pixel uses one screen pixel. On a Retina display, you see the real detail from the sensor. Press `Z` again to return to Fit.
+Press `Z` to toggle between Fit and 1:1, or hold `Z` to inspect at 1:1 momentarily and return to Fit on release. At 1:1, one image pixel maps to one physical screen pixel, showing true sensor detail on Retina displays.
 
-`Z` has two modes:
+When you zoom from Fit, Oxys anchors on the pointer if it is over the photo. Otherwise, Oxys zooms to the camera's AF point when available, or to the center of the photo.
 
-- **Tap** it to change between Fit and 1:1.
-- **Hold** it to see 1:1 only while the key is down. When you release the key, you return to Fit.
+- **Zoom steps and gestures:** Use `=` / `-` (or `⌘+` / `⌘-`) to step through Fit, 25%, 50%, 100%, 200%, and 400%. You can also pinch, `⌥` + scroll, or double-click to zoom at the pointer.
+- **Pan:** Scroll with two fingers, drag (or hold `Space` and drag), or press `⌥` + arrows (quarter view) and `⌥⇧` + arrows (full view). Bare arrow keys always step to the next or previous photo.
+- **Sticky Zoom (`⌥Z`):** On by default in Loupe. When you move to the next photo while zoomed in, Oxys keeps the same zoom level and position so you can check the same subject across a burst.
 
-| Key | Action |
-| --- | --- |
-| `Z` | Fit or 1:1 (tap or hold). |
-| `⌘1` | Go to 1:1. |
-| `⌘0` | Go to Fit. |
-| `=` `-` | Zoom steps: Fit, 25%, 50%, 100%, 200%, 400%. |
-| `⌘+` `⌘-` | The same steps in all views. |
-| `⌥` + arrow | Pan one quarter of the view. |
-| `⌥⇧` + arrow | Pan one full view. |
-| `⌥Z` | Sticky Zoom (keep zoom and spot for the next photo): on or off. |
+## Read the RAW badge
 
-You can also pinch or press `⌥` and scroll to zoom at the pointer. Pinching in while at Fit returns to the Grid. Scroll with two fingers, or drag, to pan. Bare arrow keys always change the photo. Panning never takes a cull key.
-
-**Sticky Zoom** is on by default. You zoom in on a face. You go to the next photo. You see the same place. Press `⌥Z` to turn it off.
-
-## The badge: what you see
-
-The preview inside a RAW file is often smaller than the sensor image. If you zoom to 1:1 on a small preview, you do not see sensor detail. The badge tells you what you see. Press `⌥P` to show or hide the RAW badge, and `⌥I` to show or hide the decision indicator.
+The JPEG preview embedded inside a RAW file is often smaller than the sensor image. The RAW badge shows which pixels are currently on screen. Press `⌥P` to toggle the RAW badge and `⌥I` to toggle the decision badge.
 
 | Badge | Meaning |
 | --- | --- |
-| `Preview 1616 px` | The preview, at or below its own size. |
-| `Preview enlarged 2.4×` ⚠ | The preview is larger than 100%. It looks soft. |
-| `Preview 1:1, not sensor pixels` ⚠ | The preview has fewer pixels than the sensor. |
-| `Developing` ⚠ | Oxys decodes the RAW. The preview stays on screen. |
-| `RAW`, `RAW 1:1` | The decoded RAW. At 1:1, each pixel is a sensor pixel. |
-| `Camera JPEG`, `Camera JPEG 1:1` | The camera's JPEG for a paired RAW+JPEG photo. |
-| `Camera JPEG enlarged 2×` ⚠ | The camera JPEG enlarged past 100%. |
-| `Full file`, `1:1` | A JPEG, HEIC, or TIFF. Oxys shows the file itself. |
+| `Preview 1616 px` | Embedded preview displayed at or below its native resolution. |
+| `Preview enlarged 2.4×` ⚠ | Embedded preview stretched past 100%; sharpness cannot be judged reliably. |
+| `Preview 1:1, not sensor pixels` ⚠ | Embedded preview at 100%, but smaller than the camera sensor. |
+| `Loading full size` ⚠ | Screen-size stand-in while the full preview loads. |
+| `Developing` ⚠ | RAW development in progress; embedded preview remains visible until ready. |
+| `RAW`, `RAW 1:1`, `RAW enlarged 2×` | Developed RAW. At `RAW 1:1`, every pixel is a true sensor pixel. |
+| `Camera JPEG`, `Camera JPEG 1:1` | Camera JPEG from a paired RAW+JPEG photo. |
+| `Camera JPEG enlarged 2×` ⚠ | Camera JPEG stretched past 100%. |
+| `Full file`, `1:1`, `Enlarged 2×` ⚠ | Standalone JPEG, HEIC, or TIFF file. |
 
-A warning (⚠) means: do not judge sharpness from this view.
+> [!IMPORTANT]
+> Any badge with a warning symbol (⚠) means you are not looking at true 1:1 sensor pixels. Press `R` to develop the RAW before judging critical sharpness.
 
-## Decode the RAW
+## Develop the full RAW
 
-| Key | Action |
-| --- | --- |
-| `R` | Show the decoded RAW. Press again to show the preview. Press `R` during decoding to cancel. |
-| `⇧R` | Decode every RAW in this session. Press again to stop. |
-| `⌥L` | Toggle lens correction for the developed RAW. |
+Press `R` to swap the embedded preview for the developed RAW (press `R` again to return to the preview, or press while developing to cancel). Stepping to another photo also cancels development. Press `⇧R` to develop every RAW for the rest of the current session.
 
-Oxys decodes the RAW with sharpening and noise reduction off. You see what the sensor recorded. The preview stays on screen until the RAW is ready. If you go to another photo, Oxys cancels the decoding.
+Oxys develops RAWs neutrally, with sharpening and noise reduction turned off, so you evaluate what the sensor actually recorded.
 
-The mode is in **Settings ▸ RAW ▸ RAW decode**:
+Configure development behavior in **Settings > RAW**:
 
-- **Never:** Oxys shows previews only. `R` and `⇧R` do nothing.
-- **On demand** (default): `R` decodes one photo. If **Automatic RAW at 1:1** is on, Oxys also decodes when you zoom to 1:1 and the preview is too small.
-- **Always:** Oxys decodes every RAW. It also decodes the nearby photos in the background.
+- **RAW development:** Choose **On Demand** (default; use `R` or `⇧R`), **Always** (develops every RAW and pre-develops adjacent frames in the background), or **Never** (embedded previews only; `R` and `⇧R` are disabled).
+- **Automatic RAW at 1:1:** Enabled by default in **On Demand** mode. Automatically develops the RAW when you zoom to 1:1 on an undersized preview.
+- **Lens correction (`⌥L`):** Off by default so 1:1 displays unresampled sensor pixels. When enabled, the macOS RAW decoder applies lens geometry correction for supported cameras, and the active RAW re-develops immediately. Check the **Lens correction** row in the inspector (`⌥⌘I`) to see whether the current image shows **Applied**, **Off**, **Not supported**, or **Camera preview**.
 
 ## Focus peaking
 
-Press `F` to mark the parts that are in focus.
+Press `F` to toggle focus peaking on or off, or hold `F` for a momentary check. Press `⇧F` to switch modes (and turn peaking on if it is off):
 
-- **Tap** `F` to turn peaking on or off. **Hold** `F` to see it only while you press the key.
-- Press `⇧F` to change the mode. **Edges** marks the outlines of sharp areas. **Fine detail** marks small detail and texture. It also shows more noise. If peaking is off, `⇧F` turns it on.
-- Change the color and sensitivity in **Settings ▸ Analysis**. The default color is magenta. Magenta is rare in photos.
+- **Edges:** Marks outlines of sharp contrast.
+- **Fine Detail:** Marks fine texture and small detail, and also reveals more noise.
 
-The badge shows if the marks come from the preview or from the RAW.
+The peaking readout labels whether the analysis runs on the preview or the developed RAW. Adjust color (default magenta) and sensitivity (**Strict** to **Loose**) in **Settings > Analysis**.
 
 ## Highlight and shadow clipping
 
-| Key | Action |
-| --- | --- |
-| `H` | Mark blown highlights in red. Tap or hold. |
-| `S` | Mark blocked shadows in blue. Tap or hold. |
-| `⌥H` | Open the threshold panel. |
+Press `H` to mark blown highlights in red and `S` to mark blocked shadows in blue (tap to toggle, hold for a momentary check). Press `⌥H` to open the **Clipping Thresholds** popover.
 
-A pixel is a highlight when any channel is at or above the highlight threshold. A pixel is a shadow when all channels are at or below the shadow threshold. The defaults are 98% and 2%. Change them in steps of 1%.
+- A pixel counts as a highlight when **any** channel meets or exceeds the highlight threshold (default 98%).
+- A pixel counts as a shadow when **all** channels are at or below the shadow threshold (default 2%).
 
-A readout shows how much of the photo is clipped. It also shows the source of the data. Small blown spots stay visible when you zoom out. To see the photo through the marks, turn on **Stripes instead of solid color** in **Settings ▸ Analysis**.
+Thresholds adjust in 1% steps and persist across launches. A readout displays the clipped percentage and pixel source (preview or RAW). Enable **Stripes instead of solid color** in **Settings > Analysis** to view the photo through the overlay.
 
 ## AF points
 
-Press `P` in Loupe or Compare to draw the camera's autofocus area over the photo.
+Press `P` in Loupe or Compare to overlay the camera's autofocus area (tap to toggle, hold for a momentary check).
 
-- **Tap** `P` to turn AF points on or off. **Hold** `P` to show them only while the key is down.
-- When the camera records an AF area size (such as Canon, Nikon Z, and newer Sony bodies), Oxys draws the AF box; otherwise it draws a crosshair at the focus point.
-- Manual-focus Sony shots suppress stale AF coordinates so neither `P` nor `Z` uses an old point.
+- When the camera records an AF area size (Canon, Nikon Z, and newer Sony bodies), Oxys draws the AF box; otherwise it draws a crosshair at the focus point.
+- Manual-focus Sony frames suppress stale AF coordinates so neither `P` nor `Z` uses an outdated point.
 
-## Information on the photo
+## Info overlay, histogram, and inspector
 
-Press `I` to change what Oxys shows on the photo:
-
-1. Nothing.
-2. File name and stars.
-3. File name, stars, and EXIF values.
-
-Press `⇧I` to show or hide the histogram. The histogram shows luminance and RGB. It marks clipping at both ends. It also says if the data comes from the preview or from the RAW.
-
-## Inspector
-
-Press `⌥⌘I` to open the inspector. It shows the histogram, the full EXIF list, and the sidecar state. For a RAW, the **Lens correction** row shows what you see: **Applied**, **Off**, **Not supported** (the setting is on, but the decoder has no correction for this camera), or **Camera preview** (the RAW is not decoded yet; the camera's preview usually has its own correction). The sidecar state tells you which file holds your choices and if Oxys saved them. You can select and copy each value. Click a row (or press `⌥↑` and `⌥↓` while the inspector is open) to step through rows and press `⌘C` to copy the focused value; press `Esc` to return keyboard focus to the photo.
-
-## EXIF
-
-Oxys reads EXIF without decoding the image. The values show at once. They include camera, lens, focal length, aperture, shutter speed, ISO, exposure compensation, white balance, metering, flash, capture time, size, GPS, and focus data. Lens and focus data come from the maker note. Oxys reads them for Sony, Canon, Nikon, and Fujifilm, and for other makes where the format allows.
-
-In Loupe, press `↑` or `↓` to go through the values. Press `⌘C` to copy the selected value. If no value is selected, `⌘C` copies all values. If the photo has GPS data, choose **View ▸ Show in Maps**.
+- **Info overlay (`I`):** Cycles through **Off**, **Filename and Rating**, and **Filename, Rating, and EXIF**.
+- **Histogram (`⇧I`):** Toggles the luminance and RGB histogram with clipping indicators and source label (preview or RAW).
+- **EXIF panel (Loupe):** Oxys reads camera, lens, exposure, GPS, and maker-note focus metadata without decoding the image (Sony, Canon, Nikon, Fujifilm, and other compatible formats). Press `↑` or `↓` to step through EXIF rows and `⌘C` to copy the focused value (or all values if none is focused). For geotagged photos, choose **View > Show in Maps**.
+- **Inspector sidebar (`⌥⌘I`):** Shows the histogram, RAW lens correction status, full EXIF list, and sidecar status in any view. Click a row (or press `⌥↑` and `⌥↓` in Grid or Loupe) to step through rows, press `⌘C` to copy the focused value, and press `Esc` to return keyboard focus to the photo.

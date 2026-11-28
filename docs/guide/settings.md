@@ -1,61 +1,84 @@
-# Settings
+# Settings and custom keys
 
-Press `⌘,` to open Settings. It has six tabs: General, Keys, RAW, Analysis, Memory, and Editors. The keys in this guide are the Default keys. Change them in the Keys tab.
+Press `⌘,` to open **Settings**. Changes apply immediately across six tabs: **General**, **Keys**, **RAW**, **Analysis**, **Memory**, and **Editors**.
 
-## General
+## Settings overview
 
-- **Reopen the last folder at launch:** on by default. Each folder remembers its active photo, sort, selection, and any decision that could not be saved (reopening starts with no filter). After an unclean quit, Oxys starts empty instead of reopening the last folder.
-- **Advance after rating, label or reject:** off by default. When it is on, hold `⇧` with a key to apply it and stay on the photo. `A` switches it on and off.
-- **Show a RAW and its JPEG as one photo:** on by default. A RAW and a JPEG or HEIC with the same name in the same folder become one photo. You see the camera JPEG, and a rating goes to both files. Reveal in Finder selects both files. Switching this changes the open folder at once.
+| Tab | Setting | Default | Notes |
+| --- | --- | --- | --- |
+| **General** | **Reopen the last folder at launch** | On | Restores active photo, sort, selection, and unsaved decisions (no filter). Starts empty after an unclean quit. |
+| **General** | **Advance after rating, label, or reject** | Off | Toggle with `A`. See [Auto-advance](culling.md#auto-advance). |
+| **General** | **Show a RAW and its JPEG as one photo** | On | Pairs same-name RAW and JPEG/HEIC files in the same folder. Displays the camera JPEG, applies decisions to both, and selects both in Finder. Switching reloads the folder immediately. |
+| **General** | **Burst grouping** | `1 s` | Choose **Off**, **0.5 s**, **1 s**, or **2 s**. See [Cull capture bursts](culling.md#cull-capture-bursts). |
+| **General** | **Sidecar name** | `name.xmp` | Choose `name.xmp` or `name.ext.xmp` (darktable style). See [Sidecar naming](sidecars.md#sidecar-naming). |
+| **RAW** | **RAW development**, **Automatic RAW at 1:1**, **Lens correction for RAW** | **On Demand**, On, Off | Controls when Oxys develops full RAWs and whether lens correction runs. See [Develop the full RAW](inspecting.md#develop-the-full-raw). |
+| **Analysis** | **Focus Peaking**, **Highlight and Shadow Clipping** | **Edges** / magenta, `98%` / `2%` | Configures peaking mode, color, sensitivity, clipping thresholds, and stripes, with reset buttons. See [Inspect sharpness and exposure](inspecting.md). |
+| **Memory** | **Frame Cache**, **Cached RAW Frames**, **Thumbnail Cache** | Automatic (`2 GB` cap, `5` RAWs) | Tunes memory usage and clears disk thumbnails. See [Memory](#memory). |
+| **Editors** | **Default editor**, **Configured Editors** | First installed preset | Configures apps for `⌘E` and `⌥⌘E`. See [Editors](#editors). |
 
-### Sidecars
+## Memory
 
-**Sidecar name** sets the sidecar file name: `name.xmp` (Lightroom, FastRawViewer) or `name.ext.xmp` (darktable style). Set the XMP sidecar style in RawTherapee to match. Existing sidecars are not renamed; new ones use this style. See [Sidecars and other apps](sidecars.md).
+- **Frame Cache:** Memory budget for decoded frames. **Automatic** uses 2 GB or one quarter of your Mac's RAM, whichever is smaller. Choose **Custom** to set a lower limit on lower-memory Macs.
+- **Cached RAW Frames:** Maximum developed RAW frames held in memory: **Automatic** (`5`) or **Custom** (`1` to `1000`). **Frame Cache** takes precedence: if cached RAWs exceed the byte limit, the oldest frames are evicted first.
+- **Thumbnail Cache:** Shows disk space used by cached Grid and film-strip thumbnails (up to 2 GB). Click **Clear Thumbnail Cache** to delete cached thumbnails without affecting photos, sidecars, or recent folders.
+
+## Editors
+
+Choose your default external editor from the **Default editor** menu (`⌘E` opens photos in it). **Configured Editors** includes Lightroom Classic, RawTherapee, and ART by default; uninstalled apps appear dimmed and cannot be chosen as the default. Click **Add Editor…** to add any macOS app, or **Remove** to delete an editor you added.
 
 ## Keys
 
-The Keys tab lists every command with its keys. Use it to change the keys, add more keys, or remove keys. Oxys saves each change at once. The menus and the Command Bar (`⌘K` or `?`) show the new keys at once. You do not need to restart.
+Use **Settings > Keys** to customize any command's shortcuts or switch key sets. Changes save immediately and update menus and the **Command Bar** (`⌘K` or `?`) without restarting.
 
-| To do this | Do this |
+| Task | Steps |
 | --- | --- |
-| Use another key set | Choose it in **Key set**: Default or Photo Mechanic. See below. |
-| Find a command | Type a command name, a mode, or a key in the search field. |
-| Change a key | Click the key. Choose **Change Key…**. Press the new key. |
-| Add a key | Click `+` next to the command. Press the key. A command can have more than one key. |
-| Remove a key | Click the key. Choose **Remove Key**. The command stays in the menu. |
-| Stop recording | Press `Esc` while Oxys waits for a key. |
-| Go back to the keys of the key set | Click the arrow next to a changed command. For all commands, choose **Reset All…** in the **Keymap file** menu. |
+| Switch key set | Choose **Default** or **Photo Mechanic** in **Key set**. |
+| Find a command | Type a command name, view mode, or shortcut in the search field. |
+| Change a key | Click an existing key, choose **Change Key…**, and press the new shortcut. |
+| Add a key | Click `+` next to a command and press the shortcut. A command can have multiple keys. |
+| Remove a key | Click a key and choose **Remove Key** (the command remains in the menu bar). |
+| Cancel recording | Press `Esc` while Oxys is waiting for a key. |
+| Reset shortcuts | Click the reset arrow next to a modified command, or choose **Keymap file > Reset All…**. |
 
-**Key set.** The Default keys follow Lightroom Classic for rating, labels and rejecting; the overlays and many other keys are Oxys's own. The **Photo Mechanic** key set changes about 15 commands. Stars go on `⌃0` to `⌃5` (the bare digits still work), and `B` and `N` show highlight and shadow clipping. `V` opens Compare and `L` links the zoom of the two sides. `D` takes the active photo out of the selection, `⌘D` selects none, `⇧⌘O` inverts the selection, `F5` reloads the folder, and `+` zooms in. Photo Mechanic's color classes and its `Delete` key are not mapped. Your own changes sit on top of the key set. When you choose another key set, Oxys removes your own changes. It first shows how many, and you can cancel. Export the keys first to keep them. If you turn on "Switch to Desktop" shortcuts for `⌃1` to `⌃5` in System Settings, macOS takes those keys. The bare digits still rate.
+### Photo Mechanic key set
 
-Photo Mechanic is a trademark of Camera Bits, Inc. Oxys is not affiliated with Camera Bits. The key set uses the keys that Photo Mechanic documents for macOS. See `docs/keymap-presets.md` for the full list.
+The **Default** key set follows Lightroom Classic for ratings, labels, and rejects. The **Photo Mechanic** key set adds Photo Mechanic macOS shortcuts while keeping Oxys's Default keys as secondary bindings:
 
-A command that works in some modes only shows them under its name. The same key can do different things in different modes. For example, `↑` moves up a row in Grid, and walks the EXIF values in Loupe.
+| Command | Added shortcut | Default shortcut (kept) |
+| --- | --- | --- |
+| Clear Rating / 1–5 Stars | `⌃0`–`⌃5` | `0`–`5`, keypad |
+| Zoom In | `+` | `=`, `⌘=`, `⇧⌘=` |
+| Highlight Clipping | `B` | `H` |
+| Shadow Clipping | `N` | `S` |
+| Compare | `V` | `C` |
+| Link Zoom and Pan | `L` | `⇧Z` |
+| Deselect Active Photo | `D` | `/` |
+| Select None | `⌘D` | `⇧⌘A` |
+| Invert Selection | `⇧⌘O` | `⇧⌘I` |
+| Reload Folder | `F5` | `⌥⌘R` |
 
-**A key that is already in use.** Oxys shows which command has the key, and in which modes. Nothing changes until you choose **Reassign**. Then the other command loses the key. Choose **Cancel** to keep both commands as they are.
+Switching key sets clears your custom overrides (Oxys shows how many changes will be removed so you can cancel or export first). If macOS **Switch to Desktop** shortcuts are enabled for `⌃1`–`⌃5`, macOS intercepts those chords, but bare `0`–`5` still rate.
 
-**Keys you cannot use.** Oxys shows the reason and waits for another key.
+*Photo Mechanic is a trademark of Camera Bits, Inc. Oxys is not affiliated with Camera Bits.*
 
-- `⌘Q`, `⌘W`, `⌘H`, `⌥⌘H`, `⌘M`, `⌘,`, `⇧⌘/`, and ``⌘` `` belong to macOS and to the app menu.
-- `Space` in Loupe: holding it lets you drag the photo.
-- `Esc` cannot be recorded, because it stops recording. To take `Esc` away from a command, use **Remove Key**.
-- A `⇧` key that is the "apply and go on" twin of a cull key. For example, `⇧X` goes with `X`. Change the key of the cull command first.
+### Shortcut rules and reserved keys
 
-**Cull keys.** When you give a rating, label or reject command a new key, `⇧` with that key applies it and goes to the next photo, as before.
+- **Mode scoping:** Commands that only run in specific views display those modes beneath their name. The same key can run different commands in different modes (for example, `↑` moves up a row in Grid and steps through EXIF values in Loupe).
+- **Conflicts:** If a key is already assigned in overlapping modes, Oxys names the conflicting command and waits for **Reassign** or **Cancel**.
+- **Cull `⇧` twins:** Rebinding any rating, label, or reject command automatically moves its `⇧` apply-and-advance twin with it. You cannot assign another command to a cull key's `⇧` twin without rebinding the cull command first.
+- **Function keys:** `F1`–`F12`, `Page Up`, `Page Down`, and forward delete are supported. On MacBooks, hold `fn` with `F` keys unless configured otherwise in System Settings.
+- **Reserved keys:** Oxys does not allow rebinding macOS/app shortcuts (`⌘Q`, `⌘W`, `⌘H`, `⌥⌘H`, `⌘M`, `⌘,`, `⇧⌘/`, ``⌘` ``), `Space` in Loupe (used to drag-pan), or recording `Esc` (use **Remove Key** to unbind `Esc`).
 
-**Function keys.** You can use `F1` to `F12`, `Page Up`, `Page Down`, and forward delete. On a MacBook, hold `fn` with an `F` key, unless you changed this in System Settings.
+### `Keymap.json` format and recovery
 
-**The keymap file.** Oxys saves your changes in `~/Library/Application Support/Oxys/Keymap.json`. The file lists only the commands that you changed, and the key set that you chose (`"preset": "photomechanic"`). If you did not change anything, the file does not exist. The **Keymap file** menu has these items:
+Oxys stores custom bindings and the selected preset in `~/Library/Application Support/Oxys/Keymap.json` (created only when you customize a key or switch presets). Use the **Keymap file** menu to **Export…**, **Import…**, **Show File in Finder**, or **Reset All…**.
 
-- **Export…** saves a copy of your keys.
-- **Import…** uses the keys of another file. Oxys shows how many of your changes it replaces, and which entries of the file it ignores. Then you choose **Import** or **Cancel**.
-- **Show File in Finder**.
-
-You can also edit the file in a text editor. Oxys reads it again when you come back to the app. If an entry is wrong, Oxys ignores that entry and tells you in the Keys tab. If Oxys cannot read the file at all, it uses the Default keys and shows the reason. **Start Over** moves the file to `Keymap.json.bak` and goes back to the Default keys.
+You can edit `Keymap.json` directly; Oxys reloads it when you return to the app:
 
 ```json
 {
   "version": 1,
+  "preset": "photomechanic",
   "bindings": {
     "cull.reject": [ { "position": "q" } ],
     "zoom.in": [ { "character": "=", "modifiers": ["command"] } ]
@@ -63,49 +86,7 @@ You can also edit the file in a text editor. Oxys reads it again when you come b
 }
 ```
 
-A command that is in the file gets exactly the keys that the file lists. An empty list (`[]`) removes all keys of the command. `position` names a key by where it sits, so it works with any input source. `character` names a punctuation key by the character that it types. `modifiers` are `shift`, `control`, `option` and `command`.
-
-## RAW
-
-**RAW decode** sets when Oxys decodes the full RAW. Without decoding, Oxys shows the preview.
-
-| Mode | What happens |
-| --- | --- |
-| Never | Oxys shows previews only. |
-| On demand (default) | `R` decodes one photo. `⇧R` switches to Always until you quit. |
-| Always | Oxys decodes every RAW. It also decodes nearby photos in the background. |
-
-**Automatic RAW at 1:1** is on by default. It works in On demand mode. When you zoom to 1:1 and the preview has fewer pixels than the sensor, Oxys decodes the RAW. Then 1:1 shows real sensor detail.
-
-**Lens correction for RAW** is off by default. When it is on, the system decoder corrects the lens geometry in the decoded RAW, as the camera's own preview and most editors do. Applies only to cameras that the system decoder supports. Other cameras are not changed. With the correction on, 1:1 is resampled and does not show sensor pixels. When you change this setting (or press `⌥L` in Loupe or Compare), Oxys decodes the RAW on screen again. To see the result for the photo on screen, look at the **Lens correction** row in the inspector (`⌥⌘I`).
-
-## Analysis
-
-### Focus peaking
-
-- **Mode:** Edges or Fine detail. In Loupe and Compare, `⇧F` changes it.
-- **Color:** magenta by default.
-- **Sensitivity:** from Strict to Loose. Strict marks only the strongest edges. Loose also marks faint edges.
-- **Reset Peaking to Defaults** restores these settings.
-
-### Highlight and shadow clipping
-
-- **Highlights from** and **Shadows up to:** the highlight and shadow percentages. The defaults are 98% and 2%. `⌥H` opens the same values in Loupe and Compare.
-- **Stripes instead of solid color:** Oxys draws the marks as stripes. You can see the photo through them.
-- **Reset Clipping to Defaults** restores these settings.
-
-## Memory
-
-**Frame cache** is the memory Oxys uses to keep decoded photos ready. Choose Automatic or Custom. Automatic is 2 GB, or one quarter of your RAM if that is less. On a Mac with little memory, choose a smaller size.
-
-**Cached RAW frames** is how many developed RAWs stay in memory. Choose Automatic (5) or Custom (1 to 1000). The frame cache size is the higher limit: if the frames do not fit in it, the oldest ones go first, whatever the number is.
-
-**Thumbnail cache** shows how much disk space cached thumbnails use (`On disk`, up to 2 GB). Click **Clear Thumbnail Cache** to delete only the cached thumbnails; your photos, decisions, and recent folders stay.
-
-## Editors
-
-Choose your default editor from the **Default editor** pop-up menu (`⌘E` opens photos in it). Below that, **Configured editors** lists Lightroom Classic, RawTherapee, and ART, plus any apps you add with **Add Editor…**. Apps that are not installed stay dimmed and cannot be chosen as the default. Use **Remove** on any editor you added. If no editor is installed, **Default editor** shows None installed.
-
-## Appearance
-
-The window follows the light or dark appearance of your Mac. The photo always has a neutral dark gray surround. The surround does not change how you see the exposure.
+- Each listed command uses only the shortcuts in its array (`[]` removes all shortcuts for that command).
+- `position` binds to a physical key location (layout-independent); `character` binds to a typed punctuation character.
+- `modifiers` accepts `"shift"`, `"control"`, `"option"`, and `"command"`.
+- Invalid entries are ignored and reported in **Settings > Keys**. If the file cannot be read, Oxys falls back to **Default** and offers **Start Over**, which moves the broken file to `Keymap.json.bak`.

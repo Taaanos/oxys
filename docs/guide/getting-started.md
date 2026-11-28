@@ -1,45 +1,43 @@
 # Get started
 
-## Open a folder
+Open a folder, make your first culling pass, and hand off your keepers in under two minutes. If you have not installed the app yet, see [Install Oxys](install.md).
 
-1. Press `⌘O`.
-2. Choose a folder. You can also drop a folder on the window.
+## 1. Open a folder
 
-The Grid shows your photos at once. There is no import step.
+1. Press `⌘O` (or drag a folder onto the Oxys window).
+2. Choose the folder that directly contains your photos.
 
-Oxys opens these file types:
+Grid view displays your photos immediately from their embedded previews, with no import step.
 
-- RAW: ARW, CR2, CR3, NEF, RAF, DNG, ORF, RW2, PEF.
-- Other: JPEG, HEIC, TIFF.
+**Supported formats:**
 
-Oxys opens one folder. It does not look in subfolders. A camera card keeps photos in a folder such as `DCIM/100CANON`. Open that folder. If the folder has no photos but a subfolder does, Oxys tells you.
+- **RAW:** ARW, CR2, CR3, NEF, RAF, DNG, ORF, RW2, PEF
+- **Standard:** JPEG, HEIC, TIFF
 
-## Make your first choices
+> [!NOTE]
+> Oxys reads one folder at a time and does not scan subfolders. On a camera card, open the photo folder directly (for example, `DCIM/100CANON`). If a folder is empty but its subfolders contain photos, Oxys notifies you.
 
-1. Press `Return` on a photo in the Grid. The photo opens in Loupe. Loupe shows one photo.
-2. Press `→` for the next photo. Press `←` for the previous photo. Hold the key to move fast.
-3. Press `1` to `5` for stars. Press `0` to clear the stars.
-4. Press `X` to reject a photo.
-5. Press `6` for red, `7` for yellow, `8` for green, or `9` for blue.
-6. Hold `⇧` and press one of these keys. Oxys applies your choice and goes to the next photo.
-7. Press `Esc` to go back to the Grid.
+## 2. Cull in Loupe
 
-A small badge shows each choice at once. Oxys saves the choice to disk in the background. You do not wait. If you quit, you lose nothing.
+1. Press `Return` on any photo in Grid to open Loupe view.
+2. Press `→` or `←` to step through photos (hold to scrub rapidly).
+3. Apply decisions as you review:
+   - Press `1`–`5` to set stars, or `0` to clear stars.
+   - Press `6`, `7`, `8`, or `9` for a red, yellow, green, or blue color label.
+   - Press `X` to reject a photo.
+4. Hold `⇧` with any rating, label, or reject key (for example, `⇧3` or `⇧X`) to apply the decision and advance to the next photo.
+5. Press `Esc` to return to Grid view.
 
-## Show only your best photos
+Decisions appear immediately and save asynchronously to `.xmp` sidecar files next to your photos. You can quit at any time without losing work.
 
-Press `⌥⌘3` to show photos with 3 stars or more. Press `⌘A` to select them. Press `⌘R` to show them in Finder. See [Filter, sort, and send photos on](filtering.md).
+## 3. Filter and reveal your keepers
 
-## Where Oxys saves your choices
+1. Press `⌥⌘3` to show only photos with 3 stars or more.
+2. Press `⌘A` to select all visible photos.
+3. Press `⌘R` to reveal the selected files in Finder (or `⌘E` to open them in your default editor).
 
-Oxys writes each choice to a small `.xmp` file next to the photo. This file is a sidecar. Lightroom Classic, RawTherapee, and ART can read it. Oxys never changes your RAW file.
+## Next steps
 
-Before you open the folder in another program, read [Sidecars and other apps](sidecars.md).
-
-## The window
-
-- **Toolbar:** a Grid, Loupe, and Compare picker. It also has buttons for the filter bar and the inspector.
-- **Title:** the folder name. The subtitle shows how many photos you see, for example "312 of 1,204 shown".
-- **Film strip (`⌥⌘F`):** in Loupe, shows or hides a row of thumbnails under the photo.
-- **Focus mode (`⇥`):** hides the toolbar and panels except the RAW badge and the decision, in every view. Press it again to restore them. Moving the pointer does not show them.
-- **Full screen:** press `⌃⌘F`.
+- Learn burst grouping, multi-photo selection, and auto-advance in [Cull photos](culling.md).
+- Verify true 1:1 sharpness and exposure in [Inspect sharpness and exposure](inspecting.md).
+- Configure Lightroom Classic, RawTherapee, ART, or RapidRAW in [Sidecars and other apps](sidecars.md).

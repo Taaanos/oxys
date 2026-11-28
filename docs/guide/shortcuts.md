@@ -1,127 +1,127 @@
 # Keyboard shortcuts
 
-Press `⌘K` (or `?`) in the app to open the Command Bar, see the keys for the current view, and search or run any enabled command.
+This page lists every shortcut in the **Default** key set. Press `⌘K` (or `?`) anywhere in Oxys to open the **Command Bar**, view active shortcuts for the current view, and run any enabled command. Customize shortcuts or switch to the Photo Mechanic key set in [Settings > Keys](settings.md#keys).
 
-This page lists the Default keys. You can change any key, or use the Photo Mechanic key set, in Settings ▸ Keys. The Command Bar and the menus always show your keys. See [Settings](settings.md#keys).
+**How shortcuts work:**
 
-- Bare keys use key position. They work with any input source.
-- Bare keys do nothing while you type in a text field.
-- `⇧` and a cull key: apply the choice and go to the next photo (or stay on the photo when Auto-Advance is on).
+- Bare-key shortcuts bind to physical key positions, so they work with Greek, Cyrillic, Japanese, and other non-Latin input sources.
+- Bare keys are ignored while a text field or button has keyboard focus. Press `Esc` to return focus to the photo.
+- Holding `⇧` with a cull key applies the decision and advances to the next photo (or stays on the photo while Auto-Advance `A` is on). In Compare, `⇧` advances only the active side.
 
-## Move
+## Navigation and views
 
-| Key | Does | Where |
+| Key | Action | Views |
 | --- | --- | --- |
-| `→` `←` | Next, previous photo | All |
-| `↑` `↓` | Up, down a row | Grid |
-| `Home` `End` | First, last photo | All |
+| `→` / `←` | Next / previous photo (hold to scrub) | All |
+| `↑` / `↓` | Up / down one row | Grid |
+| `Home` / `End` | First / last photo | All |
+| `⌥⌘→` / `⌥⌘←` | Next / previous burst (when grouped and sorted by capture time) | All |
 | `G` or `Esc` | Show Grid | Loupe, Compare |
-| `E`, `Return`, `Space` | Open in Loupe | Grid, Compare |
-| `C` | Compare | Grid, Loupe |
-| `-` `=` | Smaller, larger thumbnails | Grid |
-| `⇥` | Focus mode (hide or show panels except RAW badge and decision) | All |
-| `⌥⌘T` | Hide or show toolbar | All |
-| `⌥⌘F` | Show or hide film strip | Loupe |
+| `E`, `Return`, or `Space` | Open in Loupe | Grid, Compare |
+| `C` | Open Compare | Grid, Loupe |
+| `-` / `=` | Smaller / larger thumbnails | Grid |
+| `⇥` | Focus mode (hide/show panels except RAW badge and decision) | All |
+| `⌥⌘T` | Hide / show toolbar | All |
+| `⌥⌘F` | Show / hide film strip | Loupe |
+| `⌃⌘F` | Enter / exit Full Screen | All |
 
-## Cull
+## Culling
 
-| Key | Does |
+| Key | Action |
 | --- | --- |
-| `1`–`5` | Set stars |
-| `0` | Clear rating |
-| `[` `]` | Rating down, up |
+| `1`–`5` (or keypad) | Set 1 to 5 stars |
+| `0` (or keypad) | Clear stars |
+| `[` / `]` | Decrease / increase rating by 1 star |
 | `X` | Reject (press again to clear) |
-| `6` `7` `8` `9` | Red, yellow, green, blue label (press again to clear) |
-| `⇧` + any of the above | Apply and advance |
-| `A` | Auto-advance after rating on or off |
-| `⌘Z` `⇧⌘Z` | Undo, redo |
+| `⌥X` | Reject rest of burst (keeps current photo or selection and starred frames) |
+| `6`–`9` (or keypad) | Toggle red, yellow, green, blue label |
+| `⇧` + cull key | Apply decision and advance (or stay when Auto-Advance is on) |
+| `A` | Toggle Auto-Advance After Rating |
+| `⌘Z` / `⇧⌘Z` | Undo / redo |
 
 ## Zoom and RAW
 
-| Key | Does | Where |
+| Key | Action | Views |
 | --- | --- | --- |
-| `Z` | Fit ⇄ 1:1, tap or hold | Loupe, Compare |
-| Double-click | Fit ⇄ 1:1 at the pointer | Loupe, Compare |
-| `⌘1` `⌘0` | 1:1, Fit | Loupe, Compare |
-| `=` `-` | Zoom in, out | Loupe, Compare |
-| `⌘+` `⌘-` | Zoom in, out | Loupe, Compare (in Grid, thumbnail size) |
+| `Z` | Toggle Fit / 1:1 (tap to toggle, hold for momentary 1:1) | Loupe, Compare |
+| Double-click | Toggle Fit / 1:1 at pointer | Loupe, Compare |
+| `⌘1` / `⌘0` | Actual Size (1:1) / Zoom to Fit | Loupe, Compare |
+| `=` / `-` | Zoom in / out | Loupe, Compare |
+| `⌘+` / `⌘-` | Zoom in / out (or resize thumbnails in Grid) | All |
 | `⌥` + arrows | Pan a quarter view | Loupe, Compare |
 | `⌥⇧` + arrows | Pan a full view | Loupe, Compare |
-| `⌥Z` | Sticky Zoom | Loupe |
-| `⇧Z` | Link or unlink both panes | Compare |
-| `R` | Show developed RAW | Loupe, Compare |
-| `⇧R` | Always show RAW | Loupe |
-| `⌥L` | Lens correction for RAW | Loupe, Compare |
+| `⌥Z` | Toggle Sticky Zoom | Loupe |
+| `R` | Develop RAW / return to preview (or cancel) | Loupe, Compare |
+| `⇧R` | Toggle Always Develop RAW for this session | Loupe |
+| `⌥L` | Toggle Lens Correction for developed RAW | Loupe, Compare |
 
 ## Analysis and info
 
-| Key | Does | Where |
+| Key | Action | Views |
 | --- | --- | --- |
-| `F` | Focus peaking, tap or hold | Loupe, Compare |
-| `⇧F` | Peaking mode: Edges or Fine detail | Loupe, Compare |
-| `H` | Highlight clipping, tap or hold | Loupe, Compare |
-| `S` | Shadow clipping, tap or hold | Loupe, Compare |
-| `⌥H` | Clipping thresholds | Loupe, Compare |
-| `P` | AF points, tap or hold | Loupe, Compare |
-| `I` | Cycle info: off, filename and rating, EXIF | Loupe, Compare |
-| `⇧I` | Histogram on or off | Loupe |
-| `⌥I` | Show or hide decision | Loupe, Compare |
-| `⌥P` | Show or hide RAW badge | Loupe, Compare |
-| `⌥⌘I` | Show or hide inspector | All |
-| `↑` `↓` | Previous, next EXIF value | Loupe |
-| `⌘C` | Copy EXIF value | Loupe |
+| `F` | Focus peaking (tap or hold) | Loupe, Compare |
+| `⇧F` | Cycle peaking mode (**Edges** / **Fine Detail**) | Loupe, Compare |
+| `H` | Highlight clipping (tap or hold) | Loupe, Compare |
+| `S` | Shadow clipping (tap or hold) | Loupe, Compare |
+| `⌥H` | Open Clipping Thresholds popover | Loupe, Compare |
+| `P` | AF points overlay (tap or hold) | Loupe, Compare |
+| `I` | Cycle info overlay (Off, Filename and Rating, EXIF) | Loupe, Compare |
+| `⇧I` | Toggle histogram | Loupe |
+| `⌥I` | Show / hide decision badge | Loupe, Compare |
+| `⌥P` | Show / hide RAW badge | Loupe, Compare |
+| `⌥⌘I` | Show / hide inspector sidebar | All |
+| `↑` / `↓` | Previous / next EXIF row | Loupe |
+| `⌥↑` / `⌥↓` | Previous / next inspector row (when inspector is open) | Grid, Loupe |
+| `⌘C` | Copy focused EXIF or inspector value (all EXIF values if none focused) | Loupe (or active inspector) |
 
 ## Compare
 
-| Key | Does |
+| Key | Action |
 | --- | --- |
 | `⌥⇥` | Switch active side |
-| `←` `→` | Step the active side |
+| `←` / `→` | Step active side to previous / next photo |
 | `↓` | Swap select and candidate |
-| `↑` | Next pair |
-| `Z` | Both sides to 1:1 at the same point |
-| `⇧Z` | Link or unlink zoom and pan |
-| `⇧X` | Reject the active side and advance it |
+| `↑` | Promote candidate to select and advance candidate |
+| `⇧Z` | Link / unlink zoom and pan across both panes |
 
-## Select
+## Selection
 
-| Key | Does |
+| Key | Action |
 | --- | --- |
-| `⌘A` | Select all |
+| `⌘A` | Select all visible photos |
 | `⇧⌘A` | Select none |
 | `Esc` | Cancel selection (Grid) |
 | `⇧⌘I` | Invert selection |
-| `/` | Deselect the active photo |
+| `/` | Deselect active photo |
 | `⇧` + arrows | Extend selection (Grid) |
-| `⌥⌘A` | Select by rating or label |
+| `⌥⌘A` | Open Select by Rating or Label overlay |
 
-## Filter, sort and find
+## Filter and sort
 
-| Key | Does |
+| Key | Action |
 | --- | --- |
-| `\` | Show or hide filter bar |
-| `⌘L` | Filtering on or off |
+| `\` | Show / hide filter bar |
+| `⌘L` | Toggle filtering on / off |
 | `⌘F` | Find by filename |
 | `⌥⌘0` | Any rating |
-| `⌥⌘1`–`⌥⌘5` | At least that many stars |
+| `⌥⌘1`–`⌥⌘5` | At least N stars (`⌥⌘5` shows 5 stars) |
 | `⌥⌘U` | No stars |
-| `⌥⌘6`–`⌥⌘9` | Toggle red, yellow, green, blue |
-| `⌥⌘-` | No label |
-| `⌥⌘X` | Cycle rejected: show, hide, only |
+| `⌥⌘6`–`⌥⌘9` | Toggle red, yellow, green, blue label filter |
+| `⌥⌘-` | Toggle no-label filter |
+| `⌥⌘X` | Cycle rejected photos (show, hide, only) |
 
 ## Files and app
 
-| Key | Does |
+| Key | Action |
 | --- | --- |
 | `⌘O` | Open folder |
 | `⌥⌘R` | Reload folder |
 | `⌘R` | Reveal in Finder |
 | `⌥⌘C` | Copy path |
-| `⌘E` | Edit in the default editor |
-| `⌥⌘E` | Edit in… (choose an editor) |
-| `⇧⌘E` | Export the selection (embedded JPEG, or developed JPEG or HEIC) |
-| `⌘.` | Cancel the export, or close its summary |
+| `⌘E` | Edit in default external editor |
+| `⌥⌘E` | Edit In… (choose editor) |
+| `⇧⌘E` | Export selection (embedded JPEG, developed JPEG, or developed HEIC) |
+| `⌘.` | Cancel export or dismiss export summary |
 | `⇧⌘S` | Save decisions to another folder |
-| `⌘,` | Settings |
-| `⌘K` or `?` | Command Bar |
-| `⌃⌘F` | Full screen |
+| `⌘,` | Open Settings |
+| `⌘K` or `?` | Open Command Bar |

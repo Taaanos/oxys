@@ -4,95 +4,88 @@
 
 # Oxys
 
-A keyboard-first RAW culler for macOS. Instant embedded previews, full keyboard culling, and ratings and labels saved in XMP sidecars that Lightroom Classic, RawTherapee, ART and RapidRAW can read.
+Oxys is a keyboard-first RAW photo culler for macOS. Browse embedded previews instantly, verify sharpness at true 1:1 on developed RAWs, and save ratings and labels in standard XMP sidecars without importing files or modifying originals.
 
-Status: version 1.0.0 is released. See the [changelog](CHANGELOG.md) for what changed, [PRD.md](PRD.md) for the product and [STORIES.md](STORIES.md) for the build plan.
+![Loupe view showing one photo with the EXIF panel, histogram, and film strip](docs/screenshots/loupe.png)
 
-![Loupe: one photo with the EXIF panel, the histogram and the film strip](docs/screenshots/loupe.png)
+## Features
 
-## What it does
+- **Instant browsing:** Open any folder directly in Grid, Loupe, or [Compare](docs/guide/compare.md) view with a Loupe film strip and trackpad swipe and pinch gestures.
+- **Keyboard-first culling:** Rate, color-label, and reject photos with single keys, customize any shortcut, or switch to the Photo Mechanic key set.
+- **Burst grouping:** Group consecutive shots by EXIF capture time, jump between bursts, and reject unstarred siblings with one key (`⌥X`).
+- **True 1:1 inspection:** Develop full RAWs on demand with optional lens correction, and inspect focus peaking, AF points, highlight and shadow clipping, EXIF, and histograms.
+- **Distraction-free Focus mode:** Hide all panels except the RAW badge and current decision with `⇥`.
+- **Discoverable commands:** Open the Command Bar (`⌘K` or `?`) to search commands and inspect shortcuts for the current view, or right-click any photo for common actions.
+- **Standard XMP sidecars:** Save decisions in `.xmp` sidecars readable by Lightroom Classic, RawTherapee, ART, and RapidRAW. Oxys never modifies original photos.
+- **Flexible hand-off:** Reveal selections in Finder, copy paths (`⌥⌘C`), share via macOS Share, open in an external editor, or export embedded JPEGs and developed JPEGs or HEICs with optional privacy stripping.
 
-- Loupe and Grid views with instant embedded previews, a film strip in Loupe, and trackpad swipe and pinch navigation.
-- Full keyboard culling: ratings, labels and reject. You can change every key, or use the Photo Mechanic key set.
-- Command Bar (`⌘K` or `?`) to search and run commands and browse shortcuts for the current view.
-- Right-click context menu on any photo to rate, label, reject, reveal in Finder, copy paths (`⌥⌘C`), share via macOS Share, edit in an external app, or export.
-- [Compare](docs/guide/compare.md) shows two photos side by side.
-- Focus mode hides every panel but the RAW badge and the decision.
-- Checks for sharpness and exposure: focus peaking, clipping and a histogram.
-- Optional lens correction for the developed RAW, off by default.
-- Export of developed files. An opt-in switch removes location and serial numbers.
-- Decisions are saved in XMP sidecars. Oxys never writes into your photo folders except these sidecars.
+![Grid view showing thumbnails with star ratings](docs/screenshots/grid.png)
 
-![Grid: thumbnails with star ratings on the photos that have one](docs/screenshots/grid.png)
+![Compare view at 1:1 showing the select on the left and the candidate on the right](docs/screenshots/compare-1to1.png)
 
-![Compare at 1:1: two frames at full size, with the select on the left and the candidate on the right](docs/screenshots/compare-1to1.png)
+## Documentation
 
-## Using Oxys
-
-The [user guide](docs/guide/README.md) explains each feature and key: [get started](docs/guide/getting-started.md), [cull photos](docs/guide/culling.md), [check sharpness and exposure](docs/guide/inspecting.md), [Compare](docs/guide/compare.md), [sidecars and other apps](docs/guide/sidecars.md), and all [keyboard shortcuts](docs/guide/shortcuts.md).
-
-## Requirements
-
-- Apple silicon Mac running macOS 27 or newer
-- Xcode 27 (Swift 6.4)
+Read the [Oxys user guide](docs/guide/README.md) to [install Oxys](docs/guide/install.md), [get started](docs/guide/getting-started.md), configure [XMP sidecars](docs/guide/sidecars.md), or browse all [keyboard shortcuts](docs/guide/shortcuts.md).
 
 ## Install
 
-Download `Oxys.zip` from [Releases](https://github.com/Taaanos/oxys/releases). The build has no Apple Developer ID, so Apple does not check it. Check the signature first ([how](docs/guide/install.md#check-the-download)). Then move the app to `/Applications` and run this, because macOS blocks it the first time:
+**Requirements:** Apple silicon Mac running macOS 27 or later.
 
-```sh
-xattr -dr com.apple.quarantine /Applications/Oxys.app
-```
-
-See [Install Oxys](docs/guide/install.md) for the System Settings way and for other ways.
-
-### Install with Homebrew
+### Homebrew
 
 ```sh
 brew install --cask taaanos/tap/oxys
 ```
 
-The tap is a separate repository, [Taaanos/homebrew-tap](https://github.com/Taaanos/homebrew-tap). The cask checks the SHA-256 of the download. It does not check the release signature: for that, use the steps in [Check the download](docs/guide/install.md#check-the-download).
+### GitHub Releases
+
+Download `Oxys.zip` from [Releases](https://github.com/Taaanos/oxys/releases), verify the signature, move `Oxys.app` to `/Applications`, and remove the quarantine attribute:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Oxys.app
+```
+
+See [Install Oxys](docs/guide/install.md) for signature verification, System Settings instructions, and `curl` installation.
 
 ### Release key fingerprint
 
-Each release zip is signed with the Taaanos release key, which signs all Taaanos apps. The fingerprint of its public key is:
+Each release archive is signed with the Taaanos release key ([`docs/release-signers`](docs/release-signers)):
 
-```
+```text
 SHA256:LwCXsIldlnJTEIbwsXmy8q/6twNbhYRjW9FjZ/nLyC0
 ```
 
-Compare it with the same line on [github.com/Taaanos](https://github.com/Taaanos) and on [thanosam.com/about](https://www.thanosam.com/about). Trust the key only if all three match. The public key file is [docs/release-signers](docs/release-signers).
+Verify that this fingerprint matches [github.com/Taaanos](https://github.com/Taaanos) and [thanosam.com/about](https://www.thanosam.com/about) before trusting the key.
 
 ## Build from source
 
+**Requirements:** Apple silicon Mac, macOS 27 or later, and Xcode 27 (Swift 6.4).
+
 ```sh
 git clone https://github.com/Taaanos/oxys.git && cd oxys
-make build        # Release build into ./build
-make check-arch   # prints the app's architectures; must be just "arm64"
+make build        # Build Release Oxys.app into ./build
+make check-arch   # Verify arm64-only binary
+make test         # Run unit tests for all local packages
+make install      # Build Release and copy Oxys.app to /Applications
 ```
 
-The app is signed ad hoc ("Sign to Run Locally"), so no Apple developer account is needed. You can also open `App/Oxys.xcodeproj` in Xcode and press Run.
+Oxys uses ad-hoc signing ("Sign to Run Locally"), so no Apple Developer account is required. You can also open `App/Oxys.xcodeproj` in Xcode and run the `Oxys` scheme. Run `make help` to list benchmark, stress, and contrast targets.
 
-## Tests
+## Project layout
 
-```sh
-make test         # runs the unit tests of every package under Packages/
-```
-
-## Layout
-
-| Path | What |
+| Path | Description |
 | --- | --- |
-| `App/` | Xcode project and the SwiftUI app target |
-| `Packages/` | One local Swift package per module: Commands, Library, Containers, Imaging, Canvas, Sidecar, Metadata, Diagnostics |
-| `scripts/` | Developer scripts |
-| `docs/` | The [user guide](docs/guide/README.md), spike write-ups, performance and design reports, and the security, license and release-signing notes |
+| `App/` | Xcode project and SwiftUI/AppKit application target |
+| `Packages/` | Local Swift packages: `Commands`, `Library`, `Containers`, `Imaging`, `Canvas`, `Sidecar`, `Metadata`, `Diagnostics` |
+| `scripts/` | Build, release, benchmark, and verification scripts |
+| `docs/` | [User guide](docs/guide/README.md), design and performance reports, audits, and release-signing notes |
+
+See [CHANGELOG.md](CHANGELOG.md) for release history, [PRD.md](PRD.md) for product specifications, and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
 
 ## License
 
-Oxys is free software under the [GNU General Public License, version 3 or any later version](LICENSE). You can use, change and share it. If you share a changed version, you must share its source under the same license. [docs/license-audit.md](docs/license-audit.md) lists what the app contains: it has no third-party code.
+Oxys is licensed under the [GNU General Public License, version 3 or later](LICENSE). Oxys ships with zero third-party code (see [docs/license-audit.md](docs/license-audit.md)).
 
-The name "Oxys" and the app icon are not licensed for reuse. A changed version that you distribute, on the Mac App Store or anywhere else, must use another name and another icon.
+The name "Oxys" and the app icon identify the official release and are not licensed for reuse. Distributed modified versions must use a different name and icon.
 
 Copyright (C) 2026 Athanasios Amoutzias.
