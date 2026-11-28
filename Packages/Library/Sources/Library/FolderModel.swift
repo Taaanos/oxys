@@ -35,11 +35,15 @@ public final class FolderModel {
     /// Whether a RAW and its camera JPEG or HEIC are one frame (V-10). Takes effect when the folder is read again.
     public var pairsRawAndJpeg = true
 
+    /// Capture-time gap for grouping consecutive frames into bursts (`.off` disables burst grouping).
+    public var burstGap: BurstGap = .defaultGap
+
     /// The filter and sort bar's settings (M-20).
     public private(set) var filter = PhotoFilter() { didSet { visibleVersion &+= 1 } }
 
     @ObservationIgnored private var visibleVersion = 0
     @ObservationIgnored private var visibleCache: (version: Int, keeping: URL?, photos: [Photo])?
+    @ObservationIgnored private var burstCache: (epoch: Int, gap: BurstGap, members: [URL: BurstMember])?
 
     /// The photos that pass the filter, in the chosen order: what Grid shows and what the arrow keys walk. The
     /// current photo stays in the list after a decision takes it out of the filter, until it stops being
@@ -540,6 +544,81 @@ public final class FolderModel {
     }
 
     public var currentPhoto: Photo? { currentIndex.map { visible[$0] } }
+
+    // MARK: bursts
+
+    /// True when burst grouping is turned on.
+    public var isBurstGroupingEnabled: Bool { burstGap.isEnabled }
+
+    /// Multi-frame burst membership keyed by photo URL, computed over the full folder in capture-time order.
+    /// Cached across decision edits; recomputed only when the folder's photo list/capture times or `burstGap` change.
+    public var burstMembers: [URL: BurstMember] {
+        let all = photos
+        let gap = burstGap
+        guard let seconds = gap.seconds else { return [:] }
+        if let cache = burstCache, cache.epoch == listEpoch, cache.gap == gap { return cache.members }
+        let computed = BurstGrouping.members(in: all, gapSeconds: seconds)
+        burstCache = (listEpoch, gap, computed)
+        return computed
+    }
+
+    /// The burst membership of `url`, or nil when burst grouping is off or the photo is not part of a multi-frame burst.
+    public func burstMember(for url: URL) -> BurstMember? { burstMembers[url] }
+
+    /// The active photo's burst membership, if any.
+    public var currentBurstMember: BurstMember? { currentURL.flatMap { burstMember(for: $0) } }
+
+    /// Visual burst connection marks for `displayed`. Empty (all nil) when burst grouping is off or not sorted by capture time.
+    public func burstMarks(for displayed: [Photo]) -> [BurstMark?] {
+        guard burstGap.isEnabled, filter.sortKey == .captureTime else { return Array(repeating: nil, count: displayed.count) }
+        return BurstGrouping.marks(for: displayed, members: burstMembers)
+    }
+
+    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst run in `visible`.
+    /// Returns whether the current photo changed.
+    @discardableResult
+    public func moveBurst(direction: Int) -> Bool {
+        guard burstGap.isEnabled, filter.sortKey == .captureTime else { return false }
+        let shown = visible
+        guard !shown.isEmpty else { return false }
+        let from = currentIndex ?? 0
+        let to = BurstGrouping.step(in: shown, current: from, direction: direction, members: burstMembers)
+        guard to != from || currentURL == nil else { return false }
+        currentURL = shown[to].url
+        return true
+    }
+
+    /// Rejects every other unstarred, unrejected frame in the same burst as `url` (or `currentURL` when nil) as one
+    /// atomic undo step. Existing star ratings (1–5) on sibling frames are preserved.
+    @discardableResult
+    public func rejectRestOfBurst(keeping url: URL? = nil) -> RejectRestResult {
+        guard let keeper = url ?? currentURL else { return .empty }
+        return rejectRestOfBurst(keeping: [keeper])
+    }
+
+    /// Rejects every other unstarred, unrejected frame in the burst(s) touched by `keepers` as one atomic undo step.
+    /// Every photo in `keepers` and every sibling with a star rating (1–5) is preserved.
+    @discardableResult
+    public func rejectRestOfBurst(keeping keepers: Set<URL>) -> RejectRestResult {
+        guard burstGap.isEnabled, !keepers.isEmpty else { return .empty }
+        let result = BurstGrouping.rejectRest(keeping: keepers, in: photos, members: burstMembers)
+        guard !result.rejected.isEmpty else { return result }
+        var changes: [DecisionChange] = []
+        changes.reserveCapacity(result.rejected.count)
+        for target in result.rejected {
+            guard let index = position(of: target) else { continue }
+            let before = photos[index].decision
+            let after = Decision(rating: .rejected, label: before.label)
+            guard after != before else { continue }
+            let unknown = photos[index].sidecar.unknownLabel
+            photos[index].decision = after
+            changes.append(DecisionChange(url: target, before: before, after: after,
+                                          unknownLabelBefore: unknown, unknownLabelAfter: unknown))
+            persist(at: index)
+        }
+        undoStack.record(UndoStep(name: "Reject Rest of Burst", changes: changes))
+        return result
+    }
 
     public enum Step: Sendable { case next, previous, first, last }
 

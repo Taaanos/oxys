@@ -170,6 +170,10 @@ public struct CommandTable: Sendable {
                 keys: [Shortcut(.position(.home))]),
         Command("nav.last", "Last Photo", menu: .init(.photo, group: 0), requires: .photos,
                 keys: [Shortcut(.position(.end))]),
+        Command("nav.burstNext", "Next Burst", menu: .init(.photo, group: 0), requires: .photos, kind: .action(.repeating),
+                keys: [Shortcut(.position(.rightArrow), [.command, .option])]),
+        Command("nav.burstPrevious", "Previous Burst", menu: .init(.photo, group: 0), requires: .photos, kind: .action(.repeating),
+                keys: [Shortcut(.position(.leftArrow), [.command, .option])]),
 
         // Grid (M-12) and the mode diagram (M-13). Up and down move by a row. Return, Space and E open the
         // photo in Loupe; G and Esc go back to Grid. Compare (V-08) is below.
@@ -305,6 +309,8 @@ public struct CommandTable: Sendable {
         // The film strip (V-20): a row of thumbnails under the picture in Loupe, off at first launch, hidden by focus mode.
         Command("view.filmstrip", "Show Film Strip", menu: .init(.view, group: 2), modes: loupe, requires: .photos,
                 keys: [Shortcut(.position(.f), [.command, .option])]),
+        Command("view.burstGrouping", "Group Bursts", menu: .init(.view, group: 2),
+                kind: .toggle, symbol: "square.stack"),
         Command("view.fullscreen", "Enter Full Screen", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.f), [.control, .command])]),
 
@@ -327,6 +333,8 @@ public struct CommandTable: Sendable {
                 kind: .action(.shiftAdvancing), keys: [Shortcut(.character("]"))]),
         Command("cull.reject", "Reject", menu: .init(.photo, group: 2), modes: cull, requires: .photos, kind: .action(.shiftAdvancing),
                 symbol: "xmark.circle", keys: [Shortcut(.position(.x))]),
+        Command("cull.rejectBurstRest", "Reject Rest of Burst", menu: .init(.photo, group: 2), modes: cull, requires: .photos,
+                symbol: "rectangle.stack.badge.minus", keys: [Shortcut(.position(.x), [.option])]),
         Command("cull.label.red", "Red Label", menu: .init(.photo, group: 3), modes: cull, requires: .photos, kind: .action(.shiftAdvancing),
                 keys: [Shortcut(.position(.digit6)), Shortcut(.position(.keypad6))]),
         Command("cull.label.yellow", "Yellow Label", menu: .init(.photo, group: 3), modes: cull, requires: .photos, kind: .action(.shiftAdvancing),

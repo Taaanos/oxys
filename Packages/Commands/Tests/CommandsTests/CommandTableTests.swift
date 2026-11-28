@@ -580,3 +580,21 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
         #expect(!command.title.contains("(switch to"), "\(command.id.rawValue)")
     }
 }
+
+@Test func burstCommandsHaveConflictFreeShortcutsAcrossModes() {
+    var router = KeyRouter(keymap: resolve(nil).keymap)
+    var t = 0.0
+    func press(_ key: PhysicalKey, _ mode: ViewMode, _ mods: KeyModifiers) -> [RoutedAction] {
+        t += 1
+        let actions = router.handle(KeyInput(keyCode: key.rawValue, modifiers: mods, timestamp: t), mode: mode, focus: .canvas).actions
+        _ = router.handle(KeyInput(keyCode: key.rawValue, modifiers: mods, isDown: false, timestamp: t + 0.01), mode: mode, focus: .canvas)
+        return actions
+    }
+    for mode in [ViewMode.grid, .loupe, .compare] {
+        #expect(press(.rightArrow, mode, [.command, .option]) == [.perform("nav.burstNext")])
+        #expect(press(.leftArrow, mode, [.command, .option]) == [.perform("nav.burstPrevious")])
+        #expect(press(.x, mode, [.option]) == [.perform("cull.rejectBurstRest")])
+    }
+    #expect(CommandTable.standard["view.burstGrouping"]?.kind == .toggle)
+    #expect(CommandTable.standard["cull.rejectBurstRest"]?.shiftAdvances == false)
+}

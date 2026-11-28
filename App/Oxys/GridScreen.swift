@@ -75,12 +75,14 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let scrollView: NSScrollView
         let collectionView: NSCollectionView
         let layout: GridLayout
+        let bands: BurstBandsBackgroundView
         let boundsObserver: Any
     }
 
     private var attached: AttachedView?
 
     private var photos: [Photo] = []
+    private var burstMarks: [BurstMark?] = []
     private var indexByURL: [URL: Int] = [:]
     /// The positions of the pairs by the file whose pixels the cell shows (the JPEG of a RAW+JPEG pair, V-10);
     /// any other photo shows its own file, so `index(ofShown:)` falls back to `indexByURL`.
@@ -118,11 +120,13 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let layout = GridLayout()
         layout.itemSize = size
 
+        let bands = BurstBandsBackgroundView()
         let collection = GridCollectionView()
+        bands.collectionView = collection
         collection.collectionViewLayout = layout
         collection.dataSource = self
         collection.isSelectable = false
-        collection.backgroundColors = [NSColor(white: LoupeView.canvasGray, alpha: 1)]
+        collection.backgroundView = bands
         collection.register(GridItem.self, forItemWithIdentifier: GridItem.identifier)
         collection.setAccessibilityLabel("Photos")
         collection.onPinchToLoupe = { [weak self, weak collection] point in
@@ -144,11 +148,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.viewportChanged() }
         }
-        attached = AttachedView(scrollView: scroll, collectionView: collection, layout: layout, boundsObserver: observer)
+        attached = AttachedView(scrollView: scroll, collectionView: collection, layout: layout, bands: bands, boundsObserver: observer)
         loader.batchHost = scroll
         loupe.fallbackHost = scroll
 
         photos = folder.visible
+        burstMarks = folder.burstMarks(for: photos)
         shownRevision = currentRevision
         reindex()
         shownCurrent = folder.currentURL
@@ -158,6 +163,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         DispatchQueue.main.async { [weak self] in
             self?.scrollToCurrent()
             self?.viewportChanged(force: true)
+            self?.updateBurstBands()
         }
         return scroll
     }
@@ -240,7 +246,17 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         scrollToCurrent()
         viewportChanged(force: true)
         refreshAllVisible()
+        updateBurstBands()
         announce("\(Int(size)) point thumbnails, \(geometry.columns) per row")
+    }
+
+    private func updateBurstBands() {
+        guard let attached else { return }
+        let bounds = attached.scrollView.contentView.bounds
+        let g = attached.layout.geometry
+        let range = g.visibleRange(offset: bounds.minY, height: bounds.height, count: photos.count)
+        let segments = BurstGrouping.gridSegments(photos: photos, marks: burstMarks, visible: range, geometry: g)
+        attached.bands.update(segments: segments, scrollOrigin: bounds.origin)
     }
 
     // MARK: observation
@@ -251,6 +267,8 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             _ = folder.visible
             _ = folder.currentURL
             _ = folder.selection
+            _ = folder.burstGap
+            _ = folder.filter
         } onChange: { [weak self] in
             // Runs before the change lands; look at the folder once it has.
             Task { @MainActor in self?.folderChanged() }
@@ -266,6 +284,9 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let sameList = new.count == old.count && ((revision != nil && revision == shownRevision) || zip(new, old).allSatisfy { $0.url == $1.url })
         shownRevision = revision
         photos = new
+        let newMarks = folder.burstMarks(for: new)
+        let marksChanged = newMarks != burstMarks
+        burstMarks = newMarks
         if !sameList {
             // The photographer scrolled away from the active photo and the list came back in another order (the capture
             // times arriving during a scroll): the view stays where it is. Before, it jumped to the active photo's new
@@ -281,6 +302,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             shownSelection = folder.selection.urls
             if !keepsPlace { scrollToCurrent() }
             viewportChanged(force: true)
+            updateBurstBands()
             return
         }
         let selection = folder.selection.urls
@@ -289,7 +311,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             announceSelection(selection.count)
             shownSelection = selection
         }
-        for i in new.indices where new[i].decision != old[i].decision { refresh(index: i) }
+        var decisionChanged = false
+        for i in new.indices where new[i].decision != old[i].decision {
+            decisionChanged = true
+            refresh(index: i)
+        }
+        if marksChanged { refreshAllVisible() }
         if shownCurrent != folder.currentURL {
             let previous = shownCurrent
             shownCurrent = folder.currentURL
@@ -300,6 +327,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             }
             scrollToCurrent()
         }
+        if marksChanged || decisionChanged { updateBurstBands() }
     }
 
     /// `folder.listRevision` while the list shown is all of the photos in their own order, else nil (a filter or a sort
@@ -333,6 +361,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     // MARK: thumbnails
 
     private func viewportChanged(force: Bool = false) {
+        updateBurstBands()
         guard let scrollView = attached?.scrollView, !photos.isEmpty else { return }
         let bounds = scrollView.contentView.bounds
         let g = geometry
@@ -407,7 +436,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
                      label: label(for: photo))
     }
 
-    private func label(for photo: Photo) -> String { photo.cellLabel }
+    private func label(for photo: Photo) -> String { photo.cellLabel(burst: folder.burstMember(for: photo.url)) }
 
     fileprivate func clicked(_ url: URL, open: Bool, modifiers: NSEvent.ModifierFlags) {
         if open {
@@ -448,9 +477,11 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 }
 
 extension Photo {
-    /// What VoiceOver says for a cell: "name, RAW and JPEG, 3 stars, red label" (Grid and the film strip).
-    var cellLabel: String {
-        [name, isPair ? "RAW and JPEG" : nil, decision.isUndecided ? nil : decision.summary].compactMap { $0 }.joined(separator: ", ")
+    /// What VoiceOver says for a cell: "name, RAW and JPEG, burst 2 of 5, 3 stars, red label" (Grid and the film strip).
+    var cellLabel: String { cellLabel(burst: nil) }
+
+    func cellLabel(burst: BurstMember?) -> String {
+        [name, isPair ? "RAW and JPEG" : nil, burst?.spokenSummary, decision.isUndecided ? nil : decision.summary].compactMap { $0 }.joined(separator: ", ")
     }
 }
 

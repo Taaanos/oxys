@@ -81,6 +81,7 @@ private struct ComparePaneView: View {
                 if model.infoVisible {
                     InfoStrip(photo: pane.shown, decision: pane.shown.flatMap { folder.decision(for: $0.url) }, zoom: pane.zoomInfo,
                               truth: loupe.showTruthBadge ? pane.truthBadge : nil,
+                              burst: pane.shown.flatMap { folder.burstMember(for: $0.url) },
                               exifFields: model.exifVisible ? pane.exif?.compareFields(against: compare.pane(pane.side.other).exif) ?? [] : [],
                               showsDecision: loupe.showDecision, pulse: compare.cullPulse[pane.side])
                 }

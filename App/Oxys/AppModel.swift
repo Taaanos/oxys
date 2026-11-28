@@ -345,6 +345,16 @@ final class AppModel {
         return menuBuilder.menu(clicking: url, inGrid: inGrid)
     }
 
+    /// The photo(s) preserved by "Reject Rest of Burst": the selection in Grid (so selected keepers are never rejected),
+    /// the active side in Compare, and the current photo in Loupe.
+    private var burstKeepTargets: Set<URL> {
+        switch commands.mode {
+        case .grid: Set(folder.cullTargets)
+        case .loupe: Set(folder.currentURL.map { [$0] } ?? [])
+        case .compare: Set(compare.pair.map { [$0.activeURL] } ?? [])
+        }
+    }
+
     func deactivateInspector() {
         if case .active(let id) = inspectorFocus { inspectorFocus = .inactive(lastID: id) }
     }
@@ -422,6 +432,7 @@ final class AppModel {
         // Settings (M-22): the sidecar naming style applies at once. Existing sidecars are never renamed (M-22/Q1).
         folder.sidecarNaming = Self.configuredNaming
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
+        folder.burstGap = BurstSettings.configuredGap
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [unowned self, folder] _ in
             MainActor.assumeIsolated {
                 let auto = UserDefaults.standard.bool(forKey: "autoAdvance")
@@ -431,6 +442,8 @@ final class AppModel {
                 // Pairing changes what the list is made of, so the open folder is read again (V-10/Q4).
                 let pairing = AppModel.pairsRawAndJpeg
                 if folder.pairsRawAndJpeg != pairing { folder.pairsRawAndJpeg = pairing; folder.flushSidecarWrites(); folder.reload() }
+                let burst = BurstSettings.configuredGap
+                if folder.burstGap != burst { folder.burstGap = burst }
             }
         }
         // A card that was reseated or a share that came back: try the failed writes again when the app returns.
@@ -451,6 +464,31 @@ final class AppModel {
         }
         commands.register("nav.up") { [unowned self] _ in grid.move(.up) }
         commands.register("nav.down") { [unowned self] _ in grid.move(.down) }
+        for (id, direction) in [("nav.burstNext", 1), ("nav.burstPrevious", -1)] {
+            commands.register(CommandID(rawValue: id),
+                              isAvailable: { [unowned self] in folder.isBurstGroupingEnabled && folder.filter.sortKey == .captureTime }) { [unowned self] _ in
+                switch commands.mode {
+                case .grid: folder.moveBurst(direction: direction)
+                case .loupe: loupe.navigateBurst(direction: direction, folder: folder)
+                case .compare: compare.stepBurst(direction: direction)
+                }
+            }
+        }
+        commands.register("view.burstGrouping", isOn: { [unowned self] in folder.isBurstGroupingEnabled }) { [unowned self] _ in
+            let next = BurstSettings.toggle()
+            folder.burstGap = next
+            let phrase = next.isEnabled ? "Burst grouping on (\(next.title))" : "Burst grouping off"
+            HUD.shared.show(phrase)
+            announce(phrase)
+        }
+        commands.register("cull.rejectBurstRest", isAvailable: { [unowned self] in
+            burstKeepTargets.contains { folder.burstMember(for: $0) != nil }
+        }) { [unowned self] _ in
+            let result = folder.rejectRestOfBurst(keeping: burstKeepTargets)
+            if commands.mode == .compare { compare.listChanged() }
+            HUD.shared.show(result.summary)
+            announce(result.summary)
+        }
         registerSelection()
         commands.register("file.reveal", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty }) { [unowned self] _ in
             let urls = folder.revealURLs   // a RAW+JPEG pair reveals both files (V-10)

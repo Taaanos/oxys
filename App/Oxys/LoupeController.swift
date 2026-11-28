@@ -1088,6 +1088,22 @@ final class LoupeController {
         }
     }
 
+    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst run, timing the frame presentation.
+    func navigateBurst(direction: Int, folder: FolderModel) {
+        guard isActive, canvas?.window != nil else {
+            folder.moveBurst(direction: direction)
+            return
+        }
+        let token = Perf.begin(.keyToFrame)
+        if folder.moveBurst(direction: direction) {
+            if let stale = pendingFrameToken { Perf.end(stale) }
+            pendingFrameToken = token
+            if let photo = folder.currentPhoto { _ = quickFrame(for: photo, key: FrameLoader.key(for: photo)) }
+        } else {
+            Perf.end(token)
+        }
+    }
+
     // MARK: zoom
 
     /// Zoom commands act on the frame on screen; the `zoom` interval ends when the scaled frame is presented.

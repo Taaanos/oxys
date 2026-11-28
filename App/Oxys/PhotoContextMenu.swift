@@ -43,6 +43,7 @@ final class PhotoContextMenu: NSObject {
         menu.addItem(rateRoot)
 
         menu.addItem(commandItem("cull.reject"))
+        menu.addItem(commandItem("cull.rejectBurstRest"))
 
         let labelMenu = NSMenu()
         let labelIDs: [CommandID] = ["cull.label.red", "cull.label.yellow", "cull.label.green", "cull.label.blue", "cull.label.purple"]

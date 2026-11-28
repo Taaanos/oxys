@@ -54,7 +54,9 @@ struct LoupeScreen: View {
                 }
                 if model.infoVisible {
                     InfoStrip(photo: loupe.shown, decision: loupe.shown.flatMap { folder.decision(for: $0.url) }, zoom: loupe.zoomInfo,
-                              truth: loupe.showTruthBadge ? loupe.truthBadge : nil, showsDecision: loupe.showDecision, pulse: loupe.cullPulse)
+                              truth: loupe.showTruthBadge ? loupe.truthBadge : nil,
+                              burst: loupe.shown.flatMap { folder.burstMember(for: $0.url) },
+                              showsDecision: loupe.showDecision, pulse: loupe.cullPulse)
                 }
             }
         }
@@ -132,6 +134,8 @@ struct InfoStrip: View {
     let decision: Decision?
     let zoom: ZoomInfo?
     let truth: TruthBadge?
+    /// The photo's place in its burst, when burst grouping is on and the burst has at least two frames.
+    var burst: BurstMember? = nil
     /// Compare (V-08, V-09): shutter, aperture, ISO and focal length, short enough for half a window, and any other
     /// setting that differs from the other pane's photo. A differing value is marked.
     var exifFields: [CompareField] = []
@@ -156,6 +160,9 @@ struct InfoStrip: View {
             Text("RAW+JPEG").font(.caption.weight(.semibold)).foregroundStyle(Plate.secondary)
                 .help("\(photo.name) and \(companion.url.lastPathComponent) are one frame; the decision goes to both")
         }
+        if let burst {
+            Text(burst.badgeText).font(.callout.monospacedDigit()).foregroundStyle(Plate.secondary).lineLimit(1)
+        }
         if let note = photo.sidecar.notes.first {
             PlateLabel(text: note, systemImage: photo.sidecar.problem == nil ? "info.circle" : "exclamationmark.triangle.fill",
                        tint: photo.sidecar.problem == nil ? Plate.secondary : Plate.warning)
@@ -175,7 +182,7 @@ struct InfoStrip: View {
     }
 
     private func spoken(_ photo: Photo) -> String {
-        ([photo.name, photo.isPair ? "RAW and JPEG" : nil, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken
+        ([photo.name, photo.isPair ? "RAW and JPEG" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken
     }
 
     /// Two glass capsules (D-11): the photo's state at the leading edge and the truth badge at the trailing edge, so only

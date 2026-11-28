@@ -86,6 +86,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         let scrollView: FilmStripScrollView
         let collectionView: NSCollectionView
         let layout: NSCollectionViewFlowLayout
+        let bands: BurstBandsBackgroundView
         let boundsObserver: Any
     }
 
@@ -96,6 +97,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     private var attached: AttachedView?
 
     private var photos: [Photo] = []
+    private var burstMarks: [BurstMark?] = []
     private var indexByURL: [URL: Int] = [:]
     private var indexByShownURL: [URL: Int] = [:]
     private var shownCurrent: URL?
@@ -124,11 +126,13 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         layout.minimumLineSpacing = FilmStripGeometry.spacing
         layout.itemSize = NSSize(width: FilmStripGeometry.cellSize, height: FilmStripGeometry.cellSize)
 
+        let bands = BurstBandsBackgroundView()
         let collection = FilmStripCollectionView()
+        bands.collectionView = collection
         collection.collectionViewLayout = layout
         collection.dataSource = self
         collection.isSelectable = false
-        collection.backgroundColors = [NSColor(white: LoupeView.canvasGray, alpha: 1)]
+        collection.backgroundView = bands
         collection.register(FilmStripItem.self, forItemWithIdentifier: FilmStripItem.identifier)
 
         let scroll = FilmStripScrollView()
@@ -146,9 +150,10 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshWanted() }
         }
-        attached = AttachedView(scrollView: scroll, collectionView: collection, layout: layout, boundsObserver: observer)
+        attached = AttachedView(scrollView: scroll, collectionView: collection, layout: layout, bands: bands, boundsObserver: observer)
 
         photos = folder.visible
+        burstMarks = folder.burstMarks(for: photos)
         reindex()
         shownCurrent = folder.currentURL
         if shownFolder != folder.folder { loader.reset(); shownFolder = folder.folder }
@@ -157,6 +162,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         DispatchQueue.main.async { [weak self] in
             self?.recenter()
             self?.refreshWanted(force: true)
+            self?.updateBurstBands()
         }
         return scroll
     }
@@ -206,6 +212,16 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         applyInsets()
         if !scrolledAway { recenter() }
         refreshWanted()
+        updateBurstBands()
+    }
+
+    private func updateBurstBands() {
+        guard let attached else { return }
+        let origin = attached.scrollView.contentView.bounds.origin
+        let g = geometry
+        let range = g.visibleRange(offset: origin.x, count: photos.count)
+        let segments = BurstGrouping.filmStripSegments(photos: photos, marks: burstMarks, visible: range, geometry: g)
+        attached.bands.update(segments: segments, scrollOrigin: origin)
     }
 
     /// A cut to the active photo: no animation.
@@ -227,6 +243,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     }
 
     private func refreshWanted(force: Bool = false) {
+        updateBurstBands()
         guard let scrollView = attached?.scrollView, !photos.isEmpty else { return }
         let g = geometry
         let range = g.visibleRange(offset: scrollView.contentView.bounds.origin.x, count: photos.count)
@@ -260,6 +277,8 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         withObservationTracking {
             _ = folder.visible
             _ = folder.currentURL
+            _ = folder.burstGap
+            _ = folder.filter
         } onChange: { [weak self] in
             // Runs before the change lands; look at the folder once it has.
             Task { @MainActor in self?.folderChanged() }
@@ -273,6 +292,9 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         let old = photos
         let sameList = new.count == old.count && zip(new, old).allSatisfy { $0.url == $1.url }
         photos = new
+        let newMarks = folder.burstMarks(for: new)
+        let marksChanged = newMarks != burstMarks
+        burstMarks = newMarks
         if shownFolder != folder.folder { loader.reset(); shownFolder = folder.folder }
         if !sameList {
             reindex()
@@ -281,9 +303,21 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             shownCurrent = folder.currentURL
             recenter()
             refreshWanted(force: true)
+            updateBurstBands()
             return
         }
-        for i in new.indices where new[i].decision != old[i].decision { refresh(index: i) }
+        var decisionChanged = false
+        for i in new.indices where new[i].decision != old[i].decision {
+            decisionChanged = true
+            refresh(index: i)
+        }
+        if marksChanged {
+            for item in attached.collectionView.visibleItems() {
+                if let cell = item.view as? GridCellView, let path = attached.collectionView.indexPath(for: item) {
+                    configure(cell, index: path.item)
+                }
+            }
+        }
         if shownCurrent != folder.currentURL {
             let previous = shownCurrent
             shownCurrent = folder.currentURL
@@ -292,6 +326,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             recenter()
             refreshWanted(force: true)
         }
+        if marksChanged || decisionChanged { updateBurstBands() }
     }
 
     private func reindex() {
@@ -319,10 +354,11 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             signpost: .glassLens) : nil
         let surface: GridCellView.Surface = lens.map { .glass($0) } ?? .tile(loader.image(for: key))
         let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair)
+        let baseLabel = photo.cellLabel(burst: folder.burstMember(for: photo.url))
         let content = GridCellView.Content(
             url: photo.url, surface: surface, status: status,
             isCurrent: isCurrent, isSelected: false,
-            label: isCurrent ? "\(photo.cellLabel), current photo" : photo.cellLabel)
+            label: isCurrent ? "\(baseLabel), current photo" : baseLabel)
         cell.configure(content, onClick: { [weak self] url, _, _ in
             self?.folder.setCurrent(url)
         }, onContextMenu: { [weak self] url in

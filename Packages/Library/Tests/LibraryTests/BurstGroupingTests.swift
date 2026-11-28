@@ -1,0 +1,381 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Sidecar
+import Testing
+import UniformTypeIdentifiers
+@testable import Library
+
+/// Deterministic xorshift64 generator for seeded property/simulation tests.
+private struct SeededRNG {
+    private var state: UInt64
+    init(seed: UInt64) { self.state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed }
+    mutating func next() -> UInt64 {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        return state
+    }
+    mutating func int(in range: Range<Int>) -> Int {
+        range.lowerBound + Int(next() % UInt64(range.count))
+    }
+    mutating func double() -> Double {
+        Double(next() >> 11) / Double(1 << 53)
+    }
+}
+
+private func makePhoto(_ name: String, at offset: TimeInterval?, modified: Date = Date(timeIntervalSince1970: 1_700_000_000),
+                       decision: Decision = .none) -> Photo {
+    let base = Date(timeIntervalSince1970: 1_700_000_000)
+    var photo = Photo(url: URL(fileURLWithPath: "/tmp/\(name)"), format: .arw, fileSize: 100,
+                      modificationDate: modified, captureTime: offset.map { base.addingTimeInterval($0) })
+    photo.decision = decision
+    return photo
+}
+
+private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: String? = nil, in folder: TempFolder) throws -> URL {
+    let url = folder.url.appendingPathComponent(name)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let ctx = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                                     space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let image = try #require(ctx.makeImage())
+    let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+    var exif: [CFString: Any] = [kCGImagePropertyExifDateTimeOriginal: dateTimeOriginal]
+    if let subsec { exif[kCGImagePropertyExifSubsecTimeOriginal] = subsec }
+    CGImageDestinationAddImage(dest, image, [kCGImagePropertyExifDictionary: exif] as CFDictionary)
+    #expect(CGImageDestinationFinalize(dest))
+    return url
+}
+
+@Suite struct BurstGroupingTests {
+    @Test func groupsByGapRespectsWholeSecondTimestampsAndIgnoresMissingCaptureTime() {
+        // Two bursts (0.0, 0.4, 1.4 — Leica whole-second gap 1.0s) plus a singleton at 5.0 and two photos with no EXIF date.
+        let photos = [
+            makePhoto("a.ARW", at: 0.0),
+            makePhoto("b.ARW", at: 0.4),
+            makePhoto("c.ARW", at: 1.4),
+            makePhoto("d.ARW", at: 5.0),
+            makePhoto("e.ARW", at: 10.0),
+            makePhoto("f.ARW", at: 10.8),
+            makePhoto("nodate1.ARW", at: nil),
+            makePhoto("nodate2.ARW", at: nil),
+        ]
+
+        let members1s = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+        #expect(members1s[photos[0].url] == BurstMember(burstID: 0, position: 0, count: 3))
+        #expect(members1s[photos[1].url] == BurstMember(burstID: 0, position: 1, count: 3))
+        #expect(members1s[photos[2].url] == BurstMember(burstID: 0, position: 2, count: 3))
+        #expect(members1s[photos[3].url] == nil) // singleton
+        #expect(members1s[photos[4].url] == BurstMember(burstID: 1, position: 0, count: 2))
+        #expect(members1s[photos[5].url] == BurstMember(burstID: 1, position: 1, count: 2))
+        #expect(members1s[photos[6].url] == nil) // missing captureTime never grouped even though modificationDate matches
+        #expect(members1s[photos[7].url] == nil)
+
+        // With 0.5 s gap, c (1.4) splits off from a/b (0.0, 0.4), and e/f (0.8s apart) no longer group.
+        let membersHalf = BurstGrouping.members(in: photos, gapSeconds: 0.5)
+        #expect(membersHalf[photos[0].url] == BurstMember(burstID: 0, position: 0, count: 2))
+        #expect(membersHalf[photos[1].url] == BurstMember(burstID: 0, position: 1, count: 2))
+        #expect(membersHalf[photos[2].url] == nil)
+        #expect(membersHalf[photos[4].url] == nil)
+        #expect(membersHalf[photos[5].url] == nil)
+    }
+
+    @Test func burstSteppingAndMarksNavigateMonotonicallyAcrossBurstsAndSingletons() {
+        let photos = [
+            makePhoto("b0_0.ARW", at: 0.0),
+            makePhoto("b0_1.ARW", at: 0.3),
+            makePhoto("b0_2.ARW", at: 0.6),
+            makePhoto("single.ARW", at: 5.0),
+            makePhoto("b1_0.ARW", at: 10.0),
+            makePhoto("b1_1.ARW", at: 10.5),
+        ]
+        let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+
+        // Forward from inside burst 0 skips straight to singleton (index 3), then to burst 1 (index 4), then clamps.
+        #expect(BurstGrouping.step(in: photos, current: 0, direction: 1, members: members) == 3)
+        #expect(BurstGrouping.step(in: photos, current: 1, direction: 1, members: members) == 3)
+        #expect(BurstGrouping.step(in: photos, current: 3, direction: 1, members: members) == 4)
+        #expect(BurstGrouping.step(in: photos, current: 4, direction: 1, members: members) == 4)
+        #expect(BurstGrouping.step(in: photos, current: 5, direction: 1, members: members) == 5)
+
+        // Backward from middle of burst 1 lands on start of burst 1 (4), then singleton (3), then start of burst 0 (0).
+        #expect(BurstGrouping.step(in: photos, current: 5, direction: -1, members: members) == 4)
+        #expect(BurstGrouping.step(in: photos, current: 4, direction: -1, members: members) == 3)
+        #expect(BurstGrouping.step(in: photos, current: 3, direction: -1, members: members) == 0)
+        #expect(BurstGrouping.step(in: photos, current: 2, direction: -1, members: members) == 0)
+        #expect(BurstGrouping.step(in: photos, current: 0, direction: -1, members: members) == 0)
+
+        // Visual marks connect adjacent burst cells and omit singletons.
+        let marks = BurstGrouping.marks(for: photos, members: members)
+        #expect(marks[0] == BurstMark(burstID: 0, connectsPrevious: false, connectsNext: true, position: 0, count: 3))
+        #expect(marks[1] == BurstMark(burstID: 0, connectsPrevious: true, connectsNext: true, position: 1, count: 3))
+        #expect(marks[2] == BurstMark(burstID: 0, connectsPrevious: true, connectsNext: false, position: 2, count: 3))
+        #expect(marks[3] == nil)
+        #expect(marks[4]?.isConnected == true)
+        #expect(marks[5]?.isConnected == true)
+
+        // If a filter leaves only one member of burst 0 visible, it is no longer visually connected to neighbors.
+        let filtered = [photos[1], photos[3]]
+        let filteredMarks = BurstGrouping.marks(for: filtered, members: members)
+        #expect(filteredMarks[0]?.isConnected == false)
+        #expect(filteredMarks[0]?.position == 1 && filteredMarks[0]?.count == 3)
+    }
+
+    @Test func rejectRestPreservesKeeperAndStarredSiblings() {
+        let photos = [
+            makePhoto("k.ARW", at: 0.0, decision: Decision(rating: 4)),       // keeper
+            makePhoto("s.ARW", at: 0.2, decision: Decision(rating: 3)),       // starred sibling — must be kept!
+            makePhoto("u1.ARW", at: 0.4, decision: .none),                    // unstarred — reject
+            makePhoto("u2.ARW", at: 0.6, decision: Decision(rating: 0, label: .green)), // unstarred labeled — reject
+            makePhoto("r.ARW", at: 0.8, decision: Decision(rating: -1)),      // already rejected — skip
+            makePhoto("other.ARW", at: 5.0, decision: .none),                 // outside burst — untouched
+        ]
+        let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+        let result = BurstGrouping.rejectRest(keeping: photos[0].url, in: photos, members: members)
+
+        #expect(result.rejected == [photos[2].url, photos[3].url])
+        #expect(result.keptStarredCount == 1)
+        #expect(result.alreadyRejectedCount == 1)
+        #expect(result.summary == "Rejected 2 frames in burst (1 starred kept)")
+    }
+
+    @Test func rejectRestMultiKeeperPreservesEverySelectedKeeperAcrossBursts() {
+        let photos = [
+            makePhoto("a0.ARW", at: 0.0),
+            makePhoto("a1.ARW", at: 0.2),
+            makePhoto("a2.ARW", at: 0.4),
+            makePhoto("a3.ARW", at: 0.6, decision: Decision(rating: 5)),
+            makePhoto("b0.ARW", at: 5.0),
+            makePhoto("b1.ARW", at: 5.3),
+        ]
+        let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+        // Two unstarred keepers selected in burst A (a0, a2) plus one in burst B (b0).
+        let res = BurstGrouping.rejectRest(keeping: [photos[0].url, photos[2].url, photos[4].url], in: photos, members: members)
+        #expect(res.rejected == [photos[1].url, photos[5].url])
+        #expect(res.keptStarredCount == 1)
+    }
+
+    @Test func exactFloatingPointBoundaryAtModernEpochStaysGrouped() {
+        // At 2026 epoch (~8.12e8 s since 2001), adding 0.1 and 1.1 can differ by ~1.000000119 s in Double.
+        let epoch2026 = Date(timeIntervalSinceReferenceDate: 812_548_800.0)
+        let p0 = Photo(url: URL(fileURLWithPath: "/tmp/e0.ARW"), format: .arw, fileSize: 100,
+                       modificationDate: epoch2026, captureTime: epoch2026.addingTimeInterval(0.1))
+        let p1 = Photo(url: URL(fileURLWithPath: "/tmp/e1.ARW"), format: .arw, fileSize: 100,
+                       modificationDate: epoch2026, captureTime: epoch2026.addingTimeInterval(1.1))
+        let p2 = Photo(url: URL(fileURLWithPath: "/tmp/e2.ARW"), format: .arw, fileSize: 100,
+                       modificationDate: epoch2026, captureTime: epoch2026.addingTimeInterval(1.6))
+
+        let members1s = BurstGrouping.members(in: [p0, p1, p2], gapSeconds: 1.0)
+        #expect(members1s[p0.url] == BurstMember(burstID: 0, position: 0, count: 3))
+        #expect(members1s[p1.url] == BurstMember(burstID: 0, position: 1, count: 3))
+        #expect(members1s[p2.url] == BurstMember(burstID: 0, position: 2, count: 3))
+
+        let membersHalf = BurstGrouping.members(in: [p0, p1, p2], gapSeconds: 0.5)
+        #expect(membersHalf[p0.url] == nil)
+        #expect(membersHalf[p1.url] == BurstMember(burstID: 0, position: 0, count: 2))
+        #expect(membersHalf[p2.url] == BurstMember(burstID: 0, position: 1, count: 2))
+    }
+
+    @Test func compareBurstSteppingNeverLandsOnTheOtherPane() {
+        let photos = [
+            makePhoto("b0_0.ARW", at: 0.0),
+            makePhoto("b0_1.ARW", at: 0.3),
+            makePhoto("single.ARW", at: 5.0),
+            makePhoto("b1_0.ARW", at: 10.0),
+            makePhoto("b1_1.ARW", at: 10.4),
+        ]
+        let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+
+        // Forward from b0_0 when singleton (index 2) is on the other pane: skips singleton to b1_0 (index 3).
+        #expect(BurstGrouping.step(in: photos, current: 0, direction: 1, members: members, avoiding: photos[2].url) == 3)
+        // Forward from singleton when b1_0 (index 3) is on the other pane: lands on b1_1 (index 4).
+        #expect(BurstGrouping.step(in: photos, current: 2, direction: 1, members: members, avoiding: photos[3].url) == 4)
+        // Backward from b1_1 when b1_0 (index 3) is on the other pane: skips b1_0 to singleton (index 2).
+        #expect(BurstGrouping.step(in: photos, current: 4, direction: -1, members: members, avoiding: photos[3].url) == 2)
+        // Backward from b0_1 when b0_0 (index 0) is on the other pane: cannot move further left, stays on index 1.
+        #expect(BurstGrouping.step(in: photos, current: 1, direction: -1, members: members, avoiding: photos[0].url) == 1)
+    }
+
+    @Test func bandSegmentsHandleGridRowWrapsDescendingOrderAndWholeBurstDimming() {
+        // 4-frame burst spanning indices 2, 3, 4, 5 in a 4-column Grid (wraps from row 0 to row 1).
+        let photos = [
+            makePhoto("s0.ARW", at: 0.0),
+            makePhoto("s1.ARW", at: 5.0),
+            makePhoto("b0.ARW", at: 10.0, decision: .none),              // keeper (unrejected) on row 0
+            makePhoto("b1.ARW", at: 10.2, decision: Decision(rating: -1)),
+            makePhoto("b2.ARW", at: 10.4, decision: Decision(rating: -1)), // row 1 — all rejected on this row
+            makePhoto("b3.ARW", at: 10.6, decision: Decision(rating: -1)),
+            makePhoto("c0.ARW", at: 20.0, decision: Decision(rating: -1)), // fully rejected 2-frame burst
+            makePhoto("c1.ARW", at: 20.3, decision: Decision(rating: -1)),
+        ]
+        let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+        let marks = BurstGrouping.marks(for: photos, members: members)
+
+        // Grid with 4 columns: itemSize=120, spacing=6, inset=8, trailingInset=18 => width 530 fits 4 columns.
+        let gridGeo = GridGeometry.grid(itemSize: 120, width: 530)
+        #expect(gridGeo.columns == 4)
+        let gridSegs = BurstGrouping.gridSegments(photos: photos, marks: marks, visible: 0..<8, geometry: gridGeo)
+        #expect(gridSegs.count == 3)
+        // Row 0 segment of burst B (indices 2..3): rounded left, open right, NOT dimmed (b0 is kept).
+        #expect(gridSegs[0].roundLeading && !gridSegs[0].roundTrailing && !gridSegs[0].dimmed)
+        // Row 1 segment of burst B (indices 4..5): open left, rounded right, still NOT dimmed because b0 is kept!
+        #expect(!gridSegs[1].roundLeading && gridSegs[1].roundTrailing && !gridSegs[1].dimmed)
+        // Fully rejected burst C (indices 6..7): rounded both ends AND dimmed.
+        #expect(gridSegs[2].roundLeading && gridSegs[2].roundTrailing && gridSegs[2].dimmed)
+
+        // Film strip scrolled so b0 (index 2) is off-screen left (visible 4..<8): burst B still must NOT dim!
+        let stripGeo = FilmStripGeometry(width: 400)
+        let stripSegs = BurstGrouping.filmStripSegments(photos: photos, marks: marks, visible: 4..<8, geometry: stripGeo)
+        #expect(stripSegs.count == 2)
+        #expect(!stripSegs[0].dimmed) // whole burst B has keeper b0
+        #expect(stripSegs[1].dimmed)  // whole burst C is all rejected
+
+        // Descending capture-time order still groups adjacent burst frames cleanly.
+        let descending = Array(photos.reversed())
+        let descMarks = BurstGrouping.marks(for: descending, members: members)
+        #expect(descMarks[0]?.burstID == 1 && descMarks[0]?.connectsNext == true)
+        #expect(descMarks[1]?.burstID == 1 && descMarks[1]?.connectsPrevious == true)
+        #expect(BurstGrouping.step(in: descending, current: 0, direction: 1, members: members) == 2)
+    }
+
+    @Test @MainActor func folderModelRejectRestWritesSidecarsAndUndoesAtomically() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        _ = try writeJPEG(named: "01.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "100", in: folder)
+        _ = try writeJPEG(named: "02.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "400", in: folder)
+        _ = try writeJPEG(named: "03.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "700", in: folder)
+        _ = try writeJPEG(named: "04.jpg", dateTimeOriginal: "2026:10:01 12:00:05", subsec: "000", in: folder)
+
+        let model = FolderModel()
+        model.burstGap = .oneSecond
+        model.open(folder.url)
+        for _ in 0..<500 where model.content != .photos || model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(30))
+        for _ in 0..<500 where model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        let u0 = try #require(model.photos.first { $0.name == "01.jpg" }?.url)
+        let u1 = try #require(model.photos.first { $0.name == "02.jpg" }?.url)
+        let u2 = try #require(model.photos.first { $0.name == "03.jpg" }?.url)
+        let u3 = try #require(model.photos.first { $0.name == "04.jpg" }?.url)
+
+        #expect(model.burstMember(for: u0) == BurstMember(burstID: 0, position: 0, count: 3))
+        #expect(model.burstMember(for: u3) == nil)
+
+        // Star u1 (sibling) and keep u0; reject rest should reject only u2 and preserve u1's 4 stars.
+        model.apply(.setRating(4), to: u1)
+        model.setCurrent(u0)
+        let outcome = model.rejectRestOfBurst()
+        model.flushSidecarWrites()
+
+        #expect(outcome.rejected == [u2])
+        #expect(outcome.keptStarredCount == 1)
+        #expect(model.decision(for: u0) == Decision.none)
+        #expect(model.decision(for: u1)?.stars == 4)
+        #expect(model.decision(for: u2)?.isReject == true)
+        #expect(model.decision(for: u3) == Decision.none)
+        #expect(model.undoName == "Reject Rest of Burst")
+        #expect(try XMPReader.parse(Data(contentsOf: folder.url.appendingPathComponent("03.xmp"))).rating == -1)
+
+        // Single undo reverts Reject Rest completely and removes the newly created sidecar.
+        model.undo()
+        model.flushSidecarWrites()
+        #expect(model.decision(for: u2) == Decision.none)
+        #expect(model.decision(for: u1)?.stars == 4)
+        #expect(!FileManager.default.fileExists(atPath: folder.url.appendingPathComponent("03.xmp").path))
+
+        // Turning burst grouping off disables membership, marks, and burst stepping.
+        model.burstGap = .off
+        #expect(model.burstMember(for: u0) == nil)
+        #expect(model.burstMarks(for: model.visible).allSatisfy { $0 == nil })
+        #expect(!model.moveBurst(direction: 1))
+    }
+
+    @Test func seededBurstGroupingAndRejectRestSimulationInvariants() {
+        let seed: UInt64 = 0xB057_2026_1128
+        var rng = SeededRNG(seed: seed)
+
+        for trial in 0..<80 {
+            let count = rng.int(in: 2..<40)
+            var t = 0.0
+            var photos: [Photo] = []
+            for i in 0..<count {
+                // 10% missing capture times, 50% tight burst steps, 40% wide gaps.
+                let roll = rng.int(in: 0..<10)
+                let captureOffset: TimeInterval?
+                if roll == 0 {
+                    captureOffset = nil
+                } else {
+                    t += roll <= 5 ? rng.double() * 0.9 : 1.5 + rng.double() * 8.0
+                    captureOffset = t
+                }
+                let ratingRoll = rng.int(in: 0..<7) // 0=unrated, 1..5=stars, 6=reject
+                let rating = ratingRoll == 6 ? -1 : ratingRoll
+                let label: ColorLabel? = rng.int(in: 0..<4) == 0 ? ColorLabel.allCases[rng.int(in: 0..<ColorLabel.allCases.count)] : nil
+                photos.append(makePhoto(String(format: "p%03d.ARW", i), at: captureOffset, decision: Decision(rating: rating, label: label)))
+            }
+
+            let gaps = [0.5, 1.0, 2.0]
+            let gap = gaps[rng.int(in: 0..<gaps.count)]
+            let members = BurstGrouping.members(in: photos, gapSeconds: gap)
+
+            // Invariant 1: Every returned member belongs to a multi-frame burst with valid positions and non-nil captureTime.
+            var byBurst: [Int: [Photo]] = [:]
+            for photo in photos {
+                if let member = members[photo.url] {
+                    #expect(member.count >= 2, "seed=\(seed) trial=\(trial) singleton in burst")
+                    #expect(member.position >= 0 && member.position < member.count, "seed=\(seed) trial=\(trial)")
+                    #expect(photo.captureTime != nil, "seed=\(seed) trial=\(trial) nil captureTime grouped")
+                    byBurst[member.burstID, default: []].append(photo)
+                }
+            }
+            for (burstID, group) in byBurst {
+                let ordered = group.sorted(by: Photo.isOrderedBefore)
+                #expect(ordered.count >= 2, "seed=\(seed) trial=\(trial) burst=\(burstID)")
+                for i in 1..<ordered.count {
+                    let delta = ordered[i].captureTime!.timeIntervalSince(ordered[i - 1].captureTime!)
+                    #expect(delta >= 0 && delta <= gap + 1e-9, "seed=\(seed) trial=\(trial) burst=\(burstID) delta=\(delta)")
+                }
+            }
+
+            // Invariant 2: RejectRest never touches keeper, starred siblings, already-rejected siblings, or photos outside the burst.
+            let keeper = photos[rng.int(in: 0..<photos.count)]
+            let res = BurstGrouping.rejectRest(keeping: keeper.url, in: photos, members: members)
+            let rejectedSet = Set(res.rejected)
+            #expect(!rejectedSet.contains(keeper.url), "seed=\(seed) trial=\(trial) keeper rejected")
+            if let keeperMember = members[keeper.url] {
+                for photo in photos where photo.url != keeper.url {
+                    let inSameBurst = members[photo.url]?.burstID == keeperMember.burstID
+                    if rejectedSet.contains(photo.url) {
+                        #expect(inSameBurst, "seed=\(seed) trial=\(trial) rejected outside burst")
+                        #expect(photo.decision.stars == 0, "seed=\(seed) trial=\(trial) starred frame rejected")
+                        #expect(!photo.decision.isReject, "seed=\(seed) trial=\(trial) already-rejected frame re-rejected")
+                    } else if inSameBurst {
+                        #expect(photo.decision.stars > 0 || photo.decision.isReject, "seed=\(seed) trial=\(trial) missed unstarred sibling")
+                    }
+                }
+            } else {
+                #expect(res == .empty, "seed=\(seed) trial=\(trial) non-burst produced rejectRest result")
+            }
+
+            // Invariant 3: Stepping stays within bounds, is monotonic, and avoiding a URL never lands on it.
+            let visible = photos.sorted(by: Photo.isOrderedBefore)
+            for idx in visible.indices {
+                let next = BurstGrouping.step(in: visible, current: idx, direction: 1, members: members)
+                let prev = BurstGrouping.step(in: visible, current: idx, direction: -1, members: members)
+                #expect(visible.indices.contains(next) && next >= idx, "seed=\(seed) trial=\(trial) forward step")
+                #expect(visible.indices.contains(prev) && prev <= idx, "seed=\(seed) trial=\(trial) backward step")
+                if visible.count >= 2 {
+                    let otherIdx = (idx + 1 + rng.int(in: 0..<(visible.count - 1))) % visible.count
+                    let blocked = visible[otherIdx].url
+                    let nextAvoid = BurstGrouping.step(in: visible, current: idx, direction: 1, members: members, avoiding: blocked)
+                    let prevAvoid = BurstGrouping.step(in: visible, current: idx, direction: -1, members: members, avoiding: blocked)
+                    #expect(visible[nextAvoid].url != blocked, "seed=\(seed) trial=\(trial) forward hit blocked")
+                    #expect(visible[prevAvoid].url != blocked, "seed=\(seed) trial=\(trial) backward hit blocked")
+                }
+            }
+        }
+    }
+}
