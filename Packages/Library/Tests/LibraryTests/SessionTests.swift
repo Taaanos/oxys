@@ -106,6 +106,11 @@ import Testing
             try Data("{ not json".utf8).write(to: file)
         }
         #expect(store.load(for: photos.url) == nil)
+
+        var newer = SessionState(identity: FolderIdentity(photos.url), currentName: "x.ARW")
+        newer.version = SessionState.currentVersion + 1
+        #expect(store.save(newer))
+        #expect(store.load(for: photos.url) == nil)
     }
 }
 
@@ -193,20 +198,25 @@ import Testing
 
     @Test func aSidecarEditedElsewhereSinceTheSaveWins() async throws {
         let folder = try fourPhotos(); defer { folder.remove() }
-        try Data("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>".utf8).write(to: folder.url.appendingPathComponent("b.xmp"))
+        let xmp = #"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="2"/></rdf:RDF></x:xmpmeta>"#
+        try Data(xmp.utf8).write(to: folder.url.appendingPathComponent("b.xmp"))
         let state = SessionState(identity: FolderIdentity(folder.url), savedAt: Date().addingTimeInterval(-3600),
                                  unsaved: [UnsavedDecision(name: "b.ARW", decision: Decision(rating: 4))])
         let model = await open(folder.url, restoring: state)
-        #expect(model.photos.first { $0.name == "b.ARW" }?.decision.rating != 4)
+        let photo = try #require(model.photos.first { $0.name == "b.ARW" })
+        #expect(photo.decision.rating == 2)
     }
 
     @Test func nothingIsSavedWhileARestoreIsStillPending() async throws {
-        let folder = try fourPhotos(); defer { folder.remove() }
+        let folder = try TempFolder(); defer { folder.remove() }
+        for i in 0..<120 { try folder.add(String(format: "p%03d.ARW", i)) }
         let model = FolderModel()
         model.open(folder.url, restoring: SessionState(identity: FolderIdentity(folder.url)))
+        while model.content != .photos { await Task.yield() }
+        try #require(model.content == .photos)
+        try #require(model.isReadingCaptureTimes || model.isReadingSidecars)
         #expect(model.sessionState(mode: "grid") == nil)
-        _ = await waitUntil { model.content == .photos && !model.isReadingSidecars && !model.isReadingCaptureTimes }
-        try? await Task.sleep(for: .milliseconds(50))
+        _ = await waitUntil { !model.isReadingSidecars && !model.isReadingCaptureTimes && model.sessionState(mode: "grid") != nil }
         #expect(model.sessionState(mode: "grid") != nil)
     }
 

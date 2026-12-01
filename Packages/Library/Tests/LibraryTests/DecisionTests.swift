@@ -64,16 +64,28 @@ import Testing
 
     @MainActor @Test func folderAppliesToCurrentAndSurvivesTheCaptureTimeResort() async throws {
         let folder = try TempFolder(); defer { folder.remove() }
-        try folder.add("a.jpg", modified: Date(timeIntervalSince1970: 1_000))
-        try folder.add("b.jpg", modified: Date(timeIntervalSince1970: 2_000))
+        try folder.addJPEG("a.jpg", dateTimeOriginal: "2026:01:02 12:00:00", modified: Date(timeIntervalSince1970: 1_000))
+        try folder.addJPEG("b.jpg", dateTimeOriginal: "2026:01:01 12:00:00", modified: Date(timeIntervalSince1970: 2_000))
+        // Extra unreadable RAWs keep readCaptureTimes running long enough for the pre-resort check to observe initial order.
+        for i in 0..<20 {
+            try folder.add("pad_\(i).ARW", modified: Date(timeIntervalSince1970: 3_000 + Double(i)))
+        }
         let model = FolderModel()
         model.open(folder.url)
         while model.content != .photos { await Task.yield() }
         let a = try #require(model.photos.first { $0.name == "a.jpg" }).url
-        #expect(model.apply(.setRating(4), to: a)?.rating == 4)
+        let b = try #require(model.photos.first { $0.name == "b.jpg" }).url
+        try #require(model.photos.prefix(2).map(\.name) == ["a.jpg", "b.jpg"])
+        try #require(model.currentURL == a)
+        #expect(model.apply(.setRating(4))?.rating == 4)
         #expect(model.photos.first { $0.url == a }?.decision.rating == 4)
         while model.isReadingCaptureTimes { await Task.yield() }
-        #expect(model.photos.first { $0.url == a }?.decision.rating == 4)
+        let bIndex = try #require(model.photos.firstIndex { $0.url == b })
+        let aIndex = try #require(model.photos.firstIndex { $0.url == a })
+        #expect(bIndex < aIndex)
+        #expect(model.currentURL == a)
+        #expect(model.photos[aIndex].decision.rating == 4)
+        #expect(model.photos[bIndex].decision.rating == 0)
         #expect(model.apply(.toggleReject, to: URL(fileURLWithPath: "/nope")) == nil)
     }
 }

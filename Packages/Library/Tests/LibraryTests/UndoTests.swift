@@ -145,7 +145,7 @@ import Testing
         let a = model.photos[0].url, b = model.photos[1].url
         let actions: [(CullAction, URL)] = [
             (.setRating(3), a), (.toggleLabel(.blue), a), (.toggleReject, b), (.stepRating(1), a), (.toggleReject, b),
-            (.toggleLabel(.blue), a), (.setRating(0), a),
+            (.toggleLabel(.blue), a), (.setRating(0), a), (.setRating(4), a), (.toggleReject, b),
         ]
         var snapshots: [[Decision]] = [model.photos.map(\.decision)]
         for (action, url) in actions {
@@ -164,11 +164,17 @@ import Testing
         }
         #expect(model.redoName == nil)
         model.flushSidecarWrites()
+        var diskChecks = 0
         for photo in model.photos {
             let name = photo.url.deletingPathExtension().lastPathComponent + ".xmp"
-            if photo.decision == .none { continue }
-            #expect(try props(name, in: folder).rating == photo.decision.rating)
+            if photo.decision == .none {
+                #expect(!exists(name, in: folder))
+            } else {
+                #expect(try props(name, in: folder).rating == photo.decision.rating)
+                diskChecks += 1
+            }
         }
+        #expect(diskChecks == 2)
     }
 
     @Test func aNewActionEndsTheRedoHistory() async throws {

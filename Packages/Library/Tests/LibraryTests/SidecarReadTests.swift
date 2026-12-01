@@ -74,13 +74,20 @@ private func xmp(_ attrs: String) -> String {
 
     @Test func aDecisionMadeBeforeTheReadFinishesIsKept() async throws {
         let folder = try TempFolder(); defer { folder.remove() }
-        try folder.add("a.ARW")
-        try write(xmp(#"xmp:Rating="1""#), "a.xmp", in: folder)
+        for i in 0..<150 {
+            try folder.add(String(format: "p%03d.ARW", i))
+            try write(xmp(#"xmp:Rating="1""#), String(format: "p%03d.xmp", i), in: folder)
+        }
         let model = FolderModel()
         model.open(folder.url)
-        for _ in 0..<500 where model.content != .photos { try await Task.sleep(for: .milliseconds(5)) }
-        model.apply(.setRating(5))
-        for _ in 0..<500 where model.photos.first?.sidecar.isRead != true { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(model.photos.first?.decision.rating == 5)
+        while model.content != .photos { await Task.yield() }
+        let target = try #require(model.photos.last { !$0.sidecar.isRead })
+        model.apply(.setRating(5), to: target.url)
+        for _ in 0..<500 where model.isReadingSidecars || model.photos.first(where: { $0.url == target.url })?.sidecar.isRead != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.photos.first { $0.url == target.url }?.sidecar.isRead == true)
+        #expect(model.photos.first { $0.url == target.url }?.decision.rating == 5)
+        #expect(model.photos.first { $0.url != target.url }?.decision.rating == 1)
     }
 }

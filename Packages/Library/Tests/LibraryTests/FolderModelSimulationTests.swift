@@ -693,6 +693,7 @@ private struct FolderModelOracle {
         let model = FolderModel()
         model.open(folder.url)
         await waitUntilLoaded(model)
+        try #require(model.content == .photos && model.photos.count == 10)
         // Drive outside changes synchronously via handleChanges so background FSEvents
         // from folder setup or orphaned companions cannot race with the simulation loop.
         model.stopWatcher()
@@ -717,13 +718,18 @@ private struct FolderModelOracle {
                 let photo = rng.pick(model.photos)
                 let xmpName = SidecarNaming.stem.fileName(for: photo.name)
                 let xmpURL = folder.url.appendingPathComponent(xmpName)
-                let rating = rng.int(in: -1...5)
+                var rating = rng.int(in: -1...5)
+                if rating == photo.decision.rating { rating = rating == 5 ? 4 : rating + 1 }
                 let xml = #"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="\#(rating)"/></rdf:RDF></x:xmpmeta>"#
                 let tmp = folder.url.appendingPathComponent(".ext-\(round)-\(UUID().uuidString.prefix(6))")
                 try Data(xml.utf8).write(to: tmp)
                 #expect(rename(tmp.path, xmpURL.path) == 0)
                 model.handleChanges([xmpName])
-                try? await Task.sleep(for: .milliseconds(30))
+                for _ in 0..<100 where model.decision(for: photo.url)?.rating != rating {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                #expect(model.decision(for: photo.url)?.rating == rating,
+                        "seed=\(hex(seed)) round=\(round): external XMP rating \(rating) not loaded")
 
             case 2:
                 // Outside program adds a brand-new photo file -> counts in newFileCount, does NOT mutate photos.

@@ -1,5 +1,8 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import Library
 
 /// A throwaway folder of empty files.
@@ -16,6 +19,22 @@ struct TempFolder {
         let file = url.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("x".utf8).write(to: file)
+        if let modified { try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path) }
+        return file
+    }
+
+    @discardableResult
+    func addJPEG(_ path: String, dateTimeOriginal: String, modified: Date? = nil) throws -> URL {
+        let file = url.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                                         space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try #require(ctx.makeImage())
+        let dest = try #require(CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        let exif: [CFString: Any] = [kCGImagePropertyExifDateTimeOriginal: dateTimeOriginal]
+        CGImageDestinationAddImage(dest, image, [kCGImagePropertyExifDictionary: exif] as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
         if let modified { try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path) }
         return file
     }
@@ -115,10 +134,26 @@ struct TempFolder {
 
     @Test func captureTimesKeepInputOrderAndTolerateUnreadableFiles() async throws {
         let folder = try TempFolder(); defer { folder.remove() }
-        for i in 0..<30 { try folder.add("f\(i).ARW") }   // not real images: every read fails, none may crash or reorder
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        var expectedByName: [String: Date] = [:]
+        for i in 0..<30 {
+            if i % 3 == 0 {
+                let sec = 59 - i
+                let name = "f\(i).jpg"
+                try folder.addJPEG(name, dateTimeOriginal: String(format: "2026:01:01 10:00:%02d", sec))
+                expectedByName[name] = calendar.date(from: DateComponents(
+                    year: 2026, month: 1, day: 1, hour: 10, minute: 0, second: sec))
+            } else {
+                try folder.add("f\(i).ARW")
+            }
+        }
         let photos = try FolderScanner.scan(folder.url).photos
+        let expected = photos.map { expectedByName[$0.name] }
         let times = await FolderScanner.captureTimes(for: photos)
-        #expect(times.count == 30 && times.allSatisfy { $0 == nil })
+        #expect(times.count == 30)
+        #expect(times.compactMap(\.self).count == 10)
+        #expect(times == expected)
     }
 }
 

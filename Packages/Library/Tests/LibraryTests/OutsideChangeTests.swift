@@ -88,10 +88,16 @@ import Testing
         try folder.add("a.ARW")
         try xmp(rating: 3).write(to: folder.url.appendingPathComponent("a.xmp"))
         let model = await open(folder)
-        try Data("<rdf:RDF".utf8).write(to: folder.url.appendingPathComponent("a.xmp"))
+        let malformed = Data("<rdf:RDF".utf8)
+        let xmpURL = folder.url.appendingPathComponent("a.xmp")
+        try malformed.write(to: xmpURL)
         model.handleChanges(["a.xmp"])
         #expect(await waitUntil { model.photos[0].sidecar.problem != nil })
         #expect(model.photos[0].decision.rating == 3)
+        model.apply(.setRating(5))
+        model.flushSidecarWrites()
+        #expect(try Data(contentsOf: xmpURL) == malformed)
+        #expect(model.photos[0].sidecar.unsaved)
     }
 
     @Test func removedPhotosLeaveTheViewAndNewOnesAreOnlyCounted() async throws {
@@ -109,13 +115,26 @@ import Testing
     }
 
     @Test func ourOwnWriteEchoIsNotReadBack() async throws {
-        let folder = try TempFolder(); defer { folder.remove() }
+        let folder = try TempFolder(); defer { chmod(folder.url.path, 0o755); folder.remove() }
         try folder.add("a.ARW")
         let model = await open(folder)
+        model.stopWatcher()
         model.apply(.setRating(3)); model.flushSidecarWrites()
-        model.apply(.setRating(4))      // in memory; the echo of the first write must not undo it
+        chmod(folder.url.path, 0o555)
+        model.apply(.setRating(4)); model.flushSidecarWrites()
+        #expect(await waitUntil { model.photos[0].sidecar.unsaved })
         model.handleChanges(["a.xmp"])
         try? await Task.sleep(for: .milliseconds(100))
+        #expect(model.photos[0].sidecar.overwrittenOutsideChange == nil)
+        #expect(model.photos[0].decision.rating == 4)
+
+        // Control: an external atomic rewrite of the same file does trigger reload and marks overwrittenOutsideChange.
+        chmod(folder.url.path, 0o755)
+        let tmp = folder.url.appendingPathComponent(".ext-\(UUID().uuidString.prefix(6))")
+        try xmp(rating: 2).write(to: tmp)
+        #expect(rename(tmp.path, folder.url.appendingPathComponent("a.xmp").path) == 0)
+        model.handleChanges(["a.xmp"])
+        #expect(await waitUntil { model.photos[0].sidecar.overwrittenOutsideChange != nil })
         #expect(model.photos[0].decision.rating == 4)
     }
 }
