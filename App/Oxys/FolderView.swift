@@ -8,6 +8,7 @@ import SwiftUI
 struct FolderView: View {
     let model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let folder = model.folder
@@ -84,6 +85,7 @@ struct FolderView: View {
         .navigationTitle(folder.folder?.lastPathComponent ?? "Oxys")
         .navigationSubtitle(Self.subtitle(folder, reloadKey: model.commands.keyText("file.reload")))
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in model.handleDrop(urls) }
+        .onAppear { model.ensureMainWindow = { openWindow(id: "main") } }
     }
 
     static func subtitle(_ folder: FolderModel, reloadKey: String) -> String {

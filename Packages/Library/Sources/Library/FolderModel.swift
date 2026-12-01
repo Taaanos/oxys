@@ -216,7 +216,7 @@ public final class FolderModel {
     /// `restoring` is a saved session (V-15): the current photo comes back as soon as the list is read; the
     /// decisions that never reached disk are queued again at once; the filter, sort and selection are applied
     /// when the sidecars are read, because the filter needs the ratings.
-    public func open(_ url: URL, restoring session: SessionState? = nil) {
+    public func open(_ url: URL, restoring session: SessionState? = nil, focusing focusedNames: [String] = []) {
         loading?.cancel()
         generation += 1
         let mine = generation
@@ -234,6 +234,7 @@ public final class FolderModel {
         savedCopy = nil
         isBannerDismissed = false
         pendingSession = session
+        pendingFocusNames = focusedNames
         watcher?.stop()
         watcher = FolderWatcher(folder: url) { [weak self] names in
             Task { @MainActor in self?.handleChanges(names, generation: mine) }
@@ -256,12 +257,21 @@ public final class FolderModel {
                 listEpoch &+= 1
                 currentURL = visible.first?.url
                 content = .photos
-                if let session { restoreEarly(session) }
+                if let session { restoreEarly(session, preserveFocus: !focusedNames.isEmpty) }
+                if !focusedNames.isEmpty {
+                    let matched = OpenTarget.matchPhotos(focusedNames, in: photos)
+                    if !matched.isEmpty {
+                        currentURL = matched[0]
+                        selection = Selection(urls: Set(matched), anchor: matched[0])
+                    }
+                }
                 // Both passes start now and run off the main thread; neither holds up the first image.
                 let sidecars = Task { await self.readSidecars(generation: mine) }
                 await readCaptureTimes(generation: mine)
                 await sidecars.value
-                if mine == generation, let session { restoreLate(session) }
+                if mine == generation {
+                    if let session { restoreLate(session) } else { pendingFocusNames = [] }
+                }
             }
         }
     }
@@ -271,6 +281,7 @@ public final class FolderModel {
     /// Set while a saved session is waiting to be applied. Until it is applied the live state is not the
     /// photographer's, so `sessionState` returns nil and a quit in that time keeps the saved file.
     private var pendingSession: SessionState?
+    private var pendingFocusNames: [String] = []
 
     /// What reopening this folder should bring back; nil while nothing is open or a restore is still running.
     /// `withUnsaved: false` is for a reload, which keeps the write queue's own retries.
@@ -282,8 +293,10 @@ public final class FolderModel {
                             selectionAnchor: selection.anchor?.lastPathComponent, unsaved: unsaved)
     }
 
-    private func restoreEarly(_ session: SessionState) {
-        if let name = session.currentName, let photo = photos.first(where: { $0.name == name }) { currentURL = photo.url }
+    private func restoreEarly(_ session: SessionState, preserveFocus: Bool) {
+        if !preserveFocus, let name = session.currentName, let photo = photos.first(where: { $0.name == name }) {
+            currentURL = photo.url
+        }
         let byName = Dictionary(photos.enumerated().map { ($1.name, $0) }, uniquingKeysWith: { first, _ in first })
         for item in session.unsaved {
             guard let index = byName[item.name], !sidecarChanged(since: session.savedAt, photos[index]) else { continue }
@@ -294,12 +307,14 @@ public final class FolderModel {
 
     private func restoreLate(_ session: SessionState) {
         pendingSession = nil
+        let hadFocus = !pendingFocusNames.isEmpty
+        pendingFocusNames = []
         // Only the sort comes back. A filter that hid every photo on reopen would look like an empty folder.
         updateFilter { $0.sortKey = session.filter.sortKey; $0.ascending = session.filter.ascending }
         let byName = Dictionary(photos.map { ($0.name, $0.url) }, uniquingKeysWith: { first, _ in first })
         let urls = Set(session.selected.compactMap { byName[$0] })
         let shown = Set(visible.map(\.url))
-        guard selection.isEmpty else { return }
+        guard !hadFocus, selection.isEmpty else { return }
         selection = Selection(urls: urls.intersection(shown), anchor: session.selectionAnchor.flatMap { byName[$0] })
     }
 
@@ -653,6 +668,24 @@ public final class FolderModel {
         let shown = visible
         guard shown.indices.contains(index) else { return false }
         return setCurrent(shown[index].url)
+    }
+
+    /// Focuses and selects existing photos by filename on an already-open folder, clearing any narrowing filter if needed.
+    /// Returns `false` if any requested name is absent from `photos` so the caller can rescan.
+    public func focus(names: [String]) -> Bool {
+        guard content == .photos, !names.isEmpty else { return false }
+        guard names.allSatisfy({ !OpenTarget.matchPhotos([$0], in: photos).isEmpty }) else { return false }
+        let matched = OpenTarget.matchPhotos(names, in: photos)
+        guard !matched.isEmpty else { return false }
+        if filter.isNarrowing {
+            let shown = Set(visible.map(\.url))
+            if !matched.allSatisfy({ shown.contains($0) }) {
+                updateFilter { $0.isOn = false }
+            }
+        }
+        currentURL = matched[0]
+        selection = Selection(urls: Set(matched), anchor: matched[0])
+        return true
     }
 
     // MARK: selection (M-19)

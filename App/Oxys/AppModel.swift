@@ -8,9 +8,59 @@ import Observation
 import Sidecar
 import SwiftUI
 
-/// Lets the model answer `applicationShouldTerminate` without the SwiftUI app owning an AppKit delegate by hand.
+/// Bridges AppKit lifecycle, Finder document opens, macOS Services, and quit confirmation into `AppModel`.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var confirmQuit: (() -> NSApplication.TerminateReply)?
+    @MainActor static var onOpenTarget: ((OpenTarget) -> Void)?
+    @MainActor static var onResumeSession: (() -> Void)?
+
+    @MainActor private static var router = LaunchOpenRouter()
+    @MainActor private static var shouldResumeSession = false
+
+    @MainActor static func attachModel(shouldResumeSession: Bool) {
+        self.shouldResumeSession = shouldResumeSession
+        dispatch(router.attach())
+    }
+
+    @MainActor private static func dispatch(_ action: LaunchOpenRouter.Action) {
+        switch action {
+        case .open(let target): onOpenTarget?(target)
+        case .resumeLastFolder: onResumeSession?()
+        case .none: break
+        }
+    }
+
+    @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
+        // Yield one run-loop turn so cold-launch `application(_:open:)` or Service deliveries beat session resume.
+        DispatchQueue.main.async {
+            Self.dispatch(Self.router.finishLaunch(shouldResumeSession: Self.shouldResumeSession))
+        }
+    }
+
+    @MainActor func application(_ application: NSApplication, open urls: [URL]) {
+        guard let target = OpenTarget.resolve(urls) else { return }
+        Self.dispatch(Self.router.receiveExternalOpen(target))
+    }
+
+    @MainActor @objc func openFolderFromService(
+        _ pboard: NSPasteboard,
+        userData: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString>
+    ) {
+        var urls = (pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        if urls.isEmpty,
+           let text = pboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !text.isEmpty {
+            urls = [URL(fileURLWithPath: text)]
+        }
+        guard let target = OpenTarget.resolve(urls) else {
+            error.pointee = "Select a folder to open in Oxys." as NSString
+            return
+        }
+        Self.dispatch(Self.router.receiveExternalOpen(target))
+    }
 
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Self.confirmQuit?() ?? .terminateNow
@@ -886,13 +936,36 @@ final class AppModel {
         UserDefaults.standard.set(on, forKey: "showFilmStrip")
     }
 
+    var ensureMainWindow: (() -> Void)?
+
     func open(_ url: URL) {
+        openFolder(url, forcedMode: nil, focusing: [])
+    }
+
+    /// Opens a folder or photo target received from Finder, Services, or drag-and-drop.
+    func open(_ target: OpenTarget) {
+        ensureMainWindow?()
+        NSApp.activate()
+        if target.isPhotoLaunch {
+            if folder.content == .photos,
+               folder.folder?.resolvingSymlinksInPath().standardizedFileURL == target.folder.resolvingSymlinksInPath().standardizedFileURL,
+               folder.focus(names: target.focusedNames) {
+                commands.mode = .grid
+                return
+            }
+            openFolder(target.folder, forcedMode: .grid, focusing: target.focusedNames)
+        } else {
+            openFolder(target.folder, forcedMode: nil, focusing: [])
+        }
+    }
+
+    private func openFolder(_ url: URL, forcedMode: ViewMode?, focusing focusedNames: [String]) {
         saveSession()
         let session = sessions?.load(for: url)
         // Compare needs a live pair, so a session never reopens in it; a folder with no session starts in Grid.
-        commands.mode = session.flatMap { ViewMode(rawValue: $0.mode) }.flatMap { $0 == .compare ? nil : $0 } ?? .grid
+        commands.mode = forcedMode ?? session.flatMap { ViewMode(rawValue: $0.mode) }.flatMap { $0 == .compare ? nil : $0 } ?? .grid
         grid.noteOpening()
-        folder.open(url, restoring: session)
+        folder.open(url, restoring: session, focusing: focusedNames)
         sessions?.setLastFolder(FolderIdentity(url))
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         recentFolders = NSDocumentController.shared.recentDocumentURLs
@@ -950,11 +1023,10 @@ final class AppModel {
         }
     }
 
-    /// Accepts the first dropped folder; anything else is ignored.
+    /// Accepts dropped folders or supported photo files; anything else is ignored.
     func handleDrop(_ urls: [URL]) -> Bool {
-        guard let url = urls.first(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true })
-        else { return false }
-        open(url)
+        guard let target = OpenTarget.resolve(urls) else { return false }
+        open(target)
         return true
     }
 
@@ -1002,7 +1074,11 @@ final class AppModel {
     }
 
     private func startSessionResume() {
-        guard let sessions else { return }
+        AppDelegate.onOpenTarget = { [unowned self] target in open(target) }
+        guard let sessions else {
+            AppDelegate.attachModel(shouldResumeSession: false)
+            return
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [unowned self] _ in
             MainActor.assumeIsolated { saveSession() }
         }
@@ -1011,7 +1087,11 @@ final class AppModel {
         let defaults = UserDefaults.standard
         let quitCleanly = !defaults.bool(forKey: Self.runningKey)
         defaults.set(true, forKey: Self.runningKey)
-        if DevHooks.environment["OXYS_OPEN"] == nil, Self.reopensLastFolder, quitCleanly, let last = sessions.lastFolder { open(last) }
+        AppDelegate.onResumeSession = { [unowned self] in
+            if let last = sessions.lastFolder { open(last) }
+        }
+        let shouldResume = DevHooks.environment["OXYS_OPEN"] == nil && Self.reopensLastFolder && quitCleanly && sessions.lastFolder != nil
+        AppDelegate.attachModel(shouldResumeSession: shouldResume)
     }
 
     func clearRecents() {
