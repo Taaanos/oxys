@@ -81,11 +81,15 @@ struct FolderView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: folder.banner != nil)
         .toolbar(id: "oxys.main") { ToolbarItems(model: model) }
         .toolbarVisibility(model.toolbarVisible ? .visible : .hidden, for: .windowToolbar)
-        .background(WindowToolbarCollapser(hidden: !model.toolbarVisible, folderURL: folder.folder))
+        .background(WindowToolbarCollapser(hidden: !model.toolbarVisible, folderURL: folder.folder,
+                                           onWindow: { model.attachMainWindow($0) }))
         .navigationTitle(folder.folder?.lastPathComponent ?? "Oxys")
         .navigationSubtitle(Self.subtitle(folder, reloadKey: model.commands.keyText("file.reload")))
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in model.handleDrop(urls) }
-        .onAppear { model.ensureMainWindow = { openWindow(id: "main") } }
+        .onAppear {
+            model.ensureMainWindow = { openWindow(id: "main") }
+            model.commands.mainWindowOpen = true
+        }
     }
 
     static func subtitle(_ folder: FolderModel, reloadKey: String) -> String {
@@ -246,10 +250,25 @@ private struct WriteBanner: View {
 private struct WindowToolbarCollapser: NSViewRepresentable {
     let hidden: Bool
     let folderURL: URL?
+    let onWindow: @MainActor (NSWindow) -> Void
 
-    func makeNSView(context: Context) -> NSView { NSView() }
+    final class HostView: NSView {
+        var onWindow: (@MainActor (NSWindow) -> Void)?
 
-    func updateNSView(_ view: NSView, context: Context) {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { onWindow?(window) }
+        }
+    }
+
+    func makeNSView(context: Context) -> HostView {
+        let view = HostView()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ view: HostView, context: Context) {
+        view.onWindow = onWindow
         let hidden = hidden
         let folderURL = folderURL
         DispatchQueue.main.async { [weak view] in

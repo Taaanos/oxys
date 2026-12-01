@@ -617,3 +617,29 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(CommandTable.standard["view.burstGrouping"]?.kind == .toggle)
     #expect(CommandTable.standard["cull.rejectBurstRest"]?.shiftAdvances == false)
 }
+
+@Test func windowClosedDisablesWindowScopedCommands() {
+    let table = CommandTable.standard
+    let expectedWithoutWindow: Set<CommandID> = ["file.open", "file.saveDecisions", "file.extractCancel"]
+
+    for mode in ViewMode.allCases {
+        let withPhotos = CommandContext(mode: mode, hasPhotos: true, hasWindow: false)
+        let enabledWithPhotos = Set(table.commands.filter { $0.isEnabled(in: withPhotos) }.map(\.id))
+        #expect(enabledWithPhotos == expectedWithoutWindow, "mode=\(mode)")
+
+        let withoutPhotos = CommandContext(mode: mode, hasPhotos: false, hasWindow: false)
+        let enabledWithoutPhotos = Set(table.commands.filter { $0.isEnabled(in: withoutPhotos) }.map(\.id))
+        #expect(enabledWithoutPhotos == ["file.open", "file.extractCancel"], "mode=\(mode)")
+    }
+
+    // With the window open, window-scoped commands follow mode and photo requirements as usual.
+    let openLoupe = CommandContext(mode: .loupe, hasPhotos: true, hasWindow: true)
+    #expect(table["nav.next"]!.isEnabled(in: openLoupe))
+    #expect(table["cull.reject"]!.isEnabled(in: openLoupe))
+    #expect(table["edit.undo"]!.isEnabled(in: openLoupe))
+    #expect(table["filter.bar"]!.isEnabled(in: openLoupe))
+    #expect(table["view.fullscreen"]!.isEnabled(in: openLoupe))
+    #expect(table["help.cheatsheet"]!.isEnabled(in: openLoupe))
+    #expect(table["file.reload"]!.isEnabled(in: openLoupe))
+    #expect(!table["file.reload"]!.isEnabled(in: CommandContext(mode: .loupe, hasPhotos: false, hasWindow: true)))
+}

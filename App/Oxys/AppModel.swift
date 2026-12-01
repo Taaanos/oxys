@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var confirmQuit: (() -> NSApplication.TerminateReply)?
     @MainActor static var onOpenTarget: ((OpenTarget) -> Void)?
     @MainActor static var onResumeSession: (() -> Void)?
+    @MainActor static var onReopenMainWindow: (() -> Void)?
+    @MainActor static var isMainWindowMiniaturized: (() -> Bool)?
 
     @MainActor private static var router = LaunchOpenRouter()
     @MainActor private static var shouldResumeSession = false
@@ -60,6 +62,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         Self.dispatch(Self.router.receiveExternalOpen(target))
+    }
+
+    @MainActor func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag else { return true }
+        if Self.isMainWindowMiniaturized?() == true { return true }
+        Self.onReopenMainWindow?()
+        return false
     }
 
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -478,6 +491,8 @@ final class AppModel {
             Task { _ = await saveDecisionsElsewhere() }
         }
         AppDelegate.confirmQuit = { [unowned self] in confirmQuit() }
+        AppDelegate.onReopenMainWindow = { [unowned self] in openMainWindow() }
+        AppDelegate.isMainWindowMiniaturized = { [unowned self] in mainWindow?.isMiniaturized == true }
         // Settings (M-22): the sidecar naming style applies at once. Existing sidecars are never renamed (M-22/Q1).
         folder.sidecarNaming = Self.configuredNaming
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
@@ -937,8 +952,54 @@ final class AppModel {
     }
 
     var ensureMainWindow: (() -> Void)?
+    @ObservationIgnored private weak var mainWindow: NSWindow?
+    @ObservationIgnored private var mainWindowObservers: [Any] = []
+
+    func openMainWindow() {
+        ensureMainWindow?()
+        NSApp.activate()
+    }
+
+    func attachMainWindow(_ window: NSWindow) {
+        if mainWindow === window {
+            commands.mainWindowOpen = true
+            return
+        }
+        let center = NotificationCenter.default
+        for observer in mainWindowObservers {
+            center.removeObserver(observer)
+        }
+        mainWindowObservers.removeAll()
+        mainWindow = window
+        commands.mainWindowOpen = true
+        mainWindowObservers.append(
+            center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.mainWindowWillClose() }
+            }
+        )
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+            mainWindowObservers.append(
+                center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.commands.mainWindowOpen = true }
+                }
+            )
+        }
+    }
+
+    private func mainWindowWillClose() {
+        commands.mainWindowOpen = false
+        commands.cancelHeldKeys()
+        modalOverlay = .none
+        if commands.mode == .compare {
+            compare.end()
+            commands.mode = .loupe
+        }
+        folder.flushSidecarWrites()
+        saveSession()
+    }
 
     func open(_ url: URL) {
+        ensureMainWindow?()
         openFolder(url, forcedMode: nil, focusing: [])
     }
 

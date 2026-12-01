@@ -439,3 +439,43 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
         }
     }
 }
+
+// MARK: - Suite 5: Command Enablement Property Tests
+
+@Suite struct CommandEnablementPropertyTests {
+    @Test(arguments: [UInt64(0xE301), 0xE302, 0xE303, 0xE304, 0xE305, 0xE306])
+    func enablementMatchesWindowModeAndPhotoRequirements(seed: UInt64) {
+        var rng = SeededRNG(seed: seed)
+        let modePool: [Set<ViewMode>] = [[], [.grid], [.loupe], [.compare], [.grid, .loupe], [.loupe, .compare]]
+        let reqPool: [Requirements] = [[], [.photos]]
+        var commands = CommandTable.standard.commands
+        for i in 0..<40 {
+            commands.append(Command(
+                CommandID(rawValue: "synth.\(i)"),
+                "Synth \(i)",
+                menu: nil,
+                modes: rng.pick(modePool),
+                requires: rng.pick(reqPool),
+                requiresWindow: rng.bool()
+            ))
+        }
+
+        for trial in 0..<300 {
+            let cmd = rng.pick(commands)
+            let ctx = CommandContext(
+                mode: rng.pick(ViewMode.allCases),
+                hasPhotos: rng.bool(),
+                hasWindow: rng.bool()
+            )
+            let actual = cmd.isEnabled(in: ctx)
+            if cmd.requiresWindow && !ctx.hasWindow {
+                #expect(!actual, "seed=\(hex(seed)) trial=\(trial) cmd=\(cmd.id.rawValue): enabled without window")
+            }
+            let expected = (!cmd.requiresWindow || ctx.hasWindow)
+                && (cmd.modes.isEmpty || cmd.modes.contains(ctx.mode))
+                && (!cmd.requires.contains(.photos) || ctx.hasPhotos)
+            #expect(actual == expected,
+                    "seed=\(hex(seed)) trial=\(trial) cmd=\(cmd.id.rawValue): expected \(expected) got \(actual)")
+        }
+    }
+}

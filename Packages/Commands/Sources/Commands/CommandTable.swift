@@ -77,13 +77,13 @@ public struct CommandTable: Sendable {
     }
 
     public static let standard = CommandTable([
-        Command("file.open", "Open Folder…", menu: .init(.file), symbol: "folder",
+        Command("file.open", "Open Folder…", menu: .init(.file), requiresWindow: false, symbol: "folder",
                 keys: [Shortcut(.position(.o), [.command])]),
         // The "3 new files, reload" banner's action (M-10).
         Command("file.reload", "Reload Folder", menu: .init(.file), requires: .photos,
                 keys: [Shortcut(.position(.r), [.command, .option])]),
         // Decisions that could not be written next to the photos go to another folder (M-11).
-        Command("file.saveDecisions", "Save Decisions To…", menu: .init(.file), requires: .photos,
+        Command("file.saveDecisions", "Save Decisions To…", menu: .init(.file), requires: .photos, requiresWindow: false,
                 keys: [Shortcut(.position(.s), [.command, .shift])]),
 
         // Undo and redo (M-09). The titles in the menu gain the action's name ("Undo Set Rating").
@@ -366,7 +366,7 @@ public struct CommandTable: Sendable {
         // and runs in the background; `⌘.` cancels it or closes its summary.
         Command("file.extract", "Export…", menu: .init(.photo, group: 4), requires: .photos,
                 symbol: "square.and.arrow.down", keys: [Shortcut(.position(.e), [.command, .shift])]),
-        Command("file.extractCancel", "Cancel Export", menu: .init(.photo, group: 5),
+        Command("file.extractCancel", "Cancel Export", menu: .init(.photo, group: 5), requiresWindow: false,
                 keys: [Shortcut(.position(.period), [.command])]),
 
         // The command bar (M-23): `⌘K` (and `?` alias) in every mode. Lists the mode's shortcuts and runs any enabled command.

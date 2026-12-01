@@ -53,10 +53,12 @@ public struct Requirements: OptionSet, Sendable {
 public struct CommandContext: Sendable, Equatable {
     public var mode: ViewMode
     public var hasPhotos: Bool
+    public var hasWindow: Bool
 
-    public init(mode: ViewMode, hasPhotos: Bool) {
+    public init(mode: ViewMode, hasPhotos: Bool, hasWindow: Bool = true) {
         self.mode = mode
         self.hasPhotos = hasPhotos
+        self.hasWindow = hasWindow
     }
 }
 
@@ -81,6 +83,7 @@ public struct Command: Sendable, Identifiable, Equatable {
     /// Empty means every mode. Applies to the command's keys too.
     public var modes: Set<ViewMode>
     public var requires: Requirements
+    public var requiresWindow: Bool
     public var kind: CommandKind
     /// The bundled Default preset's keys for this command. The first one is shown in the menu.
     public var defaultKeys: [Shortcut]
@@ -93,13 +96,14 @@ public struct Command: Sendable, Identifiable, Equatable {
     public var shiftAdvances: Bool { kind == .action(.shiftAdvancing) }
 
     public init(_ id: CommandID, _ title: String, menu: MenuPlacement?, modes: Set<ViewMode> = [],
-                requires: Requirements = [], kind: CommandKind = .action,
+                requires: Requirements = [], requiresWindow: Bool = true, kind: CommandKind = .action,
                 symbol: String? = nil, keys: [Shortcut] = []) {
         self.id = id
         self.title = title
         self.menu = menu
         self.modes = modes
         self.requires = requires
+        self.requiresWindow = requiresWindow
         self.kind = kind
         self.defaultKeys = keys
         self.symbol = symbol
@@ -115,7 +119,9 @@ public struct Command: Sendable, Identifiable, Equatable {
     }
 
     public func isEnabled(in context: CommandContext) -> Bool {
-        (modes.isEmpty || modes.contains(context.mode)) && (!requires.contains(.photos) || context.hasPhotos)
+        (!requiresWindow || context.hasWindow)
+            && (modes.isEmpty || modes.contains(context.mode))
+            && (!requires.contains(.photos) || context.hasPhotos)
     }
 
     /// The binding for a shortcut, plus its `⇧` twin when the command has one. A character key cannot carry

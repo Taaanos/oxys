@@ -18,6 +18,8 @@ final class CommandCenter {
     /// What was wrong with the user's keymap file, if anything.
     private(set) var keymapProblems: [String]
     var mode: ViewMode = .loupe
+    /// Whether the main window is currently open (used to disable window-scoped menus after closing the window).
+    var mainWindowOpen = true
     /// Offered every bare or `⌥` key first (M-18): code, shift, option. True when the inspector used the key.
     @ObservationIgnored var inspectorKey: (UInt16, Bool, Bool) -> Bool = { _, _, _ in false }
     /// Called for every key-down the window gets, held keys included (the film strip, V-20, waits for keys to stop).
@@ -82,7 +84,7 @@ final class CommandCenter {
 
     // MARK: menu bar
 
-    var context: CommandContext { CommandContext(mode: mode, hasPhotos: folder.content == .photos) }
+    var context: CommandContext { CommandContext(mode: mode, hasPhotos: folder.content == .photos, hasWindow: mainWindowOpen) }
 
     func isEnabled(_ command: Command) -> Bool {
         handlers[command.id] != nil && command.isEnabled(in: context) && (availability[command.id]?() ?? true)
@@ -262,7 +264,7 @@ final class CommandCenter {
         }
     }
 
-    private func cancelHeldKeys() {
+    func cancelHeldKeys() {
         apply(router.cancelAll(at: ProcessInfo.processInfo.systemUptime))
     }
 
