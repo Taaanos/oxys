@@ -55,28 +55,20 @@ final class EditorStore {
     /// `completion` runs on the main actor with an error text, or nil when the editor accepted the files.
     func open(_ urls: [URL], in editor: ExternalEditor, completion: @escaping @MainActor (String?) -> Void) {
         guard let app = appURL(for: editor) else { completion("\(editor.name) isn’t installed"); return }
-        if editor.launch == .arguments, let executable = Bundle(url: app)?.executableURL {
-            // The files are plain path arguments, as on the app's command line. Nothing waits on the process.
-            let process = Process()
-            process.executableURL = executable
-            process.arguments = urls.map(\.path)
-            // Launch Services would apply the bundle's `LSEnvironment` (RawTherapee keeps its GTK paths there and
-            // aborts without them); starting the executable ourselves has to do the same.
-            if let extra = Bundle(url: app)?.infoDictionary?["LSEnvironment"] as? [String: String] {
-                process.environment = ProcessInfo.processInfo.environment.merging(extra) { _, bundle in bundle }
-            }
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            do {
-                try process.run()
-                completion(nil)
-            } catch {
-                completion("\(editor.name) couldn’t open the files: \(error.localizedDescription)")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        if editor.launch == .arguments {
+            // Pass plain file paths as CLI arguments through Launch Services so the editor runs under its own
+            // TCC identity (avoiding App Management prompts from spawning a child Process) and gets `LSEnvironment`.
+            // `createsNewApplicationInstance` ensures `arguments` are not ignored when the editor is already running.
+            configuration.arguments = urls.map(\.path)
+            configuration.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
+                let text = error.map { "\(editor.name) couldn’t open the files: \($0.localizedDescription)" }
+                Task { @MainActor in completion(text) }
             }
             return
         }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
         NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: configuration) { _, error in
             let text = error.map { "\(editor.name) couldn’t open the files: \($0.localizedDescription)" }
             Task { @MainActor in completion(text) }

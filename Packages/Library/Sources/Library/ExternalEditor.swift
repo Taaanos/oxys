@@ -16,8 +16,9 @@ public struct ExternalEditor: Sendable, Codable, Hashable, Identifiable {
     public enum Launch: String, Sendable, Codable, Hashable {
         /// Launch Services opens the files with the app (`NSWorkspace.open`).
         case workspace
-        /// The app's own executable is started with the file paths as arguments. ART and RawTherapee are GTK
-        /// apps: through Launch Services they get `file://` URIs and read them as a relative folder.
+        /// Launched through Launch Services (`NSWorkspace.openApplication`) with the file paths as CLI arguments.
+        /// ART and RawTherapee are GTK apps: `NSWorkspace.open(_:withApplicationAt:)` sends `file://` URIs that they
+        /// misread as a relative folder.
         case arguments
     }
 
