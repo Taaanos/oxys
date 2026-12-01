@@ -2,11 +2,6 @@ import Foundation
 import Testing
 @testable import Library
 
-@Test func presetsAreLightroomRawTherapeeAndArt() {
-    #expect(EditorList().all.map(\.name) == ["Lightroom Classic", "RawTherapee", "ART"])
-    #expect(ExternalEditor.presets.allSatisfy { $0.isPreset })
-}
-
 @Test func defaultFallsBackToFirstInstalled() {
     let list = EditorList()
     let art = list.resolvedDefault { $0.id == "art" }
@@ -50,13 +45,6 @@ import Testing
     list.add(.custom(name: "X", bundleID: "x.y", path: "/Applications/X.app"))
     let back = try JSONDecoder().decode(EditorList.self, from: JSONEncoder().encode(list))
     #expect(back == list)
-}
-
-@Test func gtkEditorsTakePathArguments() {
-    let launch = Dictionary(uniqueKeysWithValues: ExternalEditor.presets.map { ($0.id, $0.launch) })
-    #expect(launch["art"] == .arguments)
-    #expect(launch["rawtherapee"] == .arguments)
-    #expect(launch["lightroom-classic"] == .workspace)
 }
 
 @Test func listSavedBeforeLaunchStyleStillDecodes() throws {

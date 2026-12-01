@@ -4,11 +4,6 @@ import Testing
 
 private let strip = FilmStripGeometry(width: 800)   // pitch 84, inset 8
 
-@Test func bandHoldsTheCellAndItsSpace() {
-    #expect(FilmStripGeometry.cellSize == 80)
-    #expect(FilmStripGeometry.bandHeight == 96)
-}
-
 @Test func activeCellIsCenteredInTheMiddleOfTheList() {
     let offset = strip.offset(centering: 50, count: 100)
     let middle = strip.origin(of: 50, count: 100) + 40

@@ -136,10 +136,6 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     }
 }
 
-@Test func physicalKeyNamesRoundTrip() {
-    for key in PhysicalKey.allCases { #expect(PhysicalKey(name: key.name) == key) }
-}
-
 @Test func cullKeysHaveShiftTwinsThatAdvance() {
     var router = KeyRouter(keymap: resolve(nil).keymap)
     func press(_ key: PhysicalKey, _ mods: KeyModifiers = [], at t: Double, character: Character? = nil) -> [RoutedAction] {

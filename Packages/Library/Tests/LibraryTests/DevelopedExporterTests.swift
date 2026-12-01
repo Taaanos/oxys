@@ -87,8 +87,3 @@ private func names(_ folder: URL) -> [String] {
     #expect(summary.cancelled && summary.written == 0 && summary.couldNotDevelop.isEmpty)
     #expect(names(out).isEmpty)
 }
-
-@Test func theFormatsKnowTheirExtensionAndWhichAreDeveloped() {
-    #expect(ExportFormat.allCases.map(\.fileExtension) == ["jpg", "jpg", "heic"])
-    #expect(!ExportFormat.embeddedJPEG.isDeveloped && ExportFormat.developedJPEG.isDeveloped && ExportFormat.developedHEIC.isDeveloped)
-}

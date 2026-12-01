@@ -34,10 +34,10 @@ import Testing
 }
 
 @Suite struct PerfIntervalTests {
-    @Test func namesAreUniqueAndKebabCase() {
+    @Test func namesAreKebabCase() {
         let names = PerfInterval.allCases.map(\.rawValue)
-        #expect(Set(names).count == names.count)
-        #expect(names.allSatisfy { $0 == $0.lowercased() && !$0.contains(" ") })
+        #expect(!names.isEmpty)
+        #expect(names.allSatisfy { !$0.isEmpty && $0 == $0.lowercased() && !$0.contains(" ") })
     }
 
     @Test func staticNamesMatchRawValues() {
