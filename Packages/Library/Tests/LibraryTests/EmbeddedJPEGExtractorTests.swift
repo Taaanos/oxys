@@ -21,13 +21,23 @@ private func jpeg(width: Int, height: Int, exifOrientation: UInt16? = nil) -> Da
     return d
 }
 
-/// A TIFF-based "RAW": IFD0 holds the orientation, IFD1 points at `preview`.
-private func fakeRaw(orientation: UInt16, preview: Data) -> Data {
+/// A TIFF-based "RAW": IFD0 holds the orientation (and optional 3-char ASCII Make), IFD1 points at `preview`.
+private func fakeRaw(orientation: UInt16, make: String? = nil, preview: Data) -> Data {
     var d = Data("II".utf8) + Data([42, 0, 8, 0, 0, 0])
-    // IFD0 at 8: one entry (orientation), next-IFD = 8 + 2 + 12 + 4 = 26.
-    d += le16(1) + le16(0x0112) + le16(3) + le32(1) + le16(orientation) + Data([0, 0]) + le32(26)
-    // IFD1 at 26: two entries, then the blob at 26 + 2 + 24 + 4 = 56.
-    d += le16(2) + le16(0x0201) + le16(4) + le32(1) + le32(56) + le16(0x0202) + le16(4) + le32(1) + le32(UInt32(preview.count)) + le32(0)
+    let ifd1Offset: UInt32
+    if let make {
+        let makeBytes = Array(make.utf8.prefix(3)) + Array(repeating: UInt8(0), count: max(1, 4 - min(make.utf8.count, 3)))
+        ifd1Offset = 38 // 8 + 2 + 24 + 4
+        d += le16(2)
+        d += le16(0x010F) + le16(2) + le32(4) + Data(makeBytes.prefix(4))
+        d += le16(0x0112) + le16(3) + le32(1) + le16(orientation) + Data([0, 0])
+        d += le32(ifd1Offset)
+    } else {
+        ifd1Offset = 26 // 8 + 2 + 12 + 4
+        d += le16(1) + le16(0x0112) + le16(3) + le32(1) + le16(orientation) + Data([0, 0]) + le32(ifd1Offset)
+    }
+    let previewOffset = ifd1Offset + 30 // 2 + 24 + 4
+    d += le16(2) + le16(0x0201) + le16(4) + le32(1) + le32(previewOffset) + le16(0x0202) + le16(4) + le32(1) + le32(UInt32(preview.count)) + le32(0)
     d += preview
     return d
 }
@@ -70,14 +80,16 @@ private func scratch() throws -> URL {
     let dir = try scratch(); defer { try? FileManager.default.removeItem(at: dir) }
     let preview = jpeg(width: 160, height: 120, exifOrientation: 8)
     let source = dir.appendingPathComponent("A.ARW")
-    try fakeRaw(orientation: 6, preview: preview).write(to: source)
+    try fakeRaw(orientation: 6, make: "CAM", preview: preview).write(to: source)
     let out = try scratch(); defer { try? FileManager.default.removeItem(at: out) }
 
     let result = try EmbeddedJPEGExtractor.extract(source, into: out)
     #expect(result.exifAdded)
     let data = try Data(contentsOf: result.output)
     #expect(try #require(JPEGHeader.parse(ByteReader(data: data), at: 0)).exifOrientation == .left)
-    #expect(try #require(JPEGSegments.list(data)).filter(\.isExif).count == 1)
+    let exifSegments = try #require(JPEGSegments.list(data)).filter(\.isExif)
+    #expect(exifSegments.count == 1)
+    #expect(data[exifSegments[0].range].range(of: Data("CAM\0".utf8)) != nil)
 }
 
 @Test func theFilesDatesPermissionsAndExtendedAttributesGoAlong() throws {
@@ -242,10 +254,28 @@ private func scratch() throws -> URL {
 
 @Test func theRunnerRemembersThatThePrivateFieldsWereRemoved() throws {
     let dir = try scratch(); defer { try? FileManager.default.removeItem(at: dir) }
-    let source = dir.appendingPathComponent("A.ARW")
+    let source = dir.appendingPathComponent("A.ARW"), sidecar = dir.appendingPathComponent("A.xmp")
     try fakeRaw(orientation: 1, preview: jpeg(width: 160, height: 120)).write(to: source)
-    let out = try scratch(); defer { try? FileManager.default.removeItem(at: out) }
-    #expect(EmbeddedJPEGExtractor.run([source], into: out, removePrivate: true).removedPrivate)
-    #expect(!EmbeddedJPEGExtractor.run([source], into: out).removedPrivate)
+    let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:exif=\"http://ns.adobe.com/exif/1.0/\" xmlns:aux=\"http://ns.adobe.com/exif/1.0/aux/\" xmp:Rating=\"4\" exif:GPSLatitude=\"47,49.3N\" aux:SerialNumber=\"BODY999\"/></rdf:RDF></x:xmpmeta>"
+    try Data(packet.utf8).write(to: sidecar)
+
+    let outStripped = try scratch(); defer { try? FileManager.default.removeItem(at: outStripped) }
+    let outKept = try scratch(); defer { try? FileManager.default.removeItem(at: outKept) }
+
+    let stripped = EmbeddedJPEGExtractor.run([source], into: outStripped, sidecars: [source: sidecar], removePrivate: true)
+    let kept = EmbeddedJPEGExtractor.run([source], into: outKept, sidecars: [source: sidecar])
+    #expect(stripped.removedPrivate)
+    #expect(!kept.removedPrivate)
+
+    let strippedData = try Data(contentsOf: outStripped.appendingPathComponent("A.jpg"))
+    let strippedSeg = try #require(JPEGSegments.list(strippedData)?.first { $0.isXMP })
+    let strippedText = String(decoding: strippedData[strippedSeg.range], as: UTF8.self)
+    #expect(strippedText.contains("Rating"))
+    #expect(!strippedText.contains("47,49") && !strippedText.contains("BODY999"))
+
+    let keptData = try Data(contentsOf: outKept.appendingPathComponent("A.jpg"))
+    let keptSeg = try #require(JPEGSegments.list(keptData)?.first { $0.isXMP })
+    let keptText = String(decoding: keptData[keptSeg.range], as: UTF8.self)
+    #expect(keptText.contains("47,49.3N") && keptText.contains("BODY999"))
 }
 

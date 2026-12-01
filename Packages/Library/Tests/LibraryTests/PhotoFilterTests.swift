@@ -44,19 +44,29 @@ import Testing
     }
 
     @Test func criteriaCombine() {
+        let photos = sample + [
+            photo("RedRejected.ARW", rating: -1, label: .red, at: 5),
+            photo("RedUnrated.ARW", rating: 0, label: .red, at: 6),
+        ]
         var f = PhotoFilter()
         f.setMinimumStars(1)
         f.labels = [.red]
         f.rejects = .hideRejected
-        #expect(f.apply(to: sample).map(\.name) == ["IMG_1.ARW", "Other.ARW"])
+        #expect(f.apply(to: photos).map(\.name) == ["IMG_1.ARW", "Other.ARW"])
+
+        f.stars = []
+        #expect(f.apply(to: photos).map(\.name) == ["IMG_1.ARW", "Other.ARW", "RedUnrated.ARW"])
     }
 
     @Test func searchIgnoresCaseAndDiacritics() {
+        let photos = sample + [photo("Café_1.ARW", at: 5)]
         var f = PhotoFilter()
         f.search = "img_1"
-        #expect(f.apply(to: sample).map(\.name) == ["IMG_1.ARW", "IMG_10.ARW"])
+        #expect(f.apply(to: photos).map(\.name) == ["IMG_1.ARW", "IMG_10.ARW"])
+        f.search = "cafe"
+        #expect(f.apply(to: photos).map(\.name) == ["Café_1.ARW"])
         f.search = "  "
-        #expect(f.apply(to: sample).count == 4)
+        #expect(f.apply(to: photos).count == 5)
     }
 
     @Test func turningItOffKeepsSettings() {
@@ -70,11 +80,13 @@ import Testing
     }
 
     @Test func sortsByNameNumericallyAndDescending() {
+        let shuffled = [sample[3], sample[2], sample[0], sample[1]]
         var f = PhotoFilter()
         f.sortKey = .filename
-        #expect(f.apply(to: sample).map(\.name) == ["IMG_1.ARW", "IMG_2.ARW", "IMG_10.ARW", "Other.ARW"])
+        #expect(f.apply(to: shuffled).map(\.name) == ["IMG_1.ARW", "IMG_2.ARW", "IMG_10.ARW", "Other.ARW"])
         f.ascending = false
-        #expect(f.apply(to: sample).map(\.name) == ["Other.ARW", "IMG_10.ARW", "IMG_2.ARW", "IMG_1.ARW"])
+        #expect(f.apply(to: shuffled).map(\.name) == ["Other.ARW", "IMG_10.ARW", "IMG_2.ARW", "IMG_1.ARW"])
+        // Default capture-time sort reverses an already capture-time-ordered list when ascending is false.
         f = PhotoFilter()
         f.ascending = false
         #expect(f.apply(to: sample).map(\.name) == ["Other.ARW", "IMG_10.ARW", "IMG_2.ARW", "IMG_1.ARW"])

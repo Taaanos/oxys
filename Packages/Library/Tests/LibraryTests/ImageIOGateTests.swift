@@ -76,11 +76,19 @@ import Testing
             }
         }
         waitFor(started)
-        let waiter = Task.detached { await gate.run { "ran" } }
-        // Give the waiter time to queue behind the holder; it cannot finish before the holder lets go.
+        let waiterEntered = Mutex(false)
+        let waiter = Task.detached {
+            await gate.run {
+                waiterEntered.withLock { $0 = true }
+                return "ran"
+            }
+        }
+        // Give the waiter time to queue behind the holder; it cannot enter before the holder lets go.
         try? await Task.sleep(for: .milliseconds(50))
+        #expect(!waiterEntered.withLock { $0 })
         release.signal()
         #expect(await waiter.value == "ran")
+        #expect(waiterEntered.withLock { $0 })
         await holder.value
     }
 
@@ -91,8 +99,14 @@ import Testing
     }
 
     @Test func onlyFormatsReadByRawCameraAreGated() {
-        for format in PhotoFormat.allCases {
-            #expect(format.readsThroughRawCamera == (format != .jpeg && format != .heic), "\(format)")
+        let ungated: [PhotoFormat] = [.jpeg, .heic]
+        let gated: [PhotoFormat] = [.arw, .cr2, .cr3, .nef, .raf, .dng, .orf, .rw2, .pef, .tiff]
+        #expect(Set(ungated + gated) == Set(PhotoFormat.allCases))
+        for format in ungated {
+            #expect(!format.readsThroughRawCamera, "\(format)")
+        }
+        for format in gated {
+            #expect(format.readsThroughRawCamera, "\(format)")
         }
     }
 }

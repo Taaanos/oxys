@@ -797,7 +797,7 @@ private struct FolderModelOracle {
             #expect(visible.lowerBound >= 0 && visible.upperBound <= count,
                     "seed=\(hex(seed)) step=\(step): visibleRange \(visible) out of 0..<\(count)")
 
-            if viewH > 0 {
+            if viewH > 0, count > 0 {
                 for i in 0..<count {
                     let f = grid.frame(of: i)
                     let intersects = f.maxY > offset && f.minY < offset + viewH
@@ -805,22 +805,34 @@ private struct FolderModelOracle {
                         #expect(visible.contains(i),
                                 "seed=\(hex(seed)) step=\(step): visible cell \(i) (y=\(f.minY)..<\(f.maxY)) missing from visibleRange \(visible) for span \(offset)..<\(offset + viewH)")
                     }
+                    let row = i / grid.columns
+                    let rowTop = grid.rowOrigin(of: i)
+                    if rowTop + grid.rowPitch <= offset || (row > 0 && rowTop > offset + viewH) {
+                        #expect(!visible.contains(i),
+                                "seed=\(hex(seed)) step=\(step): off-screen cell \(i) (rowTop=\(rowTop)) unexpectedly in visibleRange \(visible) for span \(offset)..<\(offset + viewH)")
+                    }
                 }
+            } else {
+                #expect(visible.isEmpty, "seed=\(hex(seed)) step=\(step): expected empty visibleRange, got \(visible)")
             }
 
-            // Arrow moves stay strictly in bounds and move in the expected direction.
+            // Arrow moves stay strictly in bounds and match the exact expected target index.
             if count > 0 {
                 let idx = rng.int(in: 0...(count - 1))
+                let lastRow = (count - 1) / grid.columns
                 for move in [GridGeometry.Move.left, .right, .up, .down] {
                     let next = grid.moved(from: idx, move, count: count)
-                    #expect((0..<count).contains(next),
-                            "seed=\(hex(seed)) step=\(step): moved(\(idx), \(move)) -> \(next) out of 0..<\(count)")
-                    switch move {
-                    case .left: #expect(next <= idx)
-                    case .right: #expect(next >= idx)
-                    case .up: #expect(next <= idx)
-                    case .down: #expect(next >= idx)
+                    let expected: Int = switch move {
+                    case .left: max(idx - 1, 0)
+                    case .right: min(idx + 1, count - 1)
+                    case .up: idx >= grid.columns ? idx - grid.columns : idx
+                    case .down:
+                        idx + grid.columns < count
+                            ? idx + grid.columns
+                            : (idx / grid.columns < lastRow ? count - 1 : idx)
                     }
+                    #expect(next == expected,
+                            "seed=\(hex(seed)) step=\(step): moved(\(idx), \(move)) -> \(next) != expected \(expected)")
                 }
             }
 
@@ -849,14 +861,16 @@ private struct FolderModelOracle {
             if count > 0 {
                 let target = rng.int(in: 0...(count - 1))
                 let centeredOffset = strip.offset(centering: target, count: count)
-                #expect(centeredOffset >= 0 && centeredOffset <= max(docW - width, 0) + 1e-6,
-                        "seed=\(hex(seed)) step=\(step): centered offset out of clamped bounds")
+                let expectedOffset = min(max(strip.origin(of: target, count: count) + strip.cellSize / 2 - width / 2, 0),
+                                         max(docW - width, 0))
+                #expect(abs(centeredOffset - expectedOffset) < 1e-6,
+                        "seed=\(hex(seed)) step=\(step): centered offset \(centeredOffset) != expected \(expectedOffset)")
 
                 let vis = strip.visibleRange(offset: centeredOffset, count: count)
                 #expect(vis.contains(target),
                         "seed=\(hex(seed)) step=\(step): centered target \(target) not in visibleRange \(vis)")
 
-                // Brute-force cell overlap oracle: every cell intersecting centeredOffset..<(centeredOffset + width) must be in vis.
+                // Brute-force cell overlap oracle: intersecting cells are in vis and strictly non-overlapping cells are excluded.
                 for i in 0..<count {
                     let x0 = strip.origin(of: i, count: count)
                     let x1 = x0 + strip.cellSize
@@ -864,10 +878,18 @@ private struct FolderModelOracle {
                         #expect(vis.contains(i),
                                 "seed=\(hex(seed)) step=\(step): intersecting strip cell \(i) missing from \(vis)")
                     }
+                    if x0 + strip.pitch <= centeredOffset || x0 > centeredOffset + width {
+                        #expect(!vis.contains(i),
+                                "seed=\(hex(seed)) step=\(step): off-screen strip cell \(i) (x0=\(x0)) unexpectedly in \(vis)")
+                    }
                 }
 
-                // Fetch order: unique, strictly in bounds, sorted by non-decreasing distance from target.
+                // Fetch order: non-empty, starts at target, covers all visible cells, unique, in bounds, sorted by distance.
                 let order = strip.order(visible: vis, count: count, center: target)
+                #expect(!order.isEmpty, "seed=\(hex(seed)) step=\(step): filmstrip fetch order unexpectedly empty")
+                #expect(order.first == target, "seed=\(hex(seed)) step=\(step): filmstrip fetch order did not start with target \(target)")
+                #expect(Set(vis).isSubset(of: Set(order)),
+                        "seed=\(hex(seed)) step=\(step): filmstrip fetch order missed visible cells \(vis)")
                 #expect(Set(order).count == order.count)
                 #expect(order.allSatisfy { (0..<count).contains($0) })
                 for pair in zip(order, order.dropFirst()) {
@@ -1093,13 +1115,24 @@ private struct FolderModelOracle {
         #expect(partials.isEmpty, "seed=\(hex(seed)): leaked partial files \(partials)")
 
         // 3. Exact file & summary accounting!
+        #expect(summary.total == sources.count)
         let accounted = summary.written + summary.notRaw.count + summary.withoutEmbeddedJPEG.count
             + summary.couldNotDevelop.count + summary.failed.count
-        if !summary.cancelled {
+        if let limit = cancelAfter {
+            #expect(accounted >= limit,
+                    "seed=\(hex(seed)): cancelled early with accounted=\(accounted) < cancelAfter=\(limit)")
+            if summary.cancelled {
+                #expect(accounted < sources.count)
+            } else {
+                #expect(accounted == sources.count)
+            }
+        } else {
+            #expect(!summary.cancelled, "seed=\(hex(seed)): unexpectedly cancelled without cancelAfter")
             #expect(accounted == sources.count,
                     "seed=\(hex(seed)): accounted=\(accounted) != sources.count=\(sources.count)")
-        } else {
-            #expect(accounted <= sources.count)
+            let expectedWritten = sources.filter { (immutableFailMap[$0] ?? 0) == 0 }.count
+            #expect(summary.written == expectedWritten,
+                    "seed=\(hex(seed)): written=\(summary.written) != expectedWritten=\(expectedWritten)")
         }
         #expect(dstFiles.count == sentinels.count + summary.written,
                 "seed=\(hex(seed)): destination file count \(dstFiles.count) != sentinels(\(sentinels.count)) + written(\(summary.written))")

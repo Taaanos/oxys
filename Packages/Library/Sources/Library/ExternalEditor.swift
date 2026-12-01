@@ -79,8 +79,9 @@ public struct EditorList: Sendable, Codable, Equatable {
     }
 
     public mutating func remove(id: String) {
+        let before = added.count
         added.removeAll { $0.id == id }
-        if defaultID == id { defaultID = nil }
+        if added.count != before, defaultID == id { defaultID = nil }
     }
 
     /// The editor ⌘E uses: the chosen one if it is still listed and installed, else the first installed one in list order.

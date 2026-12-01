@@ -172,24 +172,31 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
     }
 
     @Test func exactFloatingPointBoundaryAtModernEpochStaysGrouped() {
-        // At 2026 epoch (~8.12e8 s since 2001), adding 0.1 and 1.1 can differ by ~1.000000119 s in Double.
+        // At 2026 epoch (~8.12e8 s since 2001), binary64 ULP is ~1.19e-7 s: +0.3 rounds down while +0.6 rounds up,
+        // making t1.timeIntervalSince(t0) strictly > 0.3 s without BurstGrouping's sub-millisecond tolerance.
         let epoch2026 = Date(timeIntervalSinceReferenceDate: 812_548_800.0)
-        let p0 = Photo(url: URL(fileURLWithPath: "/tmp/e0.ARW"), format: .arw, fileSize: 100,
-                       modificationDate: epoch2026, captureTime: epoch2026.addingTimeInterval(0.1))
-        let p1 = Photo(url: URL(fileURLWithPath: "/tmp/e1.ARW"), format: .arw, fileSize: 100,
-                       modificationDate: epoch2026, captureTime: epoch2026.addingTimeInterval(1.1))
-        let p2 = Photo(url: URL(fileURLWithPath: "/tmp/e2.ARW"), format: .arw, fileSize: 100,
-                       modificationDate: epoch2026, captureTime: epoch2026.addingTimeInterval(1.6))
+        let t0 = epoch2026.addingTimeInterval(0.3)
+        let t1 = epoch2026.addingTimeInterval(0.6)
+        let t2 = epoch2026.addingTimeInterval(1.1)
+        let delta01 = t1.timeIntervalSince(t0)
+        #expect(delta01 > 0.3 && delta01 <= 0.3 + 1e-4)
 
-        let members1s = BurstGrouping.members(in: [p0, p1, p2], gapSeconds: 1.0)
-        #expect(members1s[p0.url] == BurstMember(burstID: 0, position: 0, count: 3))
-        #expect(members1s[p1.url] == BurstMember(burstID: 0, position: 1, count: 3))
-        #expect(members1s[p2.url] == BurstMember(burstID: 0, position: 2, count: 3))
+        let p0 = Photo(url: URL(fileURLWithPath: "/tmp/e0.ARW"), format: .arw, fileSize: 100,
+                       modificationDate: epoch2026, captureTime: t0)
+        let p1 = Photo(url: URL(fileURLWithPath: "/tmp/e1.ARW"), format: .arw, fileSize: 100,
+                       modificationDate: epoch2026, captureTime: t1)
+        let p2 = Photo(url: URL(fileURLWithPath: "/tmp/e2.ARW"), format: .arw, fileSize: 100,
+                       modificationDate: epoch2026, captureTime: t2)
+
+        let membersTight = BurstGrouping.members(in: [p0, p1, p2], gapSeconds: 0.3)
+        #expect(membersTight[p0.url] == BurstMember(burstID: 0, position: 0, count: 2))
+        #expect(membersTight[p1.url] == BurstMember(burstID: 0, position: 1, count: 2))
+        #expect(membersTight[p2.url] == nil)
 
         let membersHalf = BurstGrouping.members(in: [p0, p1, p2], gapSeconds: 0.5)
-        #expect(membersHalf[p0.url] == nil)
-        #expect(membersHalf[p1.url] == BurstMember(burstID: 0, position: 0, count: 2))
-        #expect(membersHalf[p2.url] == BurstMember(burstID: 0, position: 1, count: 2))
+        #expect(membersHalf[p0.url] == BurstMember(burstID: 0, position: 0, count: 3))
+        #expect(membersHalf[p1.url] == BurstMember(burstID: 0, position: 1, count: 3))
+        #expect(membersHalf[p2.url] == BurstMember(burstID: 0, position: 2, count: 3))
     }
 
     @Test func compareBurstSteppingNeverLandsOnTheOtherPane() {
@@ -313,6 +320,9 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
     @Test func seededBurstGroupingAndRejectRestSimulationInvariants() {
         let seed: UInt64 = 0xB057_2026_1128
         var rng = SeededRNG(seed: seed)
+        var totalBursts = 0
+        var totalForwardMoves = 0
+        var totalBackwardMoves = 0
 
         for trial in 0..<80 {
             let count = rng.int(in: 2..<40)
@@ -338,7 +348,8 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
             let gap = gaps[rng.int(in: 0..<gaps.count)]
             let members = BurstGrouping.members(in: photos, gapSeconds: gap)
 
-            // Invariant 1: Every returned member belongs to a multi-frame burst with valid positions and non-nil captureTime.
+            // Invariant 1: Every returned member belongs to a multi-frame burst with valid positions and non-nil captureTime,
+            // and every adjacent stamped pair within `gap` shares a burst (maximality/completeness oracle).
             var byBurst: [Int: [Photo]] = [:]
             for photo in photos {
                 if let member = members[photo.url] {
@@ -353,9 +364,29 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
                 #expect(ordered.count >= 2, "seed=\(seed) trial=\(trial) burst=\(burstID)")
                 for i in 1..<ordered.count {
                     let delta = ordered[i].captureTime!.timeIntervalSince(ordered[i - 1].captureTime!)
-                    #expect(delta >= 0 && delta <= gap + 1e-9, "seed=\(seed) trial=\(trial) burst=\(burstID) delta=\(delta)")
+                    #expect(delta >= 0 && delta <= gap + 1e-4, "seed=\(seed) trial=\(trial) burst=\(burstID) delta=\(delta)")
                 }
             }
+            let stamped = photos.filter { $0.captureTime != nil }.sorted(by: Photo.isOrderedBefore)
+            for i in 1..<stamped.count {
+                let prevPhoto = stamped[i - 1]
+                let curPhoto = stamped[i]
+                let delta = curPhoto.captureTime!.timeIntervalSince(prevPhoto.captureTime!)
+                if delta <= gap {
+                    let prevMember = members[prevPhoto.url]
+                    let curMember = members[curPhoto.url]
+                    #expect(prevMember != nil && curMember != nil,
+                            "seed=\(seed) trial=\(trial) adjacent pair with delta=\(delta) <= \(gap) missing from members")
+                    if let prevMember, let curMember {
+                        #expect(curMember.burstID == prevMember.burstID && curMember.position == prevMember.position + 1,
+                                "seed=\(seed) trial=\(trial) adjacent pair not contiguous in same burst")
+                    }
+                } else if delta > gap + 1e-3, let prevMember = members[prevPhoto.url], let curMember = members[curPhoto.url] {
+                    #expect(curMember.burstID != prevMember.burstID,
+                            "seed=\(seed) trial=\(trial) gap delta=\(delta) > \(gap) unexpectedly grouped")
+                }
+            }
+            totalBursts += byBurst.count
 
             // Invariant 2: RejectRest never touches keeper, starred siblings, already-rejected siblings, or photos outside the burst.
             let keeper = photos[rng.int(in: 0..<photos.count)]
@@ -377,23 +408,29 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
                 #expect(res == .empty, "seed=\(seed) trial=\(trial) non-burst produced rejectRest result")
             }
 
-            // Invariant 3: Stepping stays within bounds, is monotonic, lands only on visible multi-frame bursts when moving,
+            // Invariant 3: Stepping stays within bounds, matches the next/previous visible burst start oracle,
             // and avoiding a URL never lands on it.
             let visible = photos.sorted(by: Photo.isOrderedBefore)
             let visibleMarks = BurstGrouping.marks(for: visible, members: members)
+            let burstStarts = visible.indices.filter {
+                visibleMarks[$0]?.isConnected == true && visibleMarks[$0]?.connectsPrevious == false
+            }
             for idx in visible.indices {
                 let next = BurstGrouping.step(in: visible, current: idx, direction: 1, members: members)
                 let prev = BurstGrouping.step(in: visible, current: idx, direction: -1, members: members)
-                #expect(visible.indices.contains(next) && next >= idx, "seed=\(seed) trial=\(trial) forward step")
-                #expect(visible.indices.contains(prev) && prev <= idx, "seed=\(seed) trial=\(trial) backward step")
-                if next != idx {
-                    #expect(visibleMarks[next]?.isConnected == true, "seed=\(seed) trial=\(trial) forward landed on singleton")
-                    #expect(visibleMarks[next]?.connectsPrevious == false, "seed=\(seed) trial=\(trial) forward did not land on burst start")
-                }
-                if prev != idx {
-                    #expect(visibleMarks[prev]?.isConnected == true, "seed=\(seed) trial=\(trial) backward landed on singleton")
-                    #expect(visibleMarks[prev]?.connectsPrevious == false, "seed=\(seed) trial=\(trial) backward did not land on burst start")
-                }
+                let currentRunEnd = visibleMarks[idx].map { mark -> Int in
+                    guard mark.isConnected else { return idx }
+                    var end = idx
+                    while end + 1 < visible.count, visibleMarks[end + 1]?.burstID == mark.burstID { end += 1 }
+                    return end
+                } ?? idx
+                let expectedNext = burstStarts.first { $0 > currentRunEnd } ?? idx
+                let expectedPrev = burstStarts.last { $0 < idx } ?? idx
+                #expect(next == expectedNext, "seed=\(seed) trial=\(trial) forward step \(next) != expected \(expectedNext)")
+                #expect(prev == expectedPrev, "seed=\(seed) trial=\(trial) backward step \(prev) != expected \(expectedPrev)")
+                if next != idx { totalForwardMoves += 1 }
+                if prev != idx { totalBackwardMoves += 1 }
+
                 if visible.count >= 2 {
                     let otherIdx = (idx + 1 + rng.int(in: 0..<(visible.count - 1))) % visible.count
                     let blocked = visible[otherIdx].url
@@ -410,5 +447,8 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
                 }
             }
         }
+
+        #expect(totalBursts > 0, "seed=\(seed) generated zero bursts across all trials")
+        #expect(totalForwardMoves > 0 && totalBackwardMoves > 0, "seed=\(seed) never exercised burst stepping")
     }
 }

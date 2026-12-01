@@ -40,6 +40,7 @@ import Testing
 @Test func presetsCannotBeRemoved() {
     var list = EditorList(defaultID: "art")
     list.remove(id: "rawtherapee")
+    list.remove(id: "art")
     #expect(list.all.count == 3)
     #expect(list.defaultID == "art")
 }
