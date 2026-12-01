@@ -170,6 +170,7 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
     @Test(arguments: [UInt64(0xF101), 0xF102, 0xF103, 0xF104])
     func focusOverlayGeometryInvariants(seed: UInt64) {
         var rng = SeededRNG(seed: seed)
+        var nonEmptySteps = 0
 
         for step in 0..<250 {
             let viewSize = CGSize(width: rng.cgFloat(in: 200...3840), height: rng.cgFloat(in: 200...2160))
@@ -190,6 +191,20 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
 
             let rects = FocusOverlayGeometry.rects(for: marks, imageRect: imageRect, viewSize: viewSize, backingScale: scale)
             let clip = imageRect.intersection(CGRect(origin: .zero, size: viewSize))
+            if !rects.isEmpty { nonEmptySteps += 1 }
+
+            let safeMargin = 20 * scale
+            if !clip.isNull && clip.width > safeMargin * 2 && clip.height > safeMargin * 2 {
+                let inner = clip.insetBy(dx: safeMargin, dy: safeMargin)
+                let hasVisibleMark = marks.contains { mark in
+                    let p = CGPoint(x: imageRect.minX + mark.center.x * imageRect.width,
+                                    y: imageRect.minY + mark.center.y * imageRect.height)
+                    return inner.contains(p)
+                }
+                if hasVisibleMark {
+                    #expect(!rects.isEmpty, "seed=\(hex(seed)) step=\(step): visible mark produced no rects")
+                }
+            }
 
             var seenStroke = false
             for item in rects {
@@ -227,5 +242,6 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
                 }
             }
         }
+        #expect(nonEmptySteps > 0, "seed=\(hex(seed)): no step produced any rects")
     }
 }

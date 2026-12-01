@@ -58,7 +58,17 @@ private func pixel(_ image: CGImage, x: Int, y: Int) -> [UInt8] {
     let gpu = try #require(LoupeGPU.shared)
     let task = Task { () -> Bool in
         withUnsafeCurrentTask { $0?.cancel() }
-        do { _ = try await gpu.prepare(halves(), orientation: .up) { _ in 0 }; return false } catch is CancellationError { return true } catch { return false }
+        do {
+            _ = try await gpu.prepare(halves(), orientation: .up) { _ in
+                Issue.record("analyze ran on cancelled task")
+                return 0
+            }
+            return false
+        } catch is CancellationError {
+            return true
+        } catch {
+            return false
+        }
     }
     #expect(await task.value)
 }

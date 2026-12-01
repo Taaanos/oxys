@@ -39,12 +39,30 @@ import Testing
     #expect(read.width == 75 && read.height == 50)
 }
 
+private final class RenderFlag: @unchecked Sendable {
+    var called = false
+}
+
+private final class RenderTrackingKernel: CIImageProcessorKernel {
+    override class func process(with inputs: [any CIImageProcessorInput]?, arguments: [String: Any]?, output: any CIImageProcessorOutput) throws {
+        (arguments?["flag"] as? RenderFlag)?.called = true
+    }
+}
+
 @Test func cancelledDevelopStopsBeforeRendering() async throws {
     let gpu = try #require(LoupeGPU.shared)
-    let image = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
+    let cancelledFlag = RenderFlag()
+    let extent = CGRect(x: 0, y: 0, width: 64, height: 64)
+    let image = try RenderTrackingKernel.apply(withExtent: extent, inputs: nil, arguments: ["flag": cancelledFlag])
     let task = Task { () -> Bool in
         withUnsafeCurrentTask { $0?.cancel() }
         do { _ = try gpu.prepare(developed: image); return false } catch is CancellationError { return true } catch { return false }
     }
     #expect(await task.value)
+    #expect(!cancelledFlag.called)
+
+    let controlFlag = RenderFlag()
+    let controlImage = try RenderTrackingKernel.apply(withExtent: extent, inputs: nil, arguments: ["flag": controlFlag])
+    _ = try #require(try gpu.prepare(developed: controlImage))
+    #expect(controlFlag.called)
 }

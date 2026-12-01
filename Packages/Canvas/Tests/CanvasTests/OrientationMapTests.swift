@@ -60,7 +60,10 @@ func cornerMapAgreesWithCoreImage(raw: UInt32) throws {
 @Test func fitSnapsToDevicePixels() {
     let rect = FitGeometry.fitRect(imageSize: CGSize(width: 1616, height: 1080), viewSize: CGSize(width: 801.3, height: 500.7),
                                    backingScale: 2)
-    for v in [rect.minX, rect.minY, rect.maxX, rect.maxY] { #expect((v * 2).rounded() == v * 2) }
+    #expect(rect.width > 0 && rect.height > 0)
+    let edges = [rect.minX, rect.minY, rect.maxX, rect.maxY]
+    for v in edges { #expect((v * 2).rounded() == v * 2) }
+    #expect(edges.contains { $0 != $0.rounded() })
 }
 
 @Test func fitOfEmptyIsZero() {

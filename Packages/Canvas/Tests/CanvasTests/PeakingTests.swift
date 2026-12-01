@@ -265,13 +265,30 @@ private func overlayPixels(_ image: PreparedImage, width: Int, height: Int, styl
     #expect(try overlayPixels(image, width: 64, height: 48).allSatisfy { !$0 })
 }
 
+private func readMaskLevel(_ mask: PeakingMask, level: Int, gpu: LoupeGPU) throws -> [UInt8] {
+    let w = max(1, mask.width >> level), h = max(1, mask.height >> level)
+    let staging = try #require(gpu.device.makeBuffer(length: w * h, options: .storageModeShared))
+    let buffer = try #require(gpu.queue.makeCommandBuffer())
+    let blit = try #require(buffer.makeBlitCommandEncoder())
+    blit.copy(from: mask.texture, sourceSlice: 0, sourceLevel: level, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+              sourceSize: MTLSize(width: w, height: h, depth: 1), to: staging, destinationOffset: 0,
+              destinationBytesPerRow: w, destinationBytesPerImage: w * h)
+    blit.endEncoding()
+    buffer.commit()
+    buffer.waitUntilCompleted()
+    return Array(UnsafeBufferPointer(start: staging.contents().assumingMemoryBound(to: UInt8.self), count: w * h))
+}
+
 @Test func zoomedOutNoiseAloneIsNotPainted() throws {
-    // Noise of about 2% of the range on a flat picture, shown 8 times smaller. Some single pixels pass the threshold in
-    // Fine detail, but isolated ones must not light the picture up.
+    // Isolated noise pixels that pass level 0 in Fine detail must still be suppressed when zoomed 8x out.
+    let gpu = try #require(LoupeGPU.shared)
     let w = 512, h = 384
     let n = noise(w, h)
-    let image = try prepared(gray(w, h) { x, y in 0.5 + (n[y * w + x] - 0.5) * 0.08 })
-    let painted = try overlayPixels(image, width: 64, height: 48, style: PeakingStyle(mode: .fineDetail))
+    let image = try prepared(gray(w, h) { x, y in 0.5 + (n[y * w + x] - 0.5) * 0.15 })
+    let style = PeakingStyle(mode: .fineDetail)
+    let density = try #require(gpu.peakingDensity(of: image, style: style))
+    #expect(density > 0.001 && density < 0.05)
+    let painted = try overlayPixels(image, width: 64, height: 48, style: style)
     #expect(painted.filter { $0 }.count < painted.count / 50)
 }
 
@@ -280,10 +297,29 @@ private func overlayPixels(_ image: PreparedImage, width: Int, height: Int, styl
     let peaking = try #require(gpu.peaking)
     let values = boxBlur(noise(128, 128), 128, 128, radius: 1)
     let image = try prepared(gray(128, 128) { x, y in values[y * 128 + x] })
-    let buffer = try #require(gpu.queue.makeCommandBuffer())
-    let mask = try #require(peaking.makeMask(for: image, mode: .edges, threshold: 0.9, reusing: nil, in: buffer))
-    peaking.rebuildPyramid(of: mask, threshold: 0.2, in: buffer)
+
+    let buffer1 = try #require(gpu.queue.makeCommandBuffer())
+    let mask = try #require(peaking.makeMask(for: image, mode: .edges, threshold: 0.9, reusing: nil, in: buffer1))
+    buffer1.commit()
+    buffer1.waitUntilCompleted()
+
+    let level0Before = try readMaskLevel(mask, level: 0, gpu: gpu)
+    let level1Before = try readMaskLevel(mask, level: 1, gpu: gpu)
+
+    let buffer2 = try #require(gpu.queue.makeCommandBuffer())
+    peaking.rebuildPyramid(of: mask, threshold: 0.2, in: buffer2)
     #expect(mask.pyramidThreshold == 0.2)
-    buffer.commit()
-    buffer.waitUntilCompleted()
+    buffer2.commit()
+    buffer2.waitUntilCompleted()
+
+    let level0After = try readMaskLevel(mask, level: 0, gpu: gpu)
+    let level1After = try readMaskLevel(mask, level: 1, gpu: gpu)
+
+    #expect(level0After == level0Before)
+    #expect(level0After.contains { $0 > 0 })
+    let countBefore = level1Before.reduce(0) { $0 + Int($1) }
+    let countAfter = level1After.reduce(0) { $0 + Int($1) }
+    #expect(countBefore == level0Before.filter { Float($0) / 255.0 >= 0.9 }.count)
+    #expect(countAfter == level0After.filter { Float($0) / 255.0 >= 0.2 }.count)
+    #expect(countAfter > countBefore)
 }

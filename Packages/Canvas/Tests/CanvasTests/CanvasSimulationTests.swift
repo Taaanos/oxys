@@ -59,6 +59,19 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
             let touchesW = abs(rect.width - view.width) <= 2 * tol
             let touchesH = abs(rect.height - view.height) <= 2 * tol
             #expect(touchesW || touchesH, "seed=\(hex(seed)) step=\(step): fitRect does not fill either axis")
+
+            // Aspect ratio / fitted size matches exact scale within device-pixel snap tolerance
+            let scale = min(view.width / img.width, view.height / img.height)
+            let rawW = img.width * scale
+            let rawH = img.height * scale
+            #expect(abs(rect.width - rawW) <= tol && abs(rect.height - rawH) <= tol,
+                    "seed=\(hex(seed)) step=\(step): fitRect size \(rect.size) drifted from (\(rawW), \(rawH))")
+
+            // All four edges snap to device pixels
+            for v in [rect.minX, rect.minY, rect.maxX, rect.maxY] {
+                #expect(abs((v * bs).rounded() - v * bs) < 1e-9,
+                        "seed=\(hex(seed)) step=\(step): edge \(v) not snapped to scale \(bs)")
+            }
         }
     }
 
@@ -164,8 +177,16 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
             #expect(abs(projected.center.x - c2.x) < eps && abs(projected.center.y - c2.y) < eps,
                     "seed=\(hex(seed)) step=\(step): ViewLink did not reproduce follower")
 
-            // Double reverse is identity
-            let rr = link.reversed.reversed
+            // Reversed link negates offset, maps follower back to leader, and double reverse is identity
+            let rev = link.reversed
+            #expect(abs(rev.offset.x + link.offset.x) < eps && abs(rev.offset.y + link.offset.y) < eps,
+                    "seed=\(hex(seed)) step=\(step): reversed offset not negated")
+            let back = rev.follower(of: follower)
+            #expect(back.level == leader.level)
+            #expect(abs(back.center.x - c1.x) < eps && abs(back.center.y - c1.y) < eps,
+                    "seed=\(hex(seed)) step=\(step): reversed link did not map follower back to leader")
+
+            let rr = rev.reversed
             #expect(abs(rr.offset.x - link.offset.x) < eps && abs(rr.offset.y - link.offset.y) < eps)
 
             // Arbitrary leader pan always clamps follower into [0, 1] x [0, 1]
@@ -188,8 +209,10 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
     func swipeAndPinchTrackersFireAtMostOncePerGestureAndIgnoreMomentum(seed: UInt64) {
         var rng = SeededRNG(seed: seed)
         let threshold: CGFloat = 40
+        let pinchThreshold: CGFloat = 0.22
         var swipe = SwipeTracker(threshold: threshold)
-        var pinch = PinchNavigationTracker(threshold: 0.22)
+        var pinch = PinchNavigationTracker(threshold: pinchThreshold)
+        var totalPinchFires = 0
 
         for gesture in 0..<100 {
             // 1. Swipe gesture: began -> N changed/momentum events -> ended/cancelled
@@ -235,16 +258,36 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
             var pinchFires = 0
             let pInit = rng.cgFloat(in: -0.08...0.08)
             #expect(pinch.update(phase: .began, magnification: pInit) == nil)
-            for _ in 0..<samples {
+            var pinchTotal = pInit
+            var pinchExpectedFired = false
+            for s in 0..<samples {
                 let mag = rng.cgFloat(in: -0.2...0.2)
-                if let dir = pinch.update(phase: .changed, magnification: mag) {
-                    #expect(dir == -1 || dir == 1)
-                    pinchFires += 1
+                let out = pinch.update(phase: .changed, magnification: mag)
+                if !pinchExpectedFired {
+                    pinchTotal += mag
+                    if pinchTotal <= -pinchThreshold {
+                        pinchExpectedFired = true
+                        #expect(out == -1,
+                                "seed=\(hex(seed)) gesture=\(gesture) sample=\(s): wrong pinch-in direction \(String(describing: out))")
+                        pinchFires += 1
+                        totalPinchFires += 1
+                    } else if pinchTotal >= pinchThreshold {
+                        pinchExpectedFired = true
+                        #expect(out == 1,
+                                "seed=\(hex(seed)) gesture=\(gesture) sample=\(s): wrong pinch-out direction \(String(describing: out))")
+                        pinchFires += 1
+                        totalPinchFires += 1
+                    } else {
+                        #expect(out == nil, "seed=\(hex(seed)) gesture=\(gesture) sample=\(s): premature pinch trigger")
+                    }
+                } else {
+                    #expect(out == nil, "seed=\(hex(seed)) gesture=\(gesture) sample=\(s): pinch fired twice in one gesture")
                 }
             }
             #expect(pinchFires <= 1, "seed=\(hex(seed)) gesture=\(gesture): pinch fired \(pinchFires) times in one gesture")
             #expect(pinch.update(phase: endPhase, magnification: 0) == nil)
         }
+        #expect(totalPinchFires > 0, "seed=\(hex(seed)): pinch never fired across 100 gestures")
     }
 
     @Test(arguments: [UInt64(0xE401), 0xE402, 0xE403, 0xE404])
