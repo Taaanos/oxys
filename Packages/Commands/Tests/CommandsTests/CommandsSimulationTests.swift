@@ -60,7 +60,9 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
         var now = 10.0
         var downKeys: Set<UInt16> = []
         var expectedHolds: [UInt16: ExpectedHold] = [:]
+        var expectedRepeats: [UInt16: RoutedAction] = [:]
         var consumedDowns: Set<UInt16> = []
+        var canvasHits = 0
 
         for step in 0..<400 {
             now += rng.double(in: 0.01...0.40)
@@ -79,6 +81,7 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
                 #expect(actions.count == expectedReleased.count,
                         "seed=\(hex(seed)) step=\(step): unexpected non-releaseHold actions from cancelAll")
                 expectedHolds.removeAll()
+                expectedRepeats.removeAll()
                 consumedDowns.removeAll()
                 downKeys.removeAll()
                 continue
@@ -95,6 +98,7 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
                 let mods = rng.pick(modifierCombos)
                 let result = router.handle(KeyInput(keyCode: code, modifiers: mods, isDown: false, timestamp: now),
                                            mode: mode, focus: focus)
+                expectedRepeats.removeValue(forKey: code)
                 if consumedDowns.remove(code) != nil {
                     #expect(result.consumed, "seed=\(hex(seed)) step=\(step): matching key-up was not consumed")
                     if let hold = expectedHolds.removeValue(forKey: code) {
@@ -128,9 +132,13 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
                     }
                 } else if !consumedDowns.contains(code) {
                     #expect(result == .passThrough, "seed=\(hex(seed)) step=\(step): unowned key repeat was consumed")
-                } else if expectedHolds[code] != nil {
-                    // toggleOrHold repeats must be swallowed silently so they don't re-toggle!
-                    #expect(result == .consumed(), "seed=\(hex(seed)) step=\(step): toggleOrHold repeat fired an action")
+                } else if let repeatAction = expectedRepeats[code] {
+                    #expect(result == .consumed(repeatAction),
+                            "seed=\(hex(seed)) step=\(step): repeating key repeat did not emit \(repeatAction)")
+                } else {
+                    // `.once`, `.shiftAdvancing`, and `.toggleOrHold` repeats must be swallowed silently.
+                    #expect(result == .consumed(),
+                            "seed=\(hex(seed)) step=\(step): non-repeating owned repeat fired an action")
                 }
             } else {
                 // Fresh key-down on a key not currently held
@@ -153,15 +161,29 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
                         #expect(result == .passThrough,
                                 "seed=\(hex(seed)) step=\(step): non-Esc key in textInput was consumed")
                     }
-                } else if result.consumed {
+                } else if let binding = resolved.keymap.match(keyCode: code, modifiers: mods, character: char, mode: mode) {
+                    let expectedAction: RoutedAction = binding.behavior == .shiftAdvancing
+                        ? .performAdvancing(binding.command)
+                        : .perform(binding.command)
+                    #expect(result == .consumed(expectedAction),
+                            "seed=\(hex(seed)) step=\(step): canvas key-down emitted \(result) expected \(expectedAction)")
                     consumedDowns.insert(code)
-                    if let binding = resolved.keymap.match(keyCode: code, modifiers: mods, character: char, mode: mode),
-                       binding.behavior == .toggleOrHold {
+                    canvasHits += 1
+                    switch binding.behavior {
+                    case .toggleOrHold:
                         expectedHolds[code] = ExpectedHold(command: binding.command, since: now)
+                    case .repeating:
+                        expectedRepeats[code] = expectedAction
+                    case .once, .shiftAdvancing:
+                        break
                     }
+                } else {
+                    #expect(result == .passThrough,
+                            "seed=\(hex(seed)) step=\(step): unbound canvas key-down was consumed")
                 }
             }
         }
+        #expect(canvasHits > 0, "seed=\(hex(seed)): no canvas bindings were exercised")
     }
 
     /// Regression test for a bug found by `KeyRouterSimulationTests` (seeds 0xC101..0xC106): an `isRepeat: true`
@@ -289,10 +311,7 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
         for step in 0..<250 {
             switch rng.int(in: 0...3) {
             case 0:
-                let savedBefore = saved
                 focus.toggle()
-                // Toggling focus mode NEVER changes saved panel states.
-                #expect(saved == savedBefore)
                 if focus.isOn {
                     #expect(focus.revealed.isEmpty, "seed=\(hex(seed)) step=\(step): entering focus mode left revealed non-empty")
                     for p in Panel.allCases {

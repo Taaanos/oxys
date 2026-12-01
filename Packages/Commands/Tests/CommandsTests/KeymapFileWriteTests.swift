@@ -91,6 +91,7 @@ private func fixture(_ id: String, _ json: String) throws -> KeymapPreset {
 }
 
 @Test func everyBundledPresetResolvesWithNoProblems() {
+    #expect(!KeymapPreset.bundled.isEmpty)
     for preset in KeymapPreset.bundled {
         let r = Keymap.resolve(table: .standard, file: KeymapFile(preset: preset.id))
         #expect(r.problems.isEmpty, "\(preset.id): \(r.problems)")

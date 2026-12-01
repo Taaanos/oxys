@@ -34,18 +34,39 @@ func everyPositionalDefaultKeyRoutesTheSameOnANonLatinLayout(id: String) throws 
     let layout = try #require(KeyLayout.installed(id: id))
     let latin = try #require(ascii)
     #expect(layout.typesLatin == false)
-    var checked = 0
+    var checkedPositional = 0
+    var checkedCharacter = 0
     for binding in standard.bindings {
-        guard case .position(let key) = binding.key else { continue }
+        let key: PhysicalKey
+        let mods: KeyModifiers
+        let isCharacter: Bool
+        switch USLayout.press(of: Shortcut(binding.key, binding.modifiers)) {
+        case .physical(let physicalKey, let pressMods):
+            key = physicalKey
+            mods = pressMods
+            if case .character = binding.key { isCharacter = true } else { isCharacter = false }
+        case .character:
+            Issue.record("Unexpected unmapped character binding \(binding.command.rawValue)")
+            continue
+        }
+        let spec = Shortcut(.position(key), mods)
+        let expectedAction: RoutedAction = binding.advances ? .performAdvancing(binding.command) : .perform(binding.command)
         for mode in ViewMode.allCases {
-            let spec = Shortcut(binding.key, binding.modifiers)
             let expected = try actions(spec, key: key, layout: latin, mode: mode)
             let actual = try actions(spec, key: key, layout: layout, mode: mode)
             #expect(actual == expected, "\(binding.command.rawValue) in \(mode) on \(id)")
-            checked += expected.isEmpty ? 0 : 1
+            if binding.applies(in: mode) {
+                #expect(actual == [expectedAction], "\(binding.command.rawValue) in \(mode) on \(id)")
+                if isCharacter {
+                    checkedCharacter += 1
+                } else {
+                    checkedPositional += 1
+                }
+            }
         }
     }
-    #expect(checked > 50)
+    #expect(checkedPositional > 50)
+    #expect(checkedCharacter >= 10)
 }
 
 @MainActor @Test(arguments: layoutIDs)
@@ -67,6 +88,11 @@ func aFullCullLoopRunsOnANonLatinLayout(id: String) throws {
     #expect(try press(.leftArrow) == [.perform("nav.previous")])
     #expect(try press(.digit5) == [.perform("cull.rate.5")])
     #expect(try press(.x, [.shift]) == [.performAdvancing("cull.reject")])
+    #expect(try press(.leftBracket) == [.perform("cull.rate.down")])
+    #expect(try press(.rightBracket) == [.perform("cull.rate.up")])
     #expect(try press(.r, [.command]) == [.perform("file.reveal")])
+    #expect(try press(.slash, [.shift]) == [.perform("help.cheatsheet")])
+    #expect(try press(.g) == [.perform("view.grid")])
+    #expect(try press(.escape, mode: .compare) == [.perform("view.grid")])
     #expect(try press(.a, [.command], mode: .grid) == [.perform("select.all")])
 }

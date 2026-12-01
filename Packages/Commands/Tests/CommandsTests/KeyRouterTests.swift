@@ -202,6 +202,22 @@ private func route(_ router: inout KeyRouter, _ input: KeyInput, mode: ViewMode 
         with: .keyDown, location: .zero, modifierFlags: [], timestamp: 5, windowNumber: 0, context: nil,
         characters: "χ", charactersIgnoringModifiers: "χ", isARepeat: false, keyCode: PhysicalKey.x.rawValue))
     let input = try #require(KeyInput(event: event, layout: ascii))
+    #expect(input.character == "x")
     var router = KeyRouter(keymap: keymap)
     #expect(route(&router, input).actions == [.perform("cull.reject")])
+
+    // Non-Latin punctuation NSEvents must resolve their character from the ASCII-capable layout, not `event.characters`.
+    let bracketEvent = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 6, windowNumber: 0, context: nil,
+        characters: "х", charactersIgnoringModifiers: "х", isARepeat: false, keyCode: PhysicalKey.leftBracket.rawValue))
+    let bracketInput = try #require(KeyInput(event: bracketEvent, layout: ascii))
+    #expect(bracketInput.character == "[")
+    #expect(route(&router, bracketInput).actions == [.perform("rate.down")])
+
+    let questionEvent = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [.shift], timestamp: 7, windowNumber: 0, context: nil,
+        characters: ",", charactersIgnoringModifiers: ",", isARepeat: false, keyCode: PhysicalKey.slash.rawValue))
+    let questionInput = try #require(KeyInput(event: questionEvent, layout: ascii))
+    #expect(questionInput.character == "?")
+    #expect(route(&router, questionInput).actions == [.perform("help.cheatsheet")])
 }

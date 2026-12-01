@@ -206,11 +206,16 @@ private func press(_ key: PhysicalKey, _ keymap: Keymap, mods: KeyModifiers = []
 
 @Test func aFileFromTheEditorSurvivesARelaunch() throws {
     var editor = KeymapEditor()
-    editor.assign(Shortcut(.character("=")), to: "overlay.peakingMode")
-    editor.assign(k(.f5), to: "info.cycle", replacing: k(.i))
+    #expect(editor.assign(Shortcut(.character(";")), to: "overlay.peakingMode") == .ok)
+    #expect(editor.assign(k(.f5), to: "info.cycle", replacing: k(.i)) == .ok)
     editor.remove(k(.end), from: "nav.last")
     let relaunched = KeymapEditor(file: try KeymapFile.decode(editor.file.encoded()))
-    for id in ["overlay.peakingMode", "info.cycle", "nav.last", "cull.reject"] as [CommandID] {
-        #expect(relaunched.shortcuts(for: id) == editor.shortcuts(for: id))
-    }
+    #expect(relaunched.shortcuts(for: "overlay.peakingMode") == [k(.f, [.shift]), Shortcut(.character(";"))])
+    #expect(relaunched.shortcuts(for: "info.cycle") == [k(.f5)])
+    #expect(relaunched.shortcuts(for: "nav.last").isEmpty)
+    #expect(relaunched.shortcuts(for: "cull.reject") == [k(.x)])
+    #expect(relaunched.isCustomized("overlay.peakingMode"))
+    #expect(relaunched.isCustomized("info.cycle"))
+    #expect(relaunched.isCustomized("nav.last"))
+    #expect(!relaunched.isCustomized("cull.reject"))
 }

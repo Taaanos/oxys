@@ -20,18 +20,26 @@ private func press(_ key: PhysicalKey, _ keymap: Keymap, mods: KeyModifiers = []
 }
 
 @Test func everyBundledPresetUsesOnlyKnownCommandsAndKeys() {
+    #expect(!KeymapPreset.bundled.isEmpty)
+    var checked = 0
     for preset in KeymapPreset.bundled {
         for (name, entries) in preset.file.bindings {
             #expect(CommandTable.standard[CommandID(rawValue: name)] != nil, "\(preset.id): unknown command \(name)")
-            for entry in entries { #expect((try? entry.shortcut().get()) != nil, "\(preset.id): \(name): bad entry") }
+            for entry in entries {
+                #expect((try? entry.shortcut().get()) != nil, "\(preset.id): \(name): bad entry")
+                checked += 1
+            }
         }
     }
+    #expect(checked > 0)
 }
 
 @Test func noBundledPresetPutsTwoCommandsOnOnePress() {
     // The same rule as the Default keys: one press, one command in each mode, with `.character` and `.position` of one key as one press.
+    #expect(!KeymapPreset.bundled.isEmpty)
     for preset in KeymapPreset.bundled {
         let bindings = resolved(preset.id).bindings
+        #expect(!bindings.isEmpty, "\(preset.id): empty bindings")
         for (i, a) in bindings.enumerated() {
             for b in bindings[(i + 1)...] where a.command != b.command {
                 let same = USLayout.press(of: Shortcut(a.key, a.modifiers)) == USLayout.press(of: Shortcut(b.key, b.modifiers))
@@ -42,8 +50,11 @@ private func press(_ key: PhysicalKey, _ keymap: Keymap, mods: KeyModifiers = []
 }
 
 @Test func noBundledPresetTakesAReservedKey() {
+    #expect(!KeymapPreset.bundled.isEmpty)
     for preset in KeymapPreset.bundled {
-        for b in resolved(preset.id).bindings {
+        let bindings = resolved(preset.id).bindings
+        #expect(!bindings.isEmpty, "\(preset.id): empty bindings")
+        for b in bindings {
             #expect(ReservedShortcuts.reason(for: Shortcut(b.key, b.modifiers), modes: b.modes) == nil, "\(preset.id): \(b.command.rawValue)")
         }
     }
@@ -113,8 +124,12 @@ private func press(_ key: PhysicalKey, _ keymap: Keymap, mods: KeyModifiers = []
 
 @Test func theDefaultKeysComeBackWithNil() {
     var editor = KeymapEditor()
-    editor.selectPreset("photomechanic")
-    editor.selectPreset(nil)
+    let chosePreset = editor.selectPreset("photomechanic")
+    #expect(chosePreset)
+    #expect(editor.presetID == "photomechanic")
+    #expect(editor.shortcuts(for: "cull.rate.1") == [k(.digit1, [.control]), k(.digit1), k(.keypad1)])
+    let clearedPreset = editor.selectPreset(nil)
+    #expect(clearedPreset)
     #expect(editor.presetID == nil)
     #expect(editor.file == KeymapFile())
     #expect(editor.shortcuts(for: "cull.rate.1") == [k(.digit1), k(.keypad1)])
@@ -122,20 +137,23 @@ private func press(_ key: PhysicalKey, _ keymap: Keymap, mods: KeyModifiers = []
 
 @Test func yourChangesSitOnTopOfThePresetAndResetGoesBackToIt() {
     var editor = KeymapEditor()
-    editor.selectPreset("photomechanic")
-    editor.assign(k(.q), to: "cull.rate.1")
+    let chosePreset = editor.selectPreset("photomechanic")
+    #expect(chosePreset)
+    #expect(editor.assign(k(.q), to: "cull.rate.1") == .ok)
     #expect(editor.shortcuts(for: "cull.rate.1") == [k(.digit1, [.control]), k(.digit1), k(.keypad1), k(.q)])
     #expect(editor.isCustomized("cull.rate.1"))
     // Removing the new key gives the preset's list again, so the entry goes.
     editor.remove(k(.q), from: "cull.rate.1")
     #expect(!editor.isCustomized("cull.rate.1"))
-    editor.assign(k(.q), to: "cull.rate.1")
+    #expect(editor.assign(k(.q), to: "cull.rate.1") == .ok)
     editor.reset("cull.rate.1")
-    #expect(editor.shortcuts(for: "cull.rate.1").first == k(.digit1, [.control]))
-    editor.assign(k(.q), to: "cull.rate.1")
+    #expect(editor.shortcuts(for: "cull.rate.1") == [k(.digit1, [.control]), k(.digit1), k(.keypad1)])
+    #expect(!editor.isCustomized("cull.rate.1"))
+    #expect(editor.assign(k(.q), to: "cull.rate.1") == .ok)
     editor.resetAll()
     #expect(editor.presetID == "photomechanic")
     #expect(editor.customizedCount == 0)
+    #expect(editor.shortcuts(for: "cull.rate.1") == [k(.digit1, [.control]), k(.digit1), k(.keypad1)])
 }
 
 @Test func aKeyThePresetTookIsAConflictLikeAnyOther() {

@@ -107,6 +107,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
 @Test func badEntriesAreSkippedAndReportedWhileTheRestApplies() {
     let r = resolve(#"""
     {"version":1,"bindings":{
+      "cull.reject":[{"position":"q"}],
       "nope":[{"position":"x"}],
       "nav.next":[{"position":"notAKey"}],
       "nav.previous":[{"position":"a","character":"b"}],
@@ -115,6 +116,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
       "file.open":[{"position":"p","modifiers":["hyper"]}]}}
     """#)
     #expect(r.problems.count == 6)
+    #expect(keys(r, "cull.reject") == [Shortcut(.position(.q))])
     // Commands named in the file lose their defaults even when every entry was bad: the file said so.
     #expect(keys(r, "nav.next").isEmpty)
 }
@@ -419,7 +421,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(CommandTable.standard["help.cheatsheet"]?.title == "Command Bar…")
 }
 
-@MainActor @Test func commandBarSearchRanksMatchesAndEnabledFirst() {
+@MainActor @Test func commandBarSearchRanksMatchesAndEnabledFirst() throws {
     let keymap = resolve(nil).keymap
     let sections = CheatSheet.sections(
         table: .standard,
@@ -428,7 +430,25 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
         isEnabled: { $0.id != "cull.reject" }
     )
     let rejectResults = CheatSheet.search(sections: sections, query: "reject")
-    #expect(rejectResults.contains { $0.id == "cull.reject" && !$0.isEnabled })
+    let burstIndex = try #require(rejectResults.firstIndex { $0.id == "cull.rejectBurstRest" })
+    let rejectIndex = try #require(rejectResults.firstIndex { $0.id == "cull.reject" })
+    #expect(rejectResults[burstIndex].isEnabled)
+    #expect(!rejectResults[rejectIndex].isEnabled)
+    #expect(burstIndex < rejectIndex)
+
+    // "Edges" (.overlays, later in section order) is a titlePrefix match for "ed", outranking "Red Label" (.cull, titleContains).
+    let edResults = CheatSheet.search(sections: sections, query: "ed")
+    let edgesIndex = try #require(edResults.firstIndex { $0.id == "overlay.peakingEdges" })
+    let redIndex = try #require(edResults.firstIndex { $0.id == "cull.label.red" })
+    #expect(edgesIndex == 0)
+    #expect(edgesIndex < redIndex)
+
+    // "Focus Peaking" (.overlays) is a titlePrefix match for "focus", outranking "Enter Focus Mode" (.navigation, wordPrefix).
+    let focusResults = CheatSheet.search(sections: sections, query: "focus")
+    let peakingIndex = try #require(focusResults.firstIndex { $0.id == "overlay.peaking" })
+    let focusModeIndex = try #require(focusResults.firstIndex { $0.id == "view.focus" })
+    #expect(peakingIndex == 0)
+    #expect(peakingIndex < focusModeIndex)
 
     let zoomResults = CheatSheet.search(sections: sections, query: "zoom")
     #expect(zoomResults.first?.title.lowercased().hasPrefix("zoom") == true)
@@ -532,8 +552,10 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
 }
 
 @Test func ratingItemsCarryNoSymbol() {
-    for command in CommandTable.standard.commands where command.id.rawValue.hasPrefix("cull.rate.") {
-        #expect(command.symbol == nil)
+    let ratingCommands = CommandTable.standard.commands.filter { $0.id.rawValue.hasPrefix("cull.rate.") }
+    #expect(!ratingCommands.isEmpty)
+    for command in ratingCommands {
+        #expect(command.symbol == nil, "\(command.id.rawValue)")
     }
 }
 
