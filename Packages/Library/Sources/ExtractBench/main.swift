@@ -25,6 +25,7 @@ let keep = paths.first { $0.hasPrefix("--out=") }.map { URL(fileURLWithPath: Str
 let developed = paths.first { $0.hasPrefix("--developed=") }.flatMap { DevelopedFormat(rawValue: String($0.dropFirst(12))) }
 let removing = paths.contains("--private")
 let quality = paths.first { $0.hasPrefix("--quality=") }.flatMap { Double($0.dropFirst(10)) }
+let maxMB = paths.first { $0.hasPrefix("--max-mb=") }.flatMap { Double($0.dropFirst(9)) }
 let limit = paths.first { $0.hasPrefix("--limit=") }.flatMap { Int($0.dropFirst(8)) }
 paths.removeAll { $0.hasPrefix("--") }
 guard !paths.isEmpty else {
@@ -106,8 +107,9 @@ func seconds(_ d: Duration) -> Double { Double(d.components.seconds) + Double(d.
 
 if let developed {
     var summary = ExportSummary()
-    let time = clock.measure { summary = DevelopedExporter.run(sources, into: out, as: developed, quality: quality, removePrivate: removing) }
-    print("files \(sources.count), written \(summary.written), could not develop \(summary.couldNotDevelop.count), not RAW \(summary.notRaw.count), failed \(summary.failed.count), maker note skipped \(summary.makerNoteSkipped.count), XMP skipped \(summary.xmpSkipped.count), renamed \(summary.renamed.count)")
+    let sizing: ExportSizing? = maxMB.map { .maxFileSize(bytes: ExportSizing.bytes(fromMB: $0)) } ?? quality.map { .quality($0) }
+    let time = clock.measure { summary = DevelopedExporter.run(sources, into: out, as: developed, sizing: sizing, removePrivate: removing) }
+    print("files \(sources.count), written \(summary.written), could not develop \(summary.couldNotDevelop.count), not RAW \(summary.notRaw.count), failed \(summary.failed.count), maker note skipped \(summary.makerNoteSkipped.count), XMP skipped \(summary.xmpSkipped.count), renamed \(summary.renamed.count), exceeded max size \(summary.exceededMaxFileSize.count)")
     print(String(format: "developed %.2f s, %.2f s per file", seconds(time), seconds(time) / Double(max(1, summary.written))))
     if !summary.makerNoteSkipped.isEmpty { print("MAKER NOTE NOT COPIED: \(summary.makerNoteSkipped.joined(separator: ", "))") }
     if !summary.xmpSkipped.isEmpty { print("XMP NOT COPIED: \(summary.xmpSkipped.joined(separator: ", "))") }

@@ -67,7 +67,7 @@ public final class DevelopedRenderer: @unchecked Sendable {
             throw .cannotEncode
         }
         var options = properties
-        options[kCGImageDestinationLossyCompressionQuality] = min(max(quality, 0.05), 1)
+        options[kCGImageDestinationLossyCompressionQuality] = min(max(quality, 0.0), 1.0)
         if let xmp {
             CGImageDestinationAddImageAndMetadata(destination, image, xmp, options as CFDictionary)
         } else {

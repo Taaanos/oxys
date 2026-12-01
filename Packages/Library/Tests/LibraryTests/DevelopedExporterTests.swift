@@ -87,3 +87,37 @@ private func names(_ folder: URL) -> [String] {
     #expect(summary.cancelled && summary.written == 0 && summary.couldNotDevelop.isEmpty)
     #expect(names(out).isEmpty)
 }
+
+@Test func exportRunnerRecordsMaxFileSizeAndFloorExceedances() throws {
+    let dir = try scratch(), out = try scratch()
+    defer { try? FileManager.default.removeItem(at: dir); try? FileManager.default.removeItem(at: out) }
+    let a = dir.appendingPathComponent("A.ARW")
+    let b = dir.appendingPathComponent("B.ARW")
+    try Data("a".utf8).write(to: a)
+    try Data("b".utf8).write(to: b)
+
+    let summary = ExportRunner.run(
+        [a, b],
+        into: out,
+        parallelism: 1,
+        maxFileSizeBytes: 4_000_000,
+        progress: { _ in },
+        isCancelled: { false }
+    ) { source in
+        let exceeded = source.lastPathComponent == "A.ARW" ? 4_600_000 : nil
+        return ExportedFile(
+            output: out.appendingPathComponent(source.deletingPathExtension().lastPathComponent + ".jpg"),
+            renamed: false,
+            exifAdded: true,
+            xmpAdded: false,
+            makerNoteSkipped: false,
+            attributeWarnings: [],
+            exceededMaxFileSizeBytes: exceeded
+        )
+    }
+
+    #expect(summary.written == 2)
+    #expect(summary.maxFileSizeBytes == 4_000_000)
+    #expect(summary.exceededMaxFileSize == [ExportSummary.Item(name: "A.jpg", detail: "4.6 MB")])
+    #expect(!summary.hasProblems)
+}

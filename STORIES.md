@@ -147,6 +147,7 @@ Every module except `App` is a local Swift package, so it can be tested without 
 | V-36 | HIG menu bar naming, submenus, Command Bar `?` alias, and context menu Share | M-05, M-23, D-10, V-32 | done |
 | V-37 | HIG Settings tabs, grouped forms, and native default-editor picker | M-22, V-06, V-07, V-12 | done |
 | V-38 | HIG inline search fields, transient clipping popover, and glass Select-By overlay | M-19, M-20, M-22, D-03, V-07 | done |
+| V-39 | Export file size estimation and max-file-size cap (JPEG/HEIC) | V-21, V-30 | done |
 
 ### Dependency map (foundations and MVP)
 
@@ -3361,6 +3362,30 @@ Collected from real culling sessions (Tier 1).
 - [x] Filter search and Keys search display magnifying glass + inline clear button while preserving `V-26` text-editing and `Esc` defocus behavior.
 - [x] `ClippingThresholdsPopover` dismisses on click outside, `Esc`, and `Return` with no `"Done"` button.
 - [x] `⌥⌘A` opens the centered glass `SelectByView` palette, supports live keyboard/pointer selection, and closes on `Return`, `Esc`, `⌥⌘A`, or backdrop click.
+
+### V-39 · Export file size estimation and max-file-size cap (JPEG/HEIC)
+
+**Depends on:** V-21, V-30
+
+> As a photographer exporting developed JPEG or HEIC photos for sharing, I want an accurate live file size estimate for the chosen quality and an optional per-photo max file size cap that picks compression automatically.
+
+**Scope**
+- Extend `DevelopedRenderer.encode` to allow full `0.0...1.0` quality and add `PerfEvent.exportEstimate`.
+- Add `ExportSizingMode`, `ExportSizing`, `ExportEstimateState`, `ExportSizeFormatter` (decimal MB/KB/GB single-integer estimate), and `SizeCappedSolver` (binary search over integer quality percents with floor fallback) in `Packages/Library/Sources/Library/ExportSizing.swift`.
+- Refactor `DevelopedExporter` metadata preparation and encoding so `ExportSizeEstimator` runs the exact same JPEG/HEIC + metadata/segment path on up to 3 evenly spaced RAW samples (within a 600 MB pixel budget) and extrapolates batch totals.
+- Update `ExportCommon`, `DevelopedExporter`, and `ExtractBench` (`--max-mb=N`) to support `ExportSizing` and record files that hit minimum quality above the cap in `ExportSummary.exceededMaxFileSize`.
+- Update `ExportPanel` with a `Compression:` segmented control (`Quality` / `Max File Size`), live debounced `Estimated size:` readout + spinner, and `Max size:` field + stepper, plus a calm HIG notice in `ExtractJob` (`ExtractPlate` + spoken summary) when files hit the minimum-quality floor.
+
+**Decisions**
+- **Formats:** Developed JPEG and Developed HEIC only (no JXL).
+- **Estimation:** Sample up to 3 RAWs, extrapolate total, and display a single integer value (`~800 KB` for 1 photo, or `~6 MB total (7 photos, ~800 KB each)` for a batch).
+- **Max file size cap:** Decimal MB (`1 MB = 1,000,000 bytes`) with numeric field and stepper (no presets).
+- **Floor behavior:** Quality-only (never silently resize); save at minimum achievable size and show a calm notice.
+
+**Acceptance criteria**
+- [x] `ExportSizingTests` unit tests, real JPEG/HEIC `ImageIO` round-trip tests, and seeded property test pass; `DevelopedExporterTests` floor-tracking test passes (`make test`).
+- [x] `make build` (Release arm64) succeeds with zero compiler warnings under Swift 6 strict concurrency.
+- [x] Live `⇧⌘E` `NSOpenPanel` visual layout, live estimation scrubbing, and summary plate floor notice checked in the running app.
 
 ---
 

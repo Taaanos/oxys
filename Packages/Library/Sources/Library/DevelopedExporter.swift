@@ -17,9 +17,72 @@ import Metadata
 /// With `removePrivate` (V-22) the file holds no GPS value, no owner name, no serial number and no maker note, in the
 /// Exif, the XMP and the IPTC.
 public enum DevelopedExporter {
+    struct PreparedMetadata {
+        let properties: [CFString: Any]
+        let transplant: ExifTransplant.Result?
+        let xmp: CGImageMetadata?
+        let xmpSegment: Data?
+        let iccProfile: Data?
+        let hasPacket: Bool
+        let hasSourceExif: Bool
+
+        var exifAdded: Bool { transplant != nil || hasSourceExif }
+        var xmpAdded: Bool { xmp != nil }
+        var xmpSkipped: Bool { hasPacket && xmp == nil }
+        var makerNoteSkipped: Bool { transplant?.makerNote == .dropped }
+    }
+
+    static func prepareMetadata(
+        sourceData: Data,
+        sourceProperties: [CFString: Any],
+        width: Int,
+        height: Int,
+        sidecar: URL?,
+        removePrivate: Bool
+    ) -> PreparedMetadata {
+        let properties = ExportMetadata.properties(from: sourceProperties, width: width, height: height,
+                                                   removePrivate: removePrivate)
+        let transplant = ExifTransplant.segment(fromRAW: sourceData, previewWidth: width, previewHeight: height,
+                                                orientation: .up, removePrivate: removePrivate)
+        let packet = sidecar.flatMap { try? Data(contentsOf: $0) } ?? transplant?.embeddedXMP
+        let xmp = packet.flatMap { ExportMetadata.developedXMP(from: $0, removePrivate: removePrivate) }
+        let xmpSegment = xmp.flatMap(ExportMetadata.packet(of:)).flatMap(JPEGSegments.xmpSegment)
+        // sRGB has no profile in ImageIO's output; say so in the file, whatever the RAW's Exif ColorSpace says.
+        let iccProfile = CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData().flatMap { JPEGSegments.iccSegment($0 as Data) }
+        return PreparedMetadata(
+            properties: properties,
+            transplant: transplant,
+            xmp: xmp,
+            xmpSegment: xmpSegment,
+            iccProfile: iccProfile,
+            hasPacket: packet != nil,
+            hasSourceExif: sourceProperties[kCGImagePropertyExifDictionary] != nil
+        )
+    }
+
+    static func encodePrepared(
+        pixels: CGImage,
+        as format: DevelopedFormat,
+        quality: Double,
+        metadata: PreparedMetadata
+    ) throws(DevelopedError) -> Data {
+        switch format {
+        case .heic:
+            // ImageIO has no way to write a maker note. This is known for the format, so the summary says it once
+            // and does not list every file.
+            return try DevelopedRenderer.encode(pixels, as: .heic, quality: quality, properties: metadata.properties, xmp: metadata.xmp)
+        case .jpeg:
+            let bytes = try DevelopedRenderer.encode(pixels, as: .jpeg, quality: quality, properties: metadata.properties)
+            if let rewritten = JPEGSegments.rewriting(bytes, exif: metadata.transplant?.segment, xmp: metadata.xmpSegment, icc: metadata.iccProfile) {
+                return rewritten
+            }
+            return bytes
+        }
+    }
+
     /// Develops and writes one file. Never overwrites: a taken name gets `-1`, `-2`... The file appears whole or not at
     /// all. `isCancelled` is checked after the render, the slow step; a render that has started cannot be stopped.
-    public static func export(_ source: URL, into folder: URL, as format: DevelopedFormat, quality: Double? = nil,
+    public static func export(_ source: URL, into folder: URL, as format: DevelopedFormat, sizing: ExportSizing? = nil,
                               sidecar: URL? = nil, removePrivate: Bool = false, renderer: DevelopedRenderer,
                               isCancelled: () -> Bool = { false }) throws -> ExportedFile {
         if let known = PhotoFormat(pathExtension: source.pathExtension), !known.isRaw { throw ExportFailure.notRaw }
@@ -42,32 +105,35 @@ public enum DevelopedExporter {
         defer { Perf.end(encodeToken) }
         let sourceProperties = CGImageSourceCreateWithURL(source as CFURL, nil)
             .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] } ?? [:]
-        let properties = ExportMetadata.properties(from: sourceProperties, width: pixels.width, height: pixels.height,
-                                                     removePrivate: removePrivate)
-        let transplant = ExifTransplant.segment(fromRAW: data, previewWidth: pixels.width, previewHeight: pixels.height,
-                                                orientation: .up, removePrivate: removePrivate)
-        let packet = sidecar.flatMap { try? Data(contentsOf: $0) } ?? transplant?.embeddedXMP
-        let xmp = packet.flatMap { ExportMetadata.developedXMP(from: $0, removePrivate: removePrivate) }
-        let quality = quality ?? format.defaultQuality
+        let metadata = prepareMetadata(
+            sourceData: data,
+            sourceProperties: sourceProperties,
+            width: pixels.width,
+            height: pixels.height,
+            sidecar: sidecar,
+            removePrivate: removePrivate
+        )
 
-        var bytes: Data
-        var noteSkipped = false  // a JPEG whose maker note could not be moved (as in V-13)
+        let bytes: Data
+        let exceededMaxFileSizeBytes: Int?
         do {
-            switch format {
-            case .heic:
-                bytes = try DevelopedRenderer.encode(pixels, as: .heic, quality: quality, properties: properties, xmp: xmp)
-                // ImageIO has no way to write a maker note. This is known for the format, so the summary says it once
-                // and does not list every file.
-            case .jpeg:
-                bytes = try DevelopedRenderer.encode(pixels, as: .jpeg, quality: quality, properties: properties)
-                let xmpSegment = xmp.flatMap(ExportMetadata.packet(of:)).flatMap(JPEGSegments.xmpSegment)
-                // sRGB has no profile in ImageIO's output; say so in the file, whatever the RAW's Exif ColorSpace says.
-                let profile = CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData().flatMap { JPEGSegments.iccSegment($0 as Data) }
-                if let rewritten = JPEGSegments.rewriting(bytes, exif: transplant?.segment, xmp: xmpSegment, icc: profile) {
-                    bytes = rewritten
+            switch sizing ?? .quality(format.defaultQuality) {
+            case .quality(let quality):
+                bytes = try autoreleasepool {
+                    try encodePrepared(pixels: pixels, as: format, quality: quality, metadata: metadata)
                 }
-                noteSkipped = transplant?.makerNote == .dropped
+                exceededMaxFileSizeBytes = nil
+            case .maxFileSize(let maxBytes):
+                let solved = try SizeCappedSolver.solve(maxBytes: maxBytes, isCancelled: isCancelled) { probeQuality in
+                    try autoreleasepool {
+                        try encodePrepared(pixels: pixels, as: format, quality: probeQuality, metadata: metadata)
+                    }
+                }
+                bytes = solved.data
+                exceededMaxFileSizeBytes = solved.hitFloor ? solved.data.count : nil
             }
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw ExportFailure.cannotDevelop(describe(error))
         }
@@ -75,22 +141,24 @@ public enum DevelopedExporter {
         let placed = try SafeWrite.place(bytes, in: folder, stem: source.deletingPathExtension().lastPathComponent,
                                          ext: format.fileExtension, attributesFrom: source)
         return ExportedFile(output: placed.output, renamed: placed.renamed,
-                            exifAdded: transplant != nil || sourceProperties[kCGImagePropertyExifDictionary] != nil,
-                            xmpAdded: xmp != nil, makerNoteSkipped: noteSkipped,
-                            xmpSkipped: packet != nil && xmp == nil, attributeWarnings: placed.warnings)
+                            exifAdded: metadata.exifAdded,
+                            xmpAdded: metadata.xmpAdded, makerNoteSkipped: format == .jpeg ? metadata.makerNoteSkipped : false,
+                            xmpSkipped: metadata.xmpSkipped, attributeWarnings: placed.warnings,
+                            exceededMaxFileSizeBytes: exceededMaxFileSizeBytes)
     }
 
     /// Runs the job and returns when it is done (see ``ExportRunner``). One file at a time by default: a develop of a
     /// 61 MP RAW holds about half a gigabyte of pixels, and the decoder already uses every core.
-    public static func run(_ sources: [URL], into folder: URL, as format: DevelopedFormat, quality: Double? = nil,
+    public static func run(_ sources: [URL], into folder: URL, as format: DevelopedFormat, sizing: ExportSizing? = nil,
                            sidecars: [URL: URL] = [:], removePrivate: Bool = false, parallelism: Int = 1,
                            progress: @Sendable (Int) -> Void = { _ in }, isCancelled: @Sendable () -> Bool = { false }) -> ExportSummary {
         let renderer = DevelopedRenderer()
-        return ExportRunner.run(sources, into: folder, parallelism: parallelism, removedPrivate: removePrivate, progress: progress, isCancelled: isCancelled) { source in
+        let maxFileSizeBytes: Int? = if case .maxFileSize(let bytes) = sizing { bytes } else { nil }
+        return ExportRunner.run(sources, into: folder, parallelism: parallelism, removedPrivate: removePrivate, maxFileSizeBytes: maxFileSizeBytes, progress: progress, isCancelled: isCancelled) { source in
             // Core Image and ImageIO hand back autoreleased objects, and a worker's loop never returns to a run loop
             // to drain them: without a pool per file the pixels of every file stay in memory until the job ends.
             try autoreleasepool {
-                try export(source, into: folder, as: format, quality: quality, sidecar: sidecars[source], removePrivate: removePrivate, renderer: renderer, isCancelled: isCancelled)
+                try export(source, into: folder, as: format, sizing: sizing, sidecar: sidecars[source], removePrivate: removePrivate, renderer: renderer, isCancelled: isCancelled)
             }
         }
     }

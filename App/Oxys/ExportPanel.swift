@@ -2,42 +2,95 @@ import AppKit
 import Imaging
 import Library
 
-/// The folder panel behind `⇧⌘E` (V-21): the usual open panel for a folder, with a Format menu under it. It refuses a
-/// folder that holds any of the photos: Oxys writes nothing but sidecars into a photographer's folders.
+/// The folder panel behind `⇧⌘E` (V-21, V-30, V-39): the usual open panel for a folder, with format, compression,
+/// live size estimation, and max-file-size cap controls. It refuses a folder that holds any of the photos: Oxys writes
+/// nothing but sidecars into a photographer's folders.
 @MainActor
-final class ExportPanel: NSObject, NSOpenSavePanelDelegate {
+final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate {
+    struct ExportSelection {
+        let destination: URL
+        let format: ExportFormat
+        let sizing: ExportSizing
+        let removePrivate: Bool
+    }
+
     private let sources: [URL]
     private let formats: [ExportFormat]
+    private let estimator: ExportSizeEstimator
+
     private let menu = NSPopUpButton(frame: .zero, pullsDown: false)
     private let caption = NSTextField(wrappingLabelWithString: "")
-    /// V-22: off unless the user turned it on (and then it stays on, the next time).
-    private let removePrivate = NSButton(checkboxWithTitle: "Remove location and serial numbers", target: nil, action: nil)
+
+    private let sizingModeLabel = NSTextField(labelWithString: "Compression:")
+    private let sizingModeControl = NSSegmentedControl(labels: ["Quality", "Max File Size"], trackingMode: .selectOne, target: nil, action: nil)
+
     /// V-30: per-format quality (0.50–1.00) persisted in UserDefaults for Developed JPEG and Developed HEIC.
     private let qualityLabel = NSTextField(labelWithString: "Quality:")
     private let qualitySlider = NSSlider(value: 92, minValue: 50, maxValue: 100, target: nil, action: nil)
     private let qualityReadout = NSTextField(labelWithString: "92%")
+
+    /// V-39: live extrapolated estimate for Quality mode.
+    private let estimateLabel = NSTextField(labelWithString: "Estimated size:")
+    private let estimateSpinner = NSProgressIndicator()
+    private let estimateReadout = NSTextField(labelWithString: "—")
+
+    /// V-39: per-photo cap (decimal MB) + stepper for Max File Size mode.
+    private let maxSizeLabel = NSTextField(labelWithString: "Max size:")
+    private let maxSizeField = NSTextField(string: "")
+    private let maxSizeStepper = NSStepper()
+    private let maxSizeUnitLabel = NSTextField(labelWithString: "MB per photo")
+    private let maxSizeHint = NSTextField(wrappingLabelWithString: "Automatically adjusts quality per photo to fit within the limit. Keeps full resolution.")
+
+    /// V-22: off unless the user turned it on (and then it stays on, the next time).
+    private let removePrivate = NSButton(checkboxWithTitle: "Remove location and serial numbers", target: nil, action: nil)
+
     private var jpegQuality: Double
     private var heicQuality: Double
+    private var sizingMode: ExportSizingMode
+    private var maxFileSizeMB: Double
+
+    private var sizingModeRow: NSGridRow?
     private var qualityRow: NSGridRow?
+    private var estimateRow: NSGridRow?
+    private var maxSizeRow: NSGridRow?
+    private var maxSizeHintRow: NSGridRow?
+
+    private var estimateState: ExportEstimateState = .idle
+    private var estimateTask: Task<Void, Never>?
+    private var estimateGeneration = 0
 
     /// `remembered` is the raw value of the format used last time; `rememberedRemovePrivate` the switch's last state.
-    init(sources: [URL], remembered: String?, rememberedRemovePrivate: Bool = false) {
+    init(sources: [URL], sidecars: [URL: URL] = [:], remembered: String?, rememberedRemovePrivate: Bool = false) {
         self.sources = sources
+        self.estimator = ExportSizeEstimator(sources: sources, sidecars: sidecars)
+
         let defaults = UserDefaults.standard
         let savedJPEG = defaults.object(forKey: "exportJPEGQuality") as? Double ?? 0.92
         let savedHEIC = defaults.object(forKey: "exportHEICQuality") as? Double ?? 0.80
         self.jpegQuality = min(max(savedJPEG, 0.50), 1.0)
         self.heicQuality = min(max(savedHEIC, 0.50), 1.0)
+        self.sizingMode = defaults.string(forKey: "exportSizingMode").flatMap(ExportSizingMode.init(rawValue:)) ?? .quality
+        let savedMaxMB = defaults.object(forKey: "exportMaxFileSizeMB") as? Double ?? ExportSizing.defaultMaxFileSizeMB
+        self.maxFileSizeMB = ExportSizing.clampMaxFileSizeMB(savedMaxMB)
+
         // A format the system cannot write is not offered.
         formats = ExportFormat.allCases.filter { format in
             format.developedFormat.map(DevelopedRenderer.isSupported) ?? true
         }
         super.init()
+
         menu.addItems(withTitles: formats.map(Self.title))
         menu.selectItem(at: formats.firstIndex { $0.rawValue == remembered } ?? 0)
         menu.setAccessibilityLabel("Export format")
         menu.target = self
         menu.action = #selector(formatChanged)
+
+        sizingModeLabel.setAccessibilityElement(false)
+        sizingModeControl.selectedSegment = sizingMode == .quality ? 0 : 1
+        sizingModeControl.target = self
+        sizingModeControl.action = #selector(sizingModeChanged)
+        sizingModeControl.setAccessibilityLabel("Compression mode")
+
         qualityLabel.setAccessibilityElement(false)
         qualitySlider.isContinuous = true
         qualitySlider.target = self
@@ -46,13 +99,61 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate {
         qualityReadout.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         qualityReadout.textColor = .secondaryLabelColor
         qualityReadout.setAccessibilityElement(false)
+
+        estimateLabel.setAccessibilityElement(false)
+        estimateSpinner.style = .spinning
+        estimateSpinner.controlSize = .small
+        estimateSpinner.isDisplayedWhenStopped = false
+        estimateSpinner.isHidden = true
+        estimateSpinner.setAccessibilityElement(false)
+        estimateReadout.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        estimateReadout.textColor = .secondaryLabelColor
+        estimateReadout.setAccessibilityLabel(sources.count == 1 ? "Estimated file size" : "Estimated total file size")
+
+        maxSizeLabel.setAccessibilityElement(false)
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.minimum = NSNumber(value: ExportSizing.minMaxFileSizeMB)
+        formatter.maximum = NSNumber(value: ExportSizing.maxMaxFileSizeMB)
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 1
+        formatter.usesGroupingSeparator = false
+        maxSizeField.formatter = formatter
+        maxSizeField.alignment = .right
+        maxSizeField.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        maxSizeField.delegate = self
+        maxSizeField.target = self
+        maxSizeField.action = #selector(maxSizeFieldCommitted)
+        maxSizeField.setAccessibilityLabel("Maximum file size in megabytes")
+
+        maxSizeStepper.minValue = ExportSizing.minMaxFileSizeMB
+        maxSizeStepper.maxValue = ExportSizing.maxMaxFileSizeMB
+        maxSizeStepper.increment = 1
+        maxSizeStepper.valueWraps = false
+        maxSizeStepper.target = self
+        maxSizeStepper.action = #selector(maxSizeStepperChanged)
+        maxSizeStepper.setAccessibilityLabel("Step maximum file size")
+
+        maxSizeUnitLabel.textColor = .secondaryLabelColor
+        maxSizeUnitLabel.setAccessibilityElement(false)
+
+        maxSizeHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        maxSizeHint.textColor = .secondaryLabelColor
+        maxSizeHint.preferredMaxLayoutWidth = Self.captionWidth
+        maxSizeHint.setAccessibilityElement(false)
+
         removePrivate.state = rememberedRemovePrivate ? .on : .off
+        removePrivate.target = self
+        removePrivate.action = #selector(removePrivateChanged)
         removePrivate.setAccessibilityHelp(Self.removePrivateHelp)
+
         caption.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         caption.textColor = .secondaryLabelColor
         caption.preferredMaxLayoutWidth = Self.captionWidth
         caption.setAccessibilityElement(false)   // VoiceOver reads it as the menu's help instead
-        formatChanged()
+
+        syncMaxSizeControls(updateField: true)
+        applyCurrentState(triggerEstimate: false)
     }
 
     /// The caption wraps at this width, so its height is the same whichever format is chosen.
@@ -81,24 +182,35 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate {
     /// What the switch takes out, for the VoiceOver help and the summary.
     static let removePrivateHelp = "Takes out the GPS position, camera owner name, camera and lens serial numbers, maker note, and IPTC/XMP place and contact fields. The rating and label stay for a developed file, and not for an unchanged embedded JPEG."
 
-    @objc private func formatChanged() {
-        let format = formats[max(0, menu.indexOfSelectedItem)]
-        caption.stringValue = Self.detail(format)
-        menu.setAccessibilityHelp(Self.detail(format))
-        qualityRow?.isHidden = !format.isDeveloped
-        if format == .developedHEIC {
-            let pct = Int(round(heicQuality * 100))
-            qualitySlider.doubleValue = Double(pct)
-            qualityReadout.stringValue = "\(pct)%"
-        } else if format == .developedJPEG {
-            let pct = Int(round(jpegQuality * 100))
-            qualitySlider.doubleValue = Double(pct)
-            qualityReadout.stringValue = "\(pct)%"
+    private var selectedFormat: ExportFormat {
+        formats[max(0, menu.indexOfSelectedItem)]
+    }
+
+    private func currentQuality(for format: ExportFormat) -> Double {
+        format == .developedHEIC ? heicQuality : jpegQuality
+    }
+
+    private var currentSizing: ExportSizing {
+        switch sizingMode {
+        case .quality:
+            return .quality(currentQuality(for: selectedFormat))
+        case .maxFileSize:
+            return .maxFileSize(bytes: ExportSizing.bytes(fromMB: maxFileSizeMB))
         }
     }
 
+    @objc private func formatChanged() {
+        applyCurrentState(triggerEstimate: true, clearPreviousEstimate: true)
+    }
+
+    @objc private func sizingModeChanged() {
+        sizingMode = sizingModeControl.selectedSegment == 1 ? .maxFileSize : .quality
+        UserDefaults.standard.set(sizingMode.rawValue, forKey: "exportSizingMode")
+        applyCurrentState(triggerEstimate: true)
+    }
+
     @objc private func qualityChanged() {
-        let format = formats[max(0, menu.indexOfSelectedItem)]
+        let format = selectedFormat
         let pct = Int(round(qualitySlider.doubleValue))
         let q = Double(pct) / 100.0
         qualityReadout.stringValue = "\(pct)%"
@@ -109,10 +221,190 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate {
             jpegQuality = q
             UserDefaults.standard.set(q, forKey: "exportJPEGQuality")
         }
+        scheduleEstimate(immediate: false)
+    }
+
+    @objc private func maxSizeStepperChanged() {
+        maxFileSizeMB = ExportSizing.clampMaxFileSizeMB(maxSizeStepper.doubleValue)
+        UserDefaults.standard.set(maxFileSizeMB, forKey: "exportMaxFileSizeMB")
+        syncMaxSizeControls(updateField: true)
+    }
+
+    @objc private func maxSizeFieldCommitted() {
+        commitMaxSizeField()
+    }
+
+    @objc private func removePrivateChanged() {
+        if selectedFormat.isDeveloped && sizingMode == .quality {
+            scheduleEstimate(immediate: true)
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === maxSizeField else { return }
+        if let parsed = parseMaxSizeMB(maxSizeField.stringValue) {
+            maxFileSizeMB = ExportSizing.clampMaxFileSizeMB(parsed)
+            UserDefaults.standard.set(maxFileSizeMB, forKey: "exportMaxFileSizeMB")
+            syncMaxSizeControls(updateField: false)
+        }
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard (obj.object as? NSTextField) === maxSizeField else { return }
+        commitMaxSizeField()
+    }
+
+    private func commitMaxSizeField() {
+        if let parsed = parseMaxSizeMB(maxSizeField.stringValue) {
+            maxFileSizeMB = ExportSizing.clampMaxFileSizeMB(parsed)
+        }
+        UserDefaults.standard.set(maxFileSizeMB, forKey: "exportMaxFileSizeMB")
+        syncMaxSizeControls(updateField: true)
+    }
+
+    private func parseMaxSizeMB(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let formatter = maxSizeField.formatter as? NumberFormatter,
+           let number = formatter.number(from: trimmed) {
+            return number.doubleValue
+        }
+        return Double(trimmed.replacingOccurrences(of: ",", with: "."))
+    }
+
+    private static func formatMBInput(_ mb: Double) -> String {
+        let rounded = mb.rounded()
+        if abs(mb - rounded) < 0.05 {
+            return String(Int(rounded))
+        }
+        return String(format: "%.1f", mb)
+    }
+
+    private func syncMaxSizeControls(updateField: Bool) {
+        maxSizeStepper.doubleValue = maxFileSizeMB
+        if updateField {
+            maxSizeField.stringValue = Self.formatMBInput(maxFileSizeMB)
+        }
+    }
+
+    private func applyCurrentState(triggerEstimate: Bool, clearPreviousEstimate: Bool = false) {
+        let format = selectedFormat
+        caption.stringValue = Self.detail(format)
+        menu.setAccessibilityHelp(Self.detail(format))
+
+        let showDeveloped = format.isDeveloped
+        let showQuality = showDeveloped && sizingMode == .quality
+        let showMaxSize = showDeveloped && sizingMode == .maxFileSize
+
+        sizingModeRow?.isHidden = !showDeveloped
+        qualityRow?.isHidden = !showQuality
+        estimateRow?.isHidden = !showQuality
+        maxSizeRow?.isHidden = !showMaxSize
+        maxSizeHintRow?.isHidden = !showMaxSize
+
+        if format == .developedHEIC {
+            let pct = Int(round(heicQuality * 100))
+            qualitySlider.doubleValue = Double(pct)
+            qualityReadout.stringValue = "\(pct)%"
+        } else if format == .developedJPEG {
+            let pct = Int(round(jpegQuality * 100))
+            qualitySlider.doubleValue = Double(pct)
+            qualityReadout.stringValue = "\(pct)%"
+        }
+
+        if triggerEstimate {
+            if showQuality {
+                scheduleEstimate(immediate: true, clearPrevious: clearPreviousEstimate)
+            } else {
+                cancelEstimate()
+            }
+        }
+    }
+
+    private func cancelEstimate() {
+        estimateGeneration += 1
+        estimateTask?.cancel()
+        estimateTask = nil
+        updateEstimateUI(.idle)
+    }
+
+    private func scheduleEstimate(immediate: Bool, clearPrevious: Bool = false) {
+        guard let developed = selectedFormat.developedFormat, sizingMode == .quality else {
+            cancelEstimate()
+            return
+        }
+        let quality = currentQuality(for: selectedFormat)
+        let privateOff = removePrivate.state == .on
+
+        estimateGeneration += 1
+        let generation = estimateGeneration
+        estimateTask?.cancel()
+
+        let previous: ExportSizeEstimate? = if clearPrevious {
+            nil
+        } else {
+            switch estimateState {
+            case .estimated(let est): est
+            case .estimating(let prev): prev
+            default: nil
+            }
+        }
+        updateEstimateUI(.estimating(previous: previous))
+
+        let estimator = self.estimator
+        estimateTask = Task { @MainActor [weak self] in
+            if !immediate {
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+            guard !Task.isCancelled, let self, self.estimateGeneration == generation else { return }
+            do {
+                let outcome = try await estimator.estimateOutcome(format: developed, quality: quality, removePrivate: privateOff)
+                guard !Task.isCancelled, self.estimateGeneration == generation else { return }
+                switch outcome {
+                case .estimated(let estimate):
+                    self.updateEstimateUI(.estimated(estimate))
+                case .noRawFiles:
+                    self.updateEstimateUI(.noRawFiles)
+                case .unavailable:
+                    self.updateEstimateUI(.unavailable)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.estimateGeneration == generation else { return }
+                self.updateEstimateUI(.unavailable)
+            }
+        }
+    }
+
+    private func updateEstimateUI(_ state: ExportEstimateState) {
+        estimateState = state
+        switch state {
+        case .idle:
+            estimateSpinner.stopAnimation(nil)
+            estimateSpinner.isHidden = true
+            estimateReadout.stringValue = "—"
+        case .estimating(let previous):
+            estimateSpinner.isHidden = false
+            estimateSpinner.startAnimation(nil)
+            estimateReadout.stringValue = previous.map(ExportSizeFormatter.formatEstimate) ?? "Estimating…"
+        case .estimated(let estimate):
+            estimateSpinner.stopAnimation(nil)
+            estimateSpinner.isHidden = true
+            estimateReadout.stringValue = ExportSizeFormatter.formatEstimate(estimate)
+        case .noRawFiles:
+            estimateSpinner.stopAnimation(nil)
+            estimateSpinner.isHidden = true
+            estimateReadout.stringValue = "No RAW files selected"
+        case .unavailable:
+            estimateSpinner.stopAnimation(nil)
+            estimateSpinner.isHidden = true
+            estimateReadout.stringValue = "Unavailable"
+        }
     }
 
     /// Shows the panel. Nil when the user cancels.
-    func run(lastFolder: String?) -> (URL, ExportFormat, removePrivate: Bool)? {
+    func run(lastFolder: String?) -> ExportSelection? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -123,13 +415,15 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate {
         if let lastFolder { panel.directoryURL = URL(fileURLWithPath: lastFolder, isDirectory: true) }
         panel.delegate = self
 
-        // A label column and a field column, as in the Save panel: "Format:" right-aligned, the menu and its caption
-        // left-aligned under each other. The grid is pinned 20 pt from the left, the edge of the panel's own controls.
-        // The panel centers an accessory view that is only as wide as its content, so the view is full width.
+        // A label column and a field column, as in the Save panel: labels right-aligned, controls left-aligned under
+        // each other. The grid is pinned 20 pt from the left, the edge of the panel's own controls.
         let label = NSTextField(labelWithString: "Format:")
         label.setAccessibilityElement(false)
         menu.translatesAutoresizingMaskIntoConstraints = false
         menu.widthAnchor.constraint(equalToConstant: 310).isActive = true   // fits all three format labels without truncation
+
+        sizingModeControl.translatesAutoresizingMaskIntoConstraints = false
+
         qualitySlider.translatesAutoresizingMaskIntoConstraints = false
         qualitySlider.widthAnchor.constraint(equalToConstant: 200).isActive = true
         qualityReadout.translatesAutoresizingMaskIntoConstraints = false
@@ -138,33 +432,72 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate {
         qualityStack.orientation = .horizontal
         qualityStack.spacing = 8
         qualityStack.alignment = .centerY
+
+        estimateSpinner.translatesAutoresizingMaskIntoConstraints = false
+        estimateReadout.translatesAutoresizingMaskIntoConstraints = false
+        let estimateStack = NSStackView(views: [estimateSpinner, estimateReadout])
+        estimateStack.orientation = .horizontal
+        estimateStack.spacing = 6
+        estimateStack.alignment = .centerY
+
+        maxSizeField.translatesAutoresizingMaskIntoConstraints = false
+        maxSizeField.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        maxSizeStepper.translatesAutoresizingMaskIntoConstraints = false
+        maxSizeUnitLabel.translatesAutoresizingMaskIntoConstraints = false
+        let maxSizeStack = NSStackView(views: [maxSizeField, maxSizeStepper, maxSizeUnitLabel])
+        maxSizeStack.orientation = .horizontal
+        maxSizeStack.spacing = 6
+        maxSizeStack.alignment = .centerY
+
         removePrivate.translatesAutoresizingMaskIntoConstraints = false
+
         let grid = NSGridView(views: [
             [label, menu],
             [NSGridCell.emptyContentView, caption],
+            [sizingModeLabel, sizingModeControl],
             [qualityLabel, qualityStack],
+            [estimateLabel, estimateStack],
+            [maxSizeLabel, maxSizeStack],
+            [NSGridCell.emptyContentView, maxSizeHint],
             [NSGridCell.emptyContentView, removePrivate],
         ])
         grid.columnSpacing = 8
-        grid.rowSpacing = 4
+        grid.rowSpacing = 6
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 1).xPlacement = .leading
         grid.row(at: 0).yPlacement = .center
         grid.row(at: 2).yPlacement = .center
-        qualityRow = grid.row(at: 2)
+        grid.row(at: 3).yPlacement = .center
+        grid.row(at: 4).yPlacement = .center
+        grid.row(at: 5).yPlacement = .center
+        sizingModeRow = grid.row(at: 2)
+        qualityRow = grid.row(at: 3)
+        estimateRow = grid.row(at: 4)
+        maxSizeRow = grid.row(at: 5)
+        maxSizeHintRow = grid.row(at: 6)
         grid.translatesAutoresizingMaskIntoConstraints = false
 
-        // Height for the tallest caption (with the quality row visible), so the panel does not resize when the choice changes.
-        let chosen = menu.indexOfSelectedItem
+        // Measure the tallest state across all (format, compression mode) pairs so switching never resizes or clips.
+        let chosenFormatIndex = menu.indexOfSelectedItem
+        let chosenMode = sizingMode
         var height: CGFloat = 0
-        qualityRow?.isHidden = false
         for (i, format) in formats.enumerated() {
             menu.selectItem(at: i)
-            caption.stringValue = Self.detail(format)
-            height = max(height, grid.fittingSize.height)
+            if format.isDeveloped {
+                for mode in ExportSizingMode.allCases {
+                    sizingMode = mode
+                    applyCurrentState(triggerEstimate: false)
+                    height = max(height, grid.fittingSize.height)
+                }
+            } else {
+                applyCurrentState(triggerEstimate: false)
+                height = max(height, grid.fittingSize.height)
+            }
         }
-        menu.selectItem(at: chosen)
-        formatChanged()
+        menu.selectItem(at: chosenFormatIndex)
+        sizingMode = chosenMode
+        sizingModeControl.selectedSegment = sizingMode == .quality ? 0 : 1
+        applyCurrentState(triggerEstimate: false)
 
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: height + 16))
         container.autoresizingMask = [.width]
@@ -175,8 +508,21 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate {
         ])
         panel.accessoryView = container
 
+        scheduleEstimate(immediate: true)
+        defer {
+            cancelEstimate()
+            let estimator = self.estimator
+            Task { await estimator.reset() }
+        }
+
         guard panel.runModal() == .OK, let destination = panel.url else { return nil }
-        return (destination, formats[max(0, menu.indexOfSelectedItem)], removePrivate.state == .on)
+        commitMaxSizeField()
+        return ExportSelection(
+            destination: destination,
+            format: selectedFormat,
+            sizing: currentSizing,
+            removePrivate: removePrivate.state == .on
+        )
     }
 
     // MARK: NSOpenSavePanelDelegate

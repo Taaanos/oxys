@@ -46,6 +46,8 @@ public struct ExportedFile: Sendable, Equatable {
     public var xmpSkipped = false
     /// What of the file's own attributes could not be copied; empty when all was.
     public var attributeWarnings: [String]
+    /// Non-nil when a size-capped export hit minimum quality and still exceeded the target cap (V-39).
+    public var exceededMaxFileSizeBytes: Int? = nil
 }
 
 /// The result of a job: what was written, and everything that was not, with the reason.
@@ -70,6 +72,10 @@ public struct ExportSummary: Sendable, Equatable {
     public var destination: URL?
     /// The job removed location and serial numbers (V-22).
     public var removedPrivate = false
+    /// Per-photo max file size target in bytes when capped export was used (V-39).
+    public var maxFileSizeBytes: Int? = nil
+    /// Files that hit minimum quality and still exceeded `maxFileSizeBytes`, paired with their actual size (V-39).
+    public var exceededMaxFileSize: [Item] = []
 
     public init() {}
     public var hasProblems: Bool {
@@ -116,6 +122,7 @@ enum ExportRunner {
     /// depend on timing. `isCancelled` is checked before each file; a file is written whole, so a cancel leaves no
     /// partial file. `progress` gets the number of files done, from any thread.
     static func run(_ sources: [URL], into folder: URL, parallelism: Int, removedPrivate: Bool = false,
+                    maxFileSizeBytes: Int? = nil,
                     progress: @Sendable (Int) -> Void, isCancelled: @Sendable () -> Bool,
                     perFile: @Sendable (URL) throws -> ExportedFile) -> ExportSummary {
         enum Outcome { case done(ExportedFile), noJPEG, notRaw, cannotDevelop(String), failed(String) }
@@ -158,6 +165,7 @@ enum ExportRunner {
         summary.total = sources.count
         summary.destination = folder
         summary.removedPrivate = removedPrivate
+        summary.maxFileSizeBytes = maxFileSizeBytes
         for (i, source) in sources.enumerated() {
             let name = source.lastPathComponent
             switch outcomes.withLock({ $0[i] }) {
@@ -172,6 +180,9 @@ enum ExportRunner {
                     summary.attributeWarnings.append(.init(name: name, detail: result.attributeWarnings.joined(separator: ", ")))
                 }
                 if result.renamed { summary.renamed.append(.init(name: name, detail: result.output.lastPathComponent)) }
+                if let actual = result.exceededMaxFileSizeBytes {
+                    summary.exceededMaxFileSize.append(.init(name: result.output.lastPathComponent, detail: ExportSizeFormatter.formatActual(bytes: actual)))
+                }
             case .noJPEG: summary.withoutEmbeddedJPEG.append(name)
             case .notRaw: summary.notRaw.append(name)
             case .cannotDevelop(let reason): summary.couldNotDevelop.append(.init(name: name, detail: reason))

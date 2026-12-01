@@ -30,7 +30,7 @@ final class ExtractJob {
     var isShowing: Bool { if case .idle = state { false } else { true } }
 
     /// Starts the job on a background thread. Does nothing while another job runs. `finished` gets the spoken summary.
-    func start(_ sources: [URL], into folder: URL, format: ExportFormat, exactBytes: Bool, quality: Double?, sidecars: [URL: URL],
+    func start(_ sources: [URL], into folder: URL, format: ExportFormat, exactBytes: Bool, sizing: ExportSizing?, sidecars: [URL: URL],
                removePrivate: Bool = false, finished: @escaping @MainActor @Sendable (String) -> Void) {
         guard !isRunning, !sources.isEmpty else { return }
         cancelFlag.set(false)
@@ -51,7 +51,7 @@ final class ExtractJob {
             let cancelled: @Sendable () -> Bool = { flag.isSet }
             let summary: ExportSummary
             if let developed = format.developedFormat {
-                summary = DevelopedExporter.run(sources, into: folder, as: developed, quality: quality, sidecars: sidecars, removePrivate: removePrivate,
+                summary = DevelopedExporter.run(sources, into: folder, as: developed, sizing: sizing, sidecars: sidecars, removePrivate: removePrivate,
                                                 progress: progress, isCancelled: cancelled)
             } else {
                 summary = EmbeddedJPEGExtractor.run(sources, into: folder, exactBytes: exactBytes, sidecars: sidecars,
@@ -89,6 +89,7 @@ final class ExtractJob {
         if !s.couldNotDevelop.isEmpty { parts.append("\(s.couldNotDevelop.count.formatted()) couldn’t be developed") }
         if !s.notRaw.isEmpty { parts.append("\(s.notRaw.count.formatted()) skipped, not RAW") }
         if !s.failed.isEmpty { parts.append("\(s.failed.count.formatted()) failed") }
+        if !s.exceededMaxFileSize.isEmpty { parts.append("\(s.exceededMaxFileSize.count.formatted()) saved above size limit at minimum quality") }
         return parts.joined(separator: ", ")
     }
 }
@@ -148,9 +149,17 @@ private struct SummaryView: View {
             if summary.exifAdded > 0 {
                 Text(note).font(.caption).foregroundStyle(Plate.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if summary.hasProblems || !summary.renamed.isEmpty {
+            if summary.hasProblems || !summary.renamed.isEmpty || !summary.exceededMaxFileSize.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
+                        if let cap = summary.maxFileSizeBytes, !summary.exceededMaxFileSize.isEmpty {
+                            let capText = ExportSizeFormatter.formatTarget(bytes: cap)
+                            list("Saved above \(capText) limit",
+                                 summary.exceededMaxFileSize.map { "\($0.name) (\($0.detail))" },
+                                 icon: "info.circle",
+                                 tint: Plate.secondary,
+                                 note: "Even at lowest quality, these files couldn’t fit under \(capText) at full resolution. Saved at the smallest possible size.")
+                        }
                         list("No embedded JPEG", summary.withoutEmbeddedJPEG, icon: "exclamationmark.triangle.fill")
                         list("Couldn’t be developed", summary.couldNotDevelop.map { "\($0.name): \($0.detail)" }, icon: "xmark.octagon.fill")
                         list("XMP not copied (the packet couldn’t be read)", summary.xmpSkipped, icon: "exclamationmark.triangle.fill")
@@ -193,6 +202,9 @@ private struct SummaryView: View {
         case .embeddedJPEG: text += " The image data is unchanged."
         case .developedJPEG: text += " Developed at the decoder’s defaults, as sRGB."
         case .developedHEIC: text += " Developed at the decoder’s defaults, as 10-bit Display P3. HEIC files don’t store maker notes."
+        }
+        if format.isDeveloped, let cap = summary.maxFileSizeBytes {
+            text += " Capped at \(ExportSizeFormatter.formatTarget(bytes: cap)) per file."
         }
         return text
     }

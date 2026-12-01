@@ -55,6 +55,8 @@ public enum PerfInterval: String, CaseIterable, Sendable {
     case exportDevelop = "export-develop"
     /// Encoding a developed image to JPEG or HEIC and adding its metadata (V-21). A job has one per file.
     case exportEncode = "export-encode"
+    /// Trial-encoding sample photos in the background to estimate export size (V-39).
+    case exportEstimate = "export-estimate"
     /// Giving the allocator's free pages back to the system once the frame pipeline is idle (P-04).
     case memoryRelief = "memory-relief"
 
@@ -86,6 +88,7 @@ public enum PerfInterval: String, CaseIterable, Sendable {
         case .extractFile: "extract-file"
         case .exportDevelop: "export-develop"
         case .exportEncode: "export-encode"
+        case .exportEstimate: "export-estimate"
         case .memoryRelief: "memory-relief"
         }
     }
