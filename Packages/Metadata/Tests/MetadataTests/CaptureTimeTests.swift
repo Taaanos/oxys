@@ -1,6 +1,9 @@
+import CoreGraphics
 import Foundation
 import Containers
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import Metadata
 
 @Suite struct CaptureTimeTests {
@@ -35,14 +38,42 @@ import Testing
         #expect(CaptureTime.parse(dateTimeOriginal: text, timeZone: utc) == nil)
     }
 
-    @Test func badOffsetFallsBackToTheGivenZone() throws {
-        let a = try #require(CaptureTime.parse(dateTimeOriginal: "2026:09:30 14:05:09", offset: "+99:00", timeZone: utc))
+    @Test(arguments: ["+15:00", "-15:00", "+02:70", "+99:00"])
+    func badOffsetFallsBackToTheGivenZone(_ offset: String) throws {
+        let a = try #require(CaptureTime.parse(dateTimeOriginal: "2026:09:30 14:05:09", offset: offset, timeZone: utc))
         let b = try #require(CaptureTime.parse(dateTimeOriginal: "2026:09:30 14:05:09", timeZone: utc))
         #expect(a == b)
     }
 
     @Test func missingFileHasNoTime() {
         #expect(CaptureTime.read(from: URL(fileURLWithPath: "/nonexistent/IMG_0001.ARW")) == nil)
+    }
+
+    @Test func readsCaptureTimeFromAJPEGOnDisk() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oxys-capturetime-test-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try #require(CGContext(
+            data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(ctx.makeImage())
+        let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        let props: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifDateTimeOriginal: "2026:09:30 14:05:09",
+                kCGImagePropertyExifSubsecTimeOriginal: "25",
+                "OffsetTimeOriginal" as CFString: "+02:00",
+            ],
+        ]
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let actual = try #require(CaptureTime.read(from: url))
+        let expected = try #require(CaptureTime.parse(dateTimeOriginal: "2026:09:30 14:05:09", subseconds: "25", offset: "+02:00"))
+        #expect(abs(actual.timeIntervalSince(expected)) < 1e-6)
     }
 }
 

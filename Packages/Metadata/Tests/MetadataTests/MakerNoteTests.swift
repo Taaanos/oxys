@@ -481,24 +481,6 @@ import Testing
 
     // MARK: hostile files
 
-    @Test func damagedFilesNeverTrap() {
-        let seeds = [sonyFile(), canonFile(afInfo: canonAFInfo2(inFocus: 10)), nikonFile(afInfo: nikonAF()), Data(fujiTIFF(focus: [1, 1]))]
-        var state: UInt64 = 0x9E3779B97F4A7C15
-        func next() -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int(truncatingIfNeeded: state >> 33)
-        }
-        for seed in seeds {
-            for _ in 0..<400 {
-                var bytes = Array(seed)
-                for _ in 0..<(1 + next() % 6) { bytes[next() % bytes.count] = UInt8(truncatingIfNeeded: next()) }
-                if next() % 4 == 0 { bytes.removeLast(next() % bytes.count) }
-                _ = MakerNoteReader.read(from: Data(bytes))
-            }
-        }
-        for length in 0..<64 { _ = MakerNoteReader.read(from: Data(repeating: 0xFF, count: length)) }
-    }
-
     @Test func notAnImageGivesNil() {
         #expect(MakerNoteReader.read(from: Data("hello".utf8)) == nil)
         #expect(MakerNoteReader.read(from: Data()) == nil)

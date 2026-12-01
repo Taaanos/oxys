@@ -1,6 +1,8 @@
+import CoreGraphics
 import Foundation
 import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import Metadata
 
 @Suite struct ExifFormatTests {
@@ -125,6 +127,60 @@ import Testing
         #expect(kept.count <= 10)
         #expect(kept.contains(24))
     }
+
+    @Test func readsAndCachesExifFromAJPEGOnDisk() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oxys-exif-test-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try #require(CGContext(
+            data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 16,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(ctx.makeImage())
+        let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        let props: [CFString: Any] = [
+            kCGImagePropertyTIFFDictionary: [
+                kCGImagePropertyTIFFMake: "Sony",
+                kCGImagePropertyTIFFModel: "ILCE-7RM5",
+            ],
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifLensModel: "FE 35mm F1.4 GM",
+                kCGImagePropertyExifFocalLength: 35.0,
+                kCGImagePropertyExifFNumber: 1.4,
+                kCGImagePropertyExifExposureTime: 1.0 / 500,
+                kCGImagePropertyExifISOSpeedRatings: [100],
+                kCGImagePropertyExifDateTimeOriginal: "2026:10:01 12:34:56",
+            ],
+            kCGImagePropertyGPSDictionary: [
+                kCGImagePropertyGPSLatitude: 47.82,
+                kCGImagePropertyGPSLatitudeRef: "N",
+                kCGImagePropertyGPSLongitude: 13.05,
+                kCGImagePropertyGPSLongitudeRef: "E",
+            ],
+        ]
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let direct = try #require(ExifReader.read(from: url))
+        #expect(direct.camera == "Sony ILCE-7RM5")
+        #expect(direct.lens == "FE 35mm F1.4 GM")
+        #expect(direct.focalLength == "35 mm")
+        #expect(direct.aperture == "f/1.4")
+        #expect(direct.shutter == "1/500 s")
+        #expect(direct.iso == "ISO 100")
+        #expect(direct.dimensions == "4 × 2")
+        #expect(direct.fileSize != nil)
+        #expect(direct.captureTime != nil)
+        #expect(direct.gps == ExifInfo.GPS(latitude: 47.82, longitude: 13.05, altitude: nil))
+
+        let cache = ExifCache()
+        #expect(cache.cached(url) == nil)
+        let loaded = try #require(cache.info(for: url))
+        #expect(loaded == direct)
+        #expect(cache.cached(url) == .info(direct))
+    }
 }
 
 @Suite struct ExifCompareTests {
@@ -176,7 +232,11 @@ import Testing
         b.dimensions = "4000 × 3000"
         a.fileSize = "20 MB"
         b.fileSize = "30 MB"
-        #expect(a.compareFields(against: b).allSatisfy { !$0.differs })
+        a.gps = ExifInfo.GPS(latitude: 47.82, longitude: 13.05, altitude: 420)
+        b.gps = ExifInfo.GPS(latitude: 35.68, longitude: 139.77, altitude: 40)
+        let fields = a.compareFields(against: b)
+        #expect(fields.count == 4)
+        #expect(fields.allSatisfy { !$0.differs })
     }
 
     @Test func withoutTheOtherPhotoNothingIsMarked() {

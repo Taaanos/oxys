@@ -40,9 +40,9 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
 
 // MARK: - Synthetic MakerNote / EXIF Builder
 
-private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
+private func buildRandomBrandTIFF(rng: inout SeededRNG, make forcedMake: String? = nil, validAF: Bool = false) -> Data {
     let fixture = TIFFFixture(bigEndian: rng.bool())
-    let make = rng.pick(["SONY", "Canon", "NIKON CORPORATION", "FUJIFILM", "Leica Camera AG"])
+    let make = forcedMake ?? rng.pick(["SONY", "Canon", "NIKON CORPORATION", "FUJIFILM", "Leica Camera AG"])
     let orient = rng.int(in: 1...8)
     let dateStr = String(format: "2026:%02d:%02d %02d:%02d:%02d",
                          rng.int(in: 1...12), rng.int(in: 1...28),
@@ -50,23 +50,25 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
 
     let exif: [TIFFFixture.Entry] = [
         fixture.ascii(0x9003, dateStr),
+        fixture.longs(0xA002, [6000]),
+        fixture.longs(0xA003, [4000]),
         fixture.ascii(0xA434, "FE 35mm F1.4 GM"),
         fixture.rationals(0x920A, [(rng.int(in: 14...600), max(1, rng.int(in: 1...10)))]),
     ]
 
-    let afX = rng.int(in: 0...6000)
-    let afY = rng.int(in: 0...4000)
+    let afX = validAF ? rng.int(in: 1...6000) : rng.int(in: 0...6000)
+    let afY = validAF ? rng.int(in: 1...4000) : rng.int(in: 0...4000)
     let afMode = rng.int(in: 0...10)
-    let sonyModel = rng.pick(["ILCE-7RM5", "ILCE-7CM2", "ZV-1", "DSC-RX100M3", "DSC-RX100M7", "SLT-A99"])
+    let sonyModel = validAF ? "ILCE-7RM5" : rng.pick(["ILCE-7RM5", "ILCE-7CM2", "ZV-1", "DSC-RX100M3", "DSC-RX100M7", "SLT-A99"])
     let fw = rng.int(in: 0...800)
     let fh = rng.int(in: 0...800)
     let valid = rng.pick([0, 1, 257])
-    let sonyFocusMode = UInt8(rng.pick([0, 2, 3, 4, 6]))
+    let sonyFocusMode = validAF ? UInt8(2) : UInt8(rng.pick([0, 2, 3, 4, 6]))
     let sonyAreaMode = UInt8(rng.pick([0, 1, 3, 11, 12, 13]))
     let sonyTracking = UInt8(rng.pick([0, 1, 2]))
     let nikonSub = TIFFFixture(bigEndian: rng.bool())
     let nikonVer = rng.pick(["0101", "0300", "0301", "0400", "0401", "0402"])
-    let nikonCropped = rng.bool()
+    let nikonCropped = validAF ? false : rng.bool()
     let nikonCropW = 3984, nikonCropH = 2656
     let nikonAFBlob: [UInt8] = {
         let base = nikonVer.hasPrefix("01") ? 0x10 : (nikonVer.hasPrefix("04") ? 0x3E : 0x2A)
@@ -96,7 +98,7 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
         case "Canon":
             let entries = [
                 fixture.ascii(0x0095, "RF50mm F1.2 L USM"),
-                fixture.shorts(0x0038, [1, 1, 6000, 4000, 200, 200, 100, -100, 1], signed: true),
+                fixture.shorts(0x0026, [28, 2, 1, 1, 6000, 4000, 6000, 4000, 200, 200, afX - 3000, 2000 - afY, 1, 1], signed: true),
             ]
             return fixture.ifd(entries, origin: position, base: 0).bytes
         case "NIKON CORPORATION":
@@ -128,8 +130,25 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
 
 @Suite struct MetadataFuzzTests {
     @Test(arguments: [UInt64(0x7001), 0x7002, 0x7003, 0x7004, 0x7005, 0x7006])
-    func mutatedMetadataNeverTrapsAndPreservesInvariants(seed: UInt64) {
+    func mutatedMetadataNeverTrapsAndPreservesInvariants(seed: UInt64) throws {
         var rng = SeededRNG(seed: seed)
+
+        for brand in ["SONY", "Canon", "NIKON CORPORATION", "FUJIFILM"] {
+            let unmutated = buildRandomBrandTIFF(rng: &rng, make: brand, validAF: true)
+            let note = try #require(MakerNoteReader.read(from: unmutated), "seed=\(hex(seed)) brand=\(brand): nil MakerNoteInfo")
+            #expect(note.af != nil, "seed=\(hex(seed)) brand=\(brand): nil AFDetection")
+            let transplanted = try #require(
+                ExifTransplant.segment(fromRAW: unmutated, previewWidth: 1600, previewHeight: 1200, orientation: .up),
+                "seed=\(hex(seed)) brand=\(brand): nil ExifTransplant"
+            )
+            #expect(transplanted.makerNote == .copied, "seed=\(hex(seed)) brand=\(brand): makerNote not copied")
+        }
+
+        var makerNoteHits = 0
+        var afHits = 0
+        var transplantHits = 0
+        var app1TransplantHits = 0
+        var dateTimeHits = 0
 
         for i in 0..<300 {
             var bytes: [UInt8]
@@ -170,14 +189,18 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
             let data = Data(bytes)
 
             // 1. MakerNoteReader: never traps/loops; any decoded AF points must have finite coordinates.
-            if let note = MakerNoteReader.read(from: data), let af = note.af {
-                #expect(!af.points.isEmpty, "seed=\(hex(seed)) case=\(i): AFDetection had empty points")
-                for pt in af.points {
-                    #expect(pt.x.isFinite && pt.y.isFinite,
-                            "seed=\(hex(seed)) case=\(i): non-finite AFPoint (\(pt.x), \(pt.y))")
-                    if let area = pt.area {
-                        #expect(area.width.isFinite && area.height.isFinite,
-                                "seed=\(hex(seed)) case=\(i): non-finite AFAreaSize")
+            if let note = MakerNoteReader.read(from: data) {
+                makerNoteHits += 1
+                if let af = note.af {
+                    afHits += 1
+                    #expect(!af.points.isEmpty, "seed=\(hex(seed)) case=\(i): AFDetection had empty points")
+                    for pt in af.points {
+                        #expect(pt.x.isFinite && pt.y.isFinite,
+                                "seed=\(hex(seed)) case=\(i): non-finite AFPoint (\(pt.x), \(pt.y))")
+                        if let area = pt.area {
+                            #expect(area.width.isFinite && area.height.isFinite,
+                                    "seed=\(hex(seed)) case=\(i): non-finite AFAreaSize")
+                        }
                     }
                 }
             }
@@ -186,6 +209,7 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
             let orient = rng.pick(ExifOrientation.allCases)
             if let transplanted = ExifTransplant.segment(fromRAW: data, previewWidth: 1600, previewHeight: 1200,
                                                          orientation: orient, removePrivate: rng.bool()) {
+                transplantHits += 1
                 let seg = transplanted.segment
                 #expect(seg.count >= 10 && seg[seg.startIndex] == 0xFF && seg[seg.startIndex + 1] == 0xE1,
                         "seed=\(hex(seed)) case=\(i): invalid APP1 prefix")
@@ -197,11 +221,21 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
             // 3. ExifTransplant from APP1 Exif segment wrapper: never traps.
             let app1 = Data([0xFF, 0xE1, UInt8(((data.count + 8) >> 8) & 0xFF), UInt8((data.count + 8) & 0xFF)])
                 + Data("Exif\0\0".utf8) + data
-            _ = ExifTransplant.segment(fromExifSegment: app1, previewWidth: 1600, previewHeight: 1200, orientation: orient)
+            if ExifTransplant.segment(fromExifSegment: app1, previewWidth: 1600, previewHeight: 1200, orientation: orient) != nil {
+                app1TransplantHits += 1
+            }
 
             // 4. CaptureTime string extraction: never traps.
-            _ = CaptureTime.dateTimeOriginalString(in: data)
+            if CaptureTime.dateTimeOriginalString(in: data) != nil {
+                dateTimeHits += 1
+            }
         }
+
+        #expect(makerNoteHits > 0, "seed=\(hex(seed)): MakerNoteReader.read never succeeded")
+        #expect(afHits > 0, "seed=\(hex(seed)): MakerNoteReader never decoded AF")
+        #expect(transplantHits > 0, "seed=\(hex(seed)): ExifTransplant.segment(fromRAW:) never succeeded")
+        #expect(app1TransplantHits > 0, "seed=\(hex(seed)): ExifTransplant.segment(fromExifSegment:) never succeeded")
+        #expect(dateTimeHits > 0, "seed=\(hex(seed)): CaptureTime.dateTimeOriginalString never succeeded")
     }
 
     @Test(arguments: [UInt64(0x8001), 0x8002, 0x8003, 0x8004])
@@ -315,15 +349,44 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
                 fixture.ascii(0xA435, lensSN),
                 fixture.ascii(0xA434, "35mm f/1.4"),
             ]
-            // Build base TIFF with Model + MakerNote, then append a GPS IFD and wire tag 0x8825.
-            let base = fixture.file(
-                make: make,
-                orientation: Int(orient.rawValue),
-                exif: exifEntries,
-                ifd0Extra: [fixture.ascii(0x0110, model)]
-            ) { position in
-                fixture.ifd([fixture.ascii(0x0095, "PRIVATE_NOTE_SN")], origin: position, base: 0).bytes
+            // Build base TIFF with Model, Exif IFD (including brand-valid MakerNote), and GPS IFD (tag 0x8825).
+            func ifd0Entries(exifAt: Int, gpsAt: Int) -> [TIFFFixture.Entry] {
+                [
+                    fixture.ascii(0x010F, make),
+                    fixture.ascii(0x0110, model),
+                    fixture.shorts(0x0112, [Int(orient.rawValue)]),
+                    fixture.longs(0x8769, [exifAt]),
+                    fixture.longs(0x8825, [gpsAt]),
+                ]
             }
+            func makeNote(at position: Int) -> [UInt8] {
+                switch make {
+                case "NIKON CORPORATION":
+                    let inner = fixture.header + fixture.ifd([fixture.ascii(0x0095, "PRIVATE_NOTE_SN")], origin: 8, base: 0).bytes
+                    return Array("Nikon\0".utf8) + [2, 0x10, 0, 0] + inner
+                case "FUJIFILM":
+                    let le = TIFFFixture(bigEndian: false)
+                    let inner = le.ifd([le.ascii(0x0095, "PRIVATE_NOTE_SN")], origin: 12, base: 0).bytes
+                    return Array("FUJIFILM".utf8) + le.u32(12) + inner
+                default:
+                    return fixture.ifd([fixture.ascii(0x0095, "PRIVATE_NOTE_SN")], origin: position, base: 0).bytes
+                }
+            }
+            let gpsEntries: [TIFFFixture.Entry] = [
+                fixture.ascii(0x0001, "N"),
+                fixture.rationals(0x0002, [(47, 1), (49, 1), (18, 1)]),
+            ]
+            let ifd0Size = fixture.ifd(ifd0Entries(exifAt: 0, gpsAt: 0), origin: 8, base: 0).bytes.count
+            let exifOrigin = 8 + ifd0Size
+            let probeExif = exifEntries + [fixture.blob(0x927C, makeNote(at: 0))]
+            let notePos = fixture.ifd(probeExif, origin: exifOrigin, base: 0).blobs[0x927C] ?? 0
+            let exifBytes = fixture.ifd(exifEntries + [fixture.blob(0x927C, makeNote(at: notePos))],
+                                        origin: exifOrigin, base: 0).bytes
+            let gpsOrigin = exifOrigin + exifBytes.count
+            let gpsBytes = fixture.ifd(gpsEntries, origin: gpsOrigin, base: 0).bytes
+            let base = Data(fixture.header
+                            + fixture.ifd(ifd0Entries(exifAt: exifOrigin, gpsAt: gpsOrigin), origin: 8, base: 0).bytes
+                            + exifBytes + gpsBytes)
 
             let kept = try #require(ExifTransplant.segment(fromRAW: base, previewWidth: w, previewHeight: h,
                                                            orientation: orient, removePrivate: false),
@@ -332,6 +395,12 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
                                                                orientation: orient, removePrivate: true),
                                         "seed=\(hex(seed)) step=\(step): transplant(removePrivate: true) returned nil")
 
+            #expect(kept.makerNote == .copied,
+                    "seed=\(hex(seed)) step=\(step): removePrivate: false did not copy makerNote for \(make)")
+            let keptIFD0 = try #require(TIFFDirectory.firstDirectory(in: Data(kept.segment.dropFirst(10)), at: 0),
+                                        "seed=\(hex(seed)) step=\(step): kept APP1 has unreadable IFD0")
+            #expect(keptIFD0.entry(0x8825) != nil,
+                    "seed=\(hex(seed)) step=\(step): GPS IFD pointer missing when removePrivate: false")
             #expect(stripped.makerNote == .absent,
                     "seed=\(hex(seed)) step=\(step): removePrivate did not report .absent makerNote")
 
@@ -339,7 +408,7 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
             for secret in [owner, bodySN, lensSN, uniqueID, "PRIVATE_NOTE_SN"] {
                 #expect(stripped.segment.range(of: Data(secret.utf8)) == nil,
                         "seed=\(hex(seed)) step=\(step): leaked private string \(secret)!")
-                #expect(kept.segment.range(of: Data(secret.utf8)) != nil || secret == "PRIVATE_NOTE_SN",
+                #expect(kept.segment.range(of: Data(secret.utf8)) != nil,
                         "seed=\(hex(seed)) step=\(step): control check failed for \(secret)")
             }
 
@@ -388,13 +457,19 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
         }
 
         let coreLabels: Set<String> = ["Focal length", "Aperture", "Shutter", "ISO"]
+        var fullCoreSteps = 0
+        var diffSteps = 0
 
         for step in 0..<200 {
             let a = randomExif()
             let b = randomExif()
 
-            // 1. Reflexivity: comparing against self never marks anything as differing and never shows non-core fields.
+            // 1. Reflexivity: comparing against self never marks anything as differing and includes all populated core fields.
             let selfFields = a.compareFields(against: a)
+            let expectedCoreCount = [a.focalLength, a.aperture, a.shutter, a.iso].compactMap { $0 }.count
+            if expectedCoreCount == 4 { fullCoreSteps += 1 }
+            #expect(selfFields.count == expectedCoreCount,
+                    "seed=\(hex(seed)) step=\(step): compareFields(against: self) count \(selfFields.count) != \(expectedCoreCount)")
             #expect(selfFields.allSatisfy { !$0.differs },
                     "seed=\(hex(seed)) step=\(step): compareFields(against: self) marked a difference")
             #expect(selfFields.allSatisfy { coreLabels.contains($0.label) },
@@ -402,15 +477,39 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
 
             // 2. Nil peer (still loading): nothing marked differing.
             let nilFields = a.compareFields(against: nil)
+            #expect(nilFields.count == expectedCoreCount,
+                    "seed=\(hex(seed)) step=\(step): compareFields(against: nil) count \(nilFields.count) != \(expectedCoreCount)")
             #expect(nilFields.allSatisfy { !$0.differs && coreLabels.contains($0.label) },
                     "seed=\(hex(seed)) step=\(step): compareFields(against: nil) marked a difference")
 
-            // 3. Symmetry: the exact same set of labels differ in a vs b and b vs a!
+            // 3. Oracle completeness and symmetry: every differing core/extra field is flagged on both sides.
+            let oraclePairs: [(String, String?, String?)] = [
+                ("Focal length", a.focalLength, b.focalLength),
+                ("Aperture", a.aperture, b.aperture),
+                ("Shutter", a.shutter, b.shutter),
+                ("ISO", a.iso, b.iso),
+                ("Exposure bias", a.exposureCompensation, b.exposureCompensation),
+                ("White balance", a.whiteBalance, b.whiteBalance),
+                ("Metering", a.metering, b.metering),
+                ("Flash", a.flash, b.flash),
+                ("Lens", a.lens, b.lens),
+                ("Camera", a.camera, b.camera),
+            ]
+            let expectedDiff = Set(oraclePairs.compactMap { label, av, bv in av != bv ? label : nil })
             let abDiff = Set(a.compareFields(against: b).filter(\.differs).map(\.label))
             let baDiff = Set(b.compareFields(against: a).filter(\.differs).map(\.label))
+            #expect(abDiff == expectedDiff,
+                    "seed=\(hex(seed)) step=\(step): EXIF diff oracle mismatch (\(abDiff) != \(expectedDiff))")
             #expect(abDiff == baDiff,
                     "seed=\(hex(seed)) step=\(step): EXIF diff not symmetric (\(abDiff) != \(baDiff))")
+            if !expectedDiff.isEmpty {
+                #expect(!abDiff.isEmpty)
+                diffSteps += 1
+            }
         }
+
+        #expect(fullCoreSteps > 0, "seed=\(hex(seed)): never saw all 4 core fields populated")
+        #expect(diffSteps > 0, "seed=\(hex(seed)): never observed differing EXIF pairs")
     }
 
     @Test(arguments: [UInt64(0x9801), 0x9802, 0x9803, 0x9804])
@@ -454,7 +553,7 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG) -> Data {
             }
 
             let info = try #require(MakerNoteReader.read(from: data), "seed=\(hex(seed)) step=\(step): nil MakerNoteInfo")
-            let isExcludedDSC = MakerNoteReader.isExcludedSonyDSC(model)
+            let isExcludedDSC = model.map { excludedDSCs.contains($0) } ?? false
             let suppressedManual = focusMode == 0 && !isExcludedDSC
 
             if suppressedManual {

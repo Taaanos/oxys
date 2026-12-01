@@ -68,11 +68,15 @@ import Testing
             [le.ascii(0x010F, "SONY"), le.ascii(0x0110, "ZV-1"), le.ascii(0xC62F, "CAM123"), le.ascii(0x8298, "Me"),
              le.longs(0x8769, [exif]), le.longs(0x8825, [gps])]
         }
-        let exif = [le.ascii(0x9003, "2026:09:30 14:05:09"), le.ascii(0xA434, "Viltrox 20mm F2.8 FE"), le.ascii(0xA430, "Jane Doe"),
-                    le.ascii(0xA431, "BODY999"), le.ascii(0xA435, "LENS777"), le.ascii(0xA420, "UNIQUE1"),
-                    le.blob(0x927C, Array("SONY DSC ".utf8) + [0, 0, 0] + le.ifd([le.shorts(0x2027, [1, 2, 3, 4])], origin: 0, base: 0).bytes)]
+        func sonyNote(at origin: Int) -> [UInt8] {
+            Array("SONY DSC ".utf8) + [0, 0, 0] + le.ifd([le.shorts(0x2027, [1, 2, 3, 4])], origin: origin, base: 0).bytes
+        }
+        let baseExif = [le.ascii(0x9003, "2026:09:30 14:05:09"), le.ascii(0xA434, "Viltrox 20mm F2.8 FE"), le.ascii(0xA430, "Jane Doe"),
+                        le.ascii(0xA431, "BODY999"), le.ascii(0xA435, "LENS777"), le.ascii(0xA420, "UNIQUE1")]
         let gps = [le.ascii(0x0001, "N"), le.rationals(0x0002, [(47, 1), (49, 1), (18, 1)])]
         let exifAt = 8 + le.ifd(ifd0(exif: 0, gps: 0), origin: 8, base: 0).bytes.count
+        let notePos = le.ifd(baseExif + [le.blob(0x927C, sonyNote(at: 0))], origin: exifAt, base: 0).blobs[0x927C] ?? 0
+        let exif = baseExif + [le.blob(0x927C, sonyNote(at: notePos + 12))]
         let gpsAt = exifAt + le.ifd(exif, origin: exifAt, base: 0).bytes.count
         return Data(le.header + le.ifd(ifd0(exif: exifAt, gps: gpsAt), origin: 8, base: 0).bytes
                     + le.ifd(exif, origin: exifAt, base: 0).bytes + le.ifd(gps, origin: gpsAt, base: 0).bytes)
@@ -83,8 +87,8 @@ import Testing
         let ifd0 = try #require(TIFFDirectory.firstDirectory(in: tiff(r), at: 0))
         #expect(ifd0.entry(0xC62F) != nil && ifd0.entry(0x8825) != nil)
         let exif = try exifIFD(ifd0)
-        for tag: UInt16 in [0xA430, 0xA431, 0xA435, 0xA420] { #expect(exif.entry(tag) != nil) }
-        #expect(r.makerNote != .absent)
+        for tag: UInt16 in [0xA430, 0xA431, 0xA435, 0xA420, 0x927C] { #expect(exif.entry(tag) != nil) }
+        #expect(r.makerNote == .copied)
     }
 
     @Test func theSwitchTakesOutEveryPrivateTagAndTheMakerNoteAndKeepsTheRest() throws {
