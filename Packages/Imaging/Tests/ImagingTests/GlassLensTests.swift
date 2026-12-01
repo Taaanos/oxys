@@ -58,13 +58,17 @@ private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (r: Int, g: Int, b: 
 
 @Test func overlayNearTheEdgeIsBentByTheRim() throws {
     let marked = try #require(GlassLens.apply(to: solid(160, 160, gray: 0.5), edge: 160, background: 0.2) { ctx in
-        ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 6, width: 160, height: 10))   // a stripe 6 to 16 px from the bottom edge, rows 144 to 153
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 16, width: 160, height: 10))   // a stripe 16 to 26 px from the bottom edge, rows 134 to 143
     })
-    // On a flat picture row 150 would be solid red. The rim samples from further in, so the stripe is pushed out
-    // toward the edge and the pixel is no longer solid red.
-    let there = pixel(marked, 80, 150)
-    #expect(!(there.r > 240 && there.g < 20))
+    let inside = pixel(marked, 80, 138)
+    #expect(inside.r > 180 && inside.g < 30)
+    // On a flat picture row 152 is gray background outside the stripe. The rim samples from further in (~row 143),
+    // bending the red stripe outward to row 152.
+    let bent = pixel(marked, 80, 152)
+    #expect(bent.r > 160 && bent.g < 30)
+    let control = pixel(marked, 80, 100)
+    #expect(control.g > 100)
 }
 
 @Test func lensWithoutAPictureIsTheBackgroundUnderGlass() throws {

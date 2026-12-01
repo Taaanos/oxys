@@ -151,6 +151,7 @@ private var rawProperties: [CFString: Any] { [
     #expect(DevelopedFormat.jpeg.fileExtension == "jpg")
     #expect(DevelopedFormat.heic.fileExtension == "heic")
     #expect(DevelopedRenderer.isSupported(.jpeg))
+    #expect(DevelopedRenderer.isSupported(.heic))
 }
 
 // MARK: V-22, remove location and serial numbers
@@ -218,18 +219,26 @@ photoshop:City="Munich" photoshop:Country="Germany" crs:Exposure2012="+1.50"/>\
     let clean = ExportMetadata.properties(from: source, width: 100, height: 80, removePrivate: true)
     #expect(clean[kCGImagePropertyGPSDictionary] == nil)
     let cleanExif = try #require(clean[kCGImagePropertyExifDictionary] as? [CFString: Any])
-    for key in ExportMetadata.privateExifKeys { #expect(cleanExif[key] == nil) }
+    for key in [kCGImagePropertyExifBodySerialNumber, kCGImagePropertyExifLensSerialNumber,
+                kCGImagePropertyExifCameraOwnerName, kCGImagePropertyExifImageUniqueID] {
+        #expect(cleanExif[key] == nil)
+    }
     #expect(cleanExif[kCGImagePropertyExifFNumber] as? Double == 2.8)
     let iptc = try #require(clean[kCGImagePropertyIPTCDictionary] as? [CFString: Any])
-    for key in ExportMetadata.privateIPTCKeys { #expect(iptc[key] == nil) }
+    for key in [kCGImagePropertyIPTCCity, kCGImagePropertyIPTCSubLocation, kCGImagePropertyIPTCProvinceState,
+                kCGImagePropertyIPTCCountryPrimaryLocationName, kCGImagePropertyIPTCCreatorContactInfo] {
+        #expect(iptc[key] == nil)
+    }
     #expect(iptc[kCGImagePropertyIPTCCaptionAbstract] as? String == "A walk" && iptc[kCGImagePropertyIPTCKeywords] != nil)
 }
 
 @Test func aHEICWrittenWithTheSwitchHasNoGPS() throws {
+    try #require(DevelopedRenderer.isSupported(.heic))
     let image = flat(width: 64, height: 48, bits: 16, space: CGColorSpace.displayP3)
-    guard DevelopedRenderer.isSupported(.heic) else { return }
     let props = ExportMetadata.properties(from: rawProperties, width: 64, height: 48, removePrivate: true)
     let data = try DevelopedRenderer.encode(image, as: .heic, quality: 0.8, properties: props)
-    #expect(properties(of: data)[kCGImagePropertyGPSDictionary] == nil)
+    let read = properties(of: data)
+    #expect(read[kCGImagePropertyExifDictionary] != nil)
+    #expect(read[kCGImagePropertyGPSDictionary] == nil)
 }
 

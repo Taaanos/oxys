@@ -333,13 +333,36 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
 
 @Test func loadsInFlightTakeTheirWorkingMemoryOutOfTheCache() async throws {
     // Budget 100, frames cost 20, a load needs 2x its cost while it runs: with 3 loads at once the cache
-    // may hold 100 - 3 * 40 -> floored at 50. Once the loads end the cache stays within the full 100.
+    // may hold 100 - 3 * 40 -> floored at 25. Once the loads end the cache returns to the full 100.
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
     let pipeline = FramePipeline<Int>(budget: 100, transientFactor: 2) { key in
-        try await Task.sleep(for: .milliseconds(20))
-        return LoadedFrame(frame: number(key), cost: 20)
+        let n = number(key)
+        if n >= 10 {
+            started.continuation.yield()
+            for await _ in release.stream { break }
+        }
+        return LoadedFrame(frame: n, cost: 20)
     }
-    for n in 0..<30 { _ = try await pipeline.frame(for: key(n), prefetch: [key(n + 1), key(n + 2)]) }
-    try await Task.sleep(for: .milliseconds(100))
+    for n in 0..<5 { _ = try await pipeline.frame(for: key(n), prefetch: []) }
+    for _ in 0..<100 where !(await pipeline.isIdle) { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await pipeline.cachedBytes == 80)
+
+    let inflight = Task { try await pipeline.frame(for: key(10), prefetch: [key(11), key(12)]) }
+    var runningStarted = 0
+    for await _ in started.stream {
+        runningStarted += 1
+        if runningStarted == 3 { break }
+    }
+    for _ in 0..<100 where await pipeline.running < 3 { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await pipeline.running == 3)
+    #expect(await pipeline.budgetForCache == 25)
+    #expect(await pipeline.cachedBytes <= 25)
+
+    release.continuation.finish()
+    #expect(try await inflight.value == 10)
+    for _ in 0..<100 where !(await pipeline.isIdle) { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await pipeline.budgetForCache == 100)
     #expect(await pipeline.cachedBytes <= 100)
 }
 
@@ -391,7 +414,7 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
     // The frames never go under a quarter of the total, however much the RAWs hold.
     memory.setUsed(.raw, 900)
     for n in 10..<20 { _ = try await pipeline.frame(for: key(n), prefetch: []) }
-    #expect(await pipeline.cachedBytes <= 300)   // the floor is 250; frames cost 100 each
+    #expect(await pipeline.cachedBytes == 200)   // the floor is 250; two 100-byte frames fit
 }
 
 @Test func developedRawsKeepWithinTheirShare() async throws {
@@ -462,12 +485,13 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
     let memory = MemoryBudget(total: 1_000)
     let raws = RawFrameCache<Int>(maxCount: 100, budget: memory)
     let pipeline = FramePipeline<Int>(budget: 1_000, memory: memory) { key in LoadedFrame(frame: number(key), cost: 100) }
-    for n in 0..<8 { _ = try await raws.develop(key(100 + n)) { LoadedFrame(frame: number($0), cost: 100) } }
-    // The RAWs hold 800 of 1,000; the frames come in and take what the floor gives them. The RAWs give back.
+    for n in 0..<9 { _ = try await raws.develop(key(100 + n)) { LoadedFrame(frame: number($0), cost: 100) } }
+    // The RAWs hold 900 of 1,000; the frames come in and take 200 (within their 250 floor). The RAWs give back to 800.
     for n in 0..<10 { _ = try await pipeline.frame(for: key(n), prefetch: []) }
     for _ in 0..<100 where memory.used > 1_000 { try await Task.sleep(for: .milliseconds(10)) }
     #expect(memory.used <= 1_000)
-    #expect(raws.count >= 1)
+    #expect(raws.count == 8)
+    #expect(raws.totalCost == 800)
 }
 
 @Test func aHolderThatCannotGoLowerDoesNotLoopTheBudget() async throws {

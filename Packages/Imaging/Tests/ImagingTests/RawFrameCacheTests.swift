@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Imaging
 
@@ -20,8 +21,8 @@ private func loaded(_ n: Int, cost: Int = 10) -> LoadedFrame<Int> { LoadedFrame(
 
 @Test func rawCacheKeepsTheNewestEvenWhenOverTheByteCap() async throws {
     let cache = RawFrameCache<Int>(maxCount: 5, maxBytes: 25)
-    for n in 1...3 { _ = try await cache.develop(key(n)) { _ in loaded(n, cost: 20) } }
-    #expect(cache.count == 1 && cache.contains(key(3)))
+    for n in 1...3 { _ = try await cache.develop(key(n)) { _ in loaded(n, cost: 30) } }
+    #expect(cache.count == 1 && cache.contains(key(3)) && cache.totalCost == 30)
 }
 
 @Test func rawCacheReturnsAHitWithoutLoading() async throws {
@@ -34,18 +35,24 @@ private func loaded(_ n: Int, cost: Int = 10) -> LoadedFrame<Int> { LoadedFrame(
 @Test func cancelledDevelopIsDroppedNotCached() async throws {
     let cache = RawFrameCache<Int>()
     let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    let returnedNormally = Mutex(false)
     let request = Task {
         try await cache.develop(key(1)) { _ in
             started.continuation.yield()
-            // A decode that cannot be stopped mid-render: it finishes even after the cancel.
-            try await Task.sleep(for: .milliseconds(200))
+            // A decode that cannot be stopped mid-render: wait outside task cancellation so it returns normally.
+            await Task.detached { for await _ in release.stream { break } }.value
+            returnedNormally.withLock { $0 = true }
             return loaded(1)
         }
     }
     for await _ in started.stream { break }
     cache.cancelInflight()
+    release.continuation.yield()
+    release.continuation.finish()
     let result = try await request.value
     #expect(result == nil)
+    #expect(returnedNormally.withLock { $0 })
     #expect(!cache.contains(key(1)))
     #expect(!cache.isDeveloping)
 }

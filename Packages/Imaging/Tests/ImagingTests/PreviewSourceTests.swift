@@ -116,25 +116,50 @@ private func write(_ data: Data, named name: String) throws -> URL {
 
 @Test func truncatedRawNeverCrashes() throws {
     let full = makeTIFFContainer(jpeg: makeJPEG(width: 1024, height: 683), orientation: 1)
+    let fullURL = try write(full, named: "g-full.dng")
+    defer { try? FileManager.default.removeItem(at: fullURL) }
+    let fullDecoded = try PreviewSource.open(fullURL, isRaw: true).decodeLoupe()
+    #expect(fullDecoded.image.width == 1024 && fullDecoded.image.height == 683)
+
+    var failures = 0
     for cut in stride(from: 0, to: full.count, by: max(1, full.count / 40)) {
         let url = try write(full.prefix(cut), named: "g.dng")
         defer { try? FileManager.default.removeItem(at: url) }
-        // Either it refuses to open, or it opens and decodes or throws: nothing traps.
-        if let source = try? PreviewSource.open(url, isRaw: true) { _ = try? source.decodeLoupe() }
+        if cut < 16 {
+            #expect(throws: PreviewError.noPreview) { try PreviewSource.open(url, isRaw: true) }
+            failures += 1
+            continue
+        }
+        // Either it refuses to open, or it opens and decodes or throws a PreviewError: nothing traps.
+        do {
+            let source = try PreviewSource.open(url, isRaw: true)
+            _ = try source.decodeLoupe()
+        } catch {
+            failures += 1
+        }
     }
+    #expect(failures > 0)
 }
 
 @Test func corruptJPEGBytesThrowCorrupt() throws {
     var jpeg = makeJPEG(width: 1024, height: 683)
-    jpeg.replaceSubrange(20..<jpeg.count, with: Data(repeating: 0xAB, count: jpeg.count - 20))
+    let sos = try #require((0..<(jpeg.count - 3)).first { jpeg[$0] == 0xFF && jpeg[$0 + 1] == 0xDA })
+    jpeg.replaceSubrange(sos..<jpeg.count, with: Data(repeating: 0xAB, count: jpeg.count - sos))
     let url = try write(makeTIFFContainer(jpeg: jpeg), named: "h.dng")
     defer { try? FileManager.default.removeItem(at: url) }
-    #expect(throws: (any Error).self) { try PreviewSource.open(url, isRaw: true).decodeLoupe() }
+    let source = try PreviewSource.open(url, isRaw: true)
+    #expect(throws: PreviewError.corrupt) { try source.decodeLoupe() }
 }
 
 @Test func missingFileThrowsUnreadable() {
     let url = URL(fileURLWithPath: "/nonexistent/oxys/x.arw")
-    #expect(throws: (any Error).self) { try PreviewSource.open(url, isRaw: true) }
+    do {
+        _ = try PreviewSource.open(url, isRaw: true)
+        Issue.record("Expected PreviewError.unreadable")
+    } catch PreviewError.unreadable {
+    } catch {
+        Issue.record("Unexpected error: \(error)")
+    }
 }
 
 @Test func garbageOriginalThrowsCorrupt() throws {
