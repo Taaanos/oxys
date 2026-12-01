@@ -18,4 +18,4 @@ Oxys is a local-only macOS app.
 It makes no network requests and collects no telemetry.
 It never modifies original photos and only writes `.xmp` sidecar files (via short-lived hidden temporary files) into photo folders.
 
-Its security model, accepted risks (including non-sandboxed system image decoders), and audit history are documented in [security.md](docs/guide/security.md) and [security-audit.md](docs/security-audit.md).
+Its security model, accepted risks (including non-sandboxed system image decoders), and audit history are documented in [Security & Privacy](https://oxys.thanosam.com/docs/security/) and [security-audit.md](docs/security-audit.md).

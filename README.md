@@ -10,7 +10,7 @@ Oxys is a keyboard-first RAW photo culler for macOS. Browse embedded previews in
 
 ## Features
 
-- **Instant browsing:** Open any folder directly in Grid, Loupe, or [Compare](docs/guide/compare.md) view with a Loupe film strip and trackpad swipe and pinch gestures.
+- **Instant browsing:** Open any folder directly in Grid, Loupe, or [Compare](https://oxys.thanosam.com/docs/compare/) view with a Loupe film strip and trackpad swipe and pinch gestures.
 - **Keyboard-first culling:** Rate, color-label, and reject photos with single keys, customize any shortcut, or switch to the Photo Mechanic key set.
 - **Burst grouping:** Group consecutive shots by EXIF capture time, jump between bursts, and reject unstarred siblings with one key (`⌥X`).
 - **True 1:1 inspection:** Develop full RAWs on demand with optional lens correction, and inspect focus peaking, AF points, highlight and shadow clipping, EXIF, and histograms.
@@ -25,7 +25,7 @@ Oxys is a keyboard-first RAW photo culler for macOS. Browse embedded previews in
 
 ## Documentation
 
-Read the [Oxys user guide](docs/guide/README.md) to [install Oxys](docs/guide/install.md), [get started](docs/guide/getting-started.md), configure [XMP sidecars](docs/guide/sidecars.md), or browse all [keyboard shortcuts](docs/guide/shortcuts.md).
+Read the [Oxys user guide](https://oxys.thanosam.com/docs/) to [install Oxys](https://oxys.thanosam.com/docs/install/), [get started](https://oxys.thanosam.com/docs/), configure [XMP sidecars](https://oxys.thanosam.com/docs/sidecars/), or browse all [keyboard shortcuts](https://oxys.thanosam.com/docs/shortcuts/).
 
 ## Install
 
@@ -45,7 +45,7 @@ Download `Oxys.zip` from [Releases](https://github.com/Taaanos/oxys/releases), v
 xattr -dr com.apple.quarantine /Applications/Oxys.app
 ```
 
-See [Install Oxys](docs/guide/install.md) for signature verification, System Settings instructions, and `curl` installation.
+See [Install & Verify](https://oxys.thanosam.com/docs/install/) for signature verification, System Settings instructions, and `curl` installation.
 
 ### Release key fingerprint
 
@@ -78,7 +78,7 @@ Oxys uses ad-hoc signing ("Sign to Run Locally"), so no Apple Developer account 
 | `App/` | Xcode project and SwiftUI/AppKit application target |
 | `Packages/` | Local Swift packages: `Commands`, `Library`, `Containers`, `Imaging`, `Canvas`, `Sidecar`, `Metadata`, `Diagnostics` |
 | `scripts/` | Build, release, benchmark, and verification scripts |
-| `docs/` | [User guide](docs/guide/README.md), design and performance reports, audits, and release-signing notes |
+| `docs/` | Design and performance reports, audits, spikes, and release-signing notes (user guide: [oxys.thanosam.com/docs](https://oxys.thanosam.com/docs/)) |
 
 See [CHANGELOG.md](CHANGELOG.md) for release history, [PRD.md](PRD.md) for product specifications, and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
 

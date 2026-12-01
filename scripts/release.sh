@@ -70,7 +70,7 @@ mkdir -p dist
 	echo "Needs an Apple silicon Mac with macOS 27 or newer. The build is not signed with a Developer ID, so macOS blocks it until you remove the quarantine mark."
 	if [ "$unsigned" != 1 ]; then
 		echo
-		echo '**Check the download first.** `Oxys.zip.sig` is a signature made with the Oxys release key. Steps and the key fingerprint: [Check the download](https://github.com/Taaanos/oxys/blob/main/docs/guide/install.md#check-the-download).'
+		echo '**Check the download first.** `Oxys.zip.sig` is a signature made with the Oxys release key. Steps and the key fingerprint: [Check the download](https://oxys.thanosam.com/docs/install/#check-the-download).'
 	fi
 	echo
 	echo '1. Download `Oxys.zip` and double-click it.'
@@ -81,7 +81,7 @@ mkdir -p dist
 	echo '   xattr -dr com.apple.quarantine /Applications/Oxys.app'
 	echo '   ```'
 	echo
-	echo 'Details and another method: [docs/guide/install.md](https://github.com/Taaanos/oxys/blob/main/docs/guide/install.md).'
+	echo 'Details and another method: [Install & Verify](https://oxys.thanosam.com/docs/install/).'
 	[ -z "$previous" ] || { echo; echo "Full changelog: https://github.com/Taaanos/oxys/compare/$previous...$tag"; }
 } > "$notes"
 
