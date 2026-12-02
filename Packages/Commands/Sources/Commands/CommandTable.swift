@@ -295,8 +295,7 @@ public struct CommandTable: Sendable {
                 keys: [Shortcut(.position(.downArrow))]),
         Command("info.fieldPrevious", "Previous EXIF Value", menu: .init(.view, group: 4), modes: loupe, requires: .photos, kind: .action(.repeating),
                 keys: [Shortcut(.position(.upArrow))]),
-        Command("info.copy", "Copy EXIF Value", menu: .init(.view, group: 4), modes: loupe, requires: .photos,
-                keys: [Shortcut(.position(.c), [.command])]),
+        Command("info.copy", "Copy EXIF Value", menu: .init(.view, group: 4), modes: loupe, requires: .photos),
         Command("info.maps", "Show in Maps", menu: .init(.view, group: 4), modes: loupe, requires: .photos),
 
         // Focus mode (V-24): `⇥` hides every panel but the RAW badge and the decision, and `⇥` again brings back the
@@ -352,9 +351,12 @@ public struct CommandTable: Sendable {
         // Reveal (M-21): one Finder window with the selection (or the active photo) highlighted.
         Command("file.reveal", "Reveal in Finder", menu: .init(.photo, group: 4), requires: .photos,
                 symbol: "folder", keys: [Shortcut(.position(.r), [.command])]),
+        // Copy Originals: `⌘C` copies the photo(s), companion JPEG/HEIC, and existing `.xmp` sidecars to the pasteboard.
+        Command("file.copyOriginals", "Copy Originals", menu: .init(.photo, group: 4), requires: .photos,
+                symbol: "doc.on.doc", keys: [Shortcut(.position(.c), [.command])]),
         // Copy Path (V-32): `⌥⌘C` copies newline-separated POSIX paths of the selection or active photo.
         Command("file.copyPath", "Copy Path", menu: .init(.photo, group: 4), requires: .photos,
-                symbol: "doc.on.doc", keys: [Shortcut(.position(.c), [.command, .option])]),
+                symbol: "link", keys: [Shortcut(.position(.c), [.command, .option])]),
 
         // External editors (V-12): `⌘E` opens in the default one, `⌥⌘E` picks. The "Edit In" submenu is built by the app.
         Command("file.edit", "Edit in External Editor", menu: .init(.photo, group: 4), requires: .photos,

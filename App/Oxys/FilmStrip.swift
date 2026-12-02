@@ -109,6 +109,11 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     /// The active cell's thumbnail seen through the glass lens, made once per photo that becomes active (V-20).
     private let glass = GlassCellLens()
     var onContextMenu: ((URL) -> NSMenu?)?
+    var onBeginDrag: ((URL, NSEvent, NSView) -> Bool)?
+
+    func cachedThumbnail(for photo: Photo) -> CGImage? {
+        loader.image(for: key(for: photo))
+    }
 
     init(folder: FolderModel) {
         self.folder = folder
@@ -359,8 +364,15 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             url: photo.url, surface: surface, status: status,
             isCurrent: isCurrent, isSelected: false,
             label: isCurrent ? "\(baseLabel), current photo" : baseLabel)
-        cell.configure(content, onClick: { [weak self] url, _, _ in
-            self?.folder.setCurrent(url)
+        cell.configure(content, onPointerAction: { [weak self] action, event, view in
+            guard let self else { return false }
+            switch action {
+            case .open(let url), .click(let url, _), .activatePlain(let url):
+                folder.setCurrent(url)
+                return true
+            case .beginDrag(let url):
+                return onBeginDrag?(url, event, view) ?? false
+            }
         }, onContextMenu: { [weak self] url in
             self?.onContextMenu?(url)
         })

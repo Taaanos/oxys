@@ -364,8 +364,30 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(press(.f, .loupe, [.command, .option], at: 1) == [.perform("view.filmstrip")])   // V-20
     #expect(press(.f, .grid, [.command, .option], at: 1) == [])
     #expect(press(.upArrow, .loupe, at: 2) == [.perform("info.fieldPrevious")])
-    #expect(press(.c, .loupe, [.command], at: 3) == [.perform("info.copy")])
-    #expect(press(.c, .grid, [.command], at: 4).isEmpty)
+    #expect(press(.c, .loupe, [.command], at: 3) == [.perform("file.copyOriginals")])
+    #expect(press(.c, .grid, [.command], at: 4) == [.perform("file.copyOriginals")])
+    #expect(press(.c, .compare, [.command], at: 5) == [.perform("file.copyOriginals")])
+}
+
+@Test func copyOriginalsCommandAndShortcuts() {
+    let table = CommandTable.standard
+    let copy = table["file.copyOriginals"]
+    #expect(copy?.title == "Copy Originals")
+    #expect(copy?.menu == .init(.photo, group: 4))
+    #expect(copy?.symbol == "doc.on.doc")
+    #expect(copy?.requires == .photos)
+    #expect(copy?.modes.isEmpty == true)
+    #expect(copy?.defaultKeys == [Shortcut(.position(.c), [.command])])
+
+    var router = KeyRouter(keymap: resolve(nil).keymap)
+    for (index, mode) in ViewMode.allCases.enumerated() {
+        let t = Double(index)
+        let down = router.handle(KeyInput(keyCode: PhysicalKey.c.rawValue, modifiers: [.command], timestamp: t), mode: mode, focus: .canvas)
+        _ = router.handle(KeyInput(keyCode: PhysicalKey.c.rawValue, modifiers: [.command], isDown: false, timestamp: t + 0.01), mode: mode, focus: .canvas)
+        #expect(down.actions == [.perform("file.copyOriginals")])
+    }
+    let path = router.handle(KeyInput(keyCode: PhysicalKey.c.rawValue, modifiers: [.command, .option], timestamp: 10), mode: .loupe, focus: .canvas)
+    #expect(path.actions == [.perform("file.copyPath")])
 }
 
 @Test func selectionCommandsHaveTheirKeysAndWorkInEveryMode() {

@@ -554,6 +554,15 @@ public final class FolderModel {
         return targets.flatMap { byURL[$0]?.files ?? [$0] }
     }
 
+    /// Flushes pending sidecar writes and returns every file on disk belonging to `targets`:
+    /// each photo's original, its paired companion (when paired), and any existing `.xmp` sidecars.
+    public func transferURLs(for targets: [URL]) -> [URL] {
+        guard !targets.isEmpty else { return [] }
+        flushSidecarWrites()
+        let index = folder.map(SidecarIndex.init(folder:))
+        return OriginalTransfer.urls(for: targets, photos: photos, sidecarIndex: index, sidecarNaming: sidecarNaming)
+    }
+
     public func decision(for url: URL) -> Decision? {
         photos.first { $0.url == url }?.decision
     }

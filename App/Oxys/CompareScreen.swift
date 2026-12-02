@@ -57,7 +57,13 @@ private struct ComparePaneView: View {
         let folder = model.folder
         let loupe = model.loupe
         ZStack(alignment: .bottom) {
-            CompareCanvas(pane: pane, onClick: { model.compare.activate(pane.side) }, onContextMenu: { model.photoContextMenu() })
+            CompareCanvas(pane: pane,
+                          onClick: { model.compare.activate(pane.side) },
+                          onContextMenu: { model.photoContextMenu() },
+                          onBeginFileDrag: { event, view in
+                              guard let url = pane.shown?.url else { return false }
+                              return model.beginPhotoDrag(targets: [url], event: event, in: view)
+                          })
             if let failure = pane.failure {
                 ErrorTile(name: pane.shown?.name ?? "", message: failure)
             }
@@ -127,17 +133,20 @@ private struct CompareCanvas: NSViewRepresentable {
     let pane: ComparePane
     let onClick: @MainActor () -> Void
     let onContextMenu: @MainActor () -> NSMenu?
+    let onBeginFileDrag: @MainActor (NSEvent, NSView) -> Bool
 
     func makeNSView(context: Context) -> LoupeView {
         let view = LoupeView()
         pane.canvas = view
         view.onClick = onClick
         view.onContextMenu = onContextMenu
+        view.onBeginFileDrag = onBeginFileDrag
         return view
     }
 
     func updateNSView(_ view: LoupeView, context: Context) {
         view.onClick = onClick
         view.onContextMenu = onContextMenu
+        view.onBeginFileDrag = onBeginFileDrag
     }
 }

@@ -400,6 +400,52 @@ final class AppModel {
     }
 
     @ObservationIgnored private var contextMenu: PhotoContextMenu?
+    @ObservationIgnored private let dragSource = PhotoDragSource()
+
+    /// Photo URLs targeted by Copy Originals (`⌘C` / context menu): selection in Grid, active photo in Loupe/Compare.
+    var copyTargetPhotos: [URL] {
+        switch commands.mode {
+        case .grid: folder.cullTargets
+        case .loupe: folder.currentURL.map { [$0] } ?? []
+        case .compare: (compare.pair?.activeURL ?? folder.currentURL).map { [$0] } ?? []
+        }
+    }
+
+    func copyOriginals() {
+        let targets = copyTargetPhotos
+        let urls = folder.transferURLs(for: targets)
+        guard !urls.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(urls as [NSURL])
+        let phrase = targets.count == 1 ? "Copied original" : "Copied \(targets.count.formatted()) originals"
+        HUD.shared.show(phrase)
+        announce(phrase)
+    }
+
+    func beginPhotoDrag(targets: [URL], event: NSEvent, in sourceView: NSView) -> Bool {
+        guard !targets.isEmpty else { return false }
+        let fileURLs = folder.transferURLs(for: targets)
+        guard !fileURLs.isEmpty else { return false }
+        let byURL = Dictionary(folder.photos.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        return dragSource.begin(photoTargets: targets, fileURLs: fileURLs, event: event, in: sourceView) { [unowned self] url in
+            dragThumbnail(for: url, byURL: byURL)
+        }
+    }
+
+    private func dragThumbnail(for url: URL, byURL: [URL: Photo]) -> NSImage? {
+        guard let photo = byURL[url] else { return NSWorkspace.shared.icon(forFile: url.path) }
+        let cached: CGImage? =
+            grid.cachedThumbnail(for: photo)
+            ?? filmStrip.cachedThumbnail(for: photo)
+            ?? FrameLoader.sharedThumbnails.thumbnail(
+                path: photo.shownURL.path,
+                size: photo.shownFileSize,
+                modified: photo.shownModificationDate,
+                longEdge: FrameLoader.thumbnailEdge
+            ).map { $0.image.upright($0.orientation) ?? $0.image }
+        guard let cgImage = cached else { return NSWorkspace.shared.icon(forFile: url.path) }
+        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+    }
 
     func photoContextMenu(clicking url: URL? = nil, inGrid: Bool = false) -> NSMenu? {
         let menuBuilder = contextMenu ?? PhotoContextMenu(model: self)
@@ -484,7 +530,9 @@ final class AppModel {
         loupe.onLensCorrectionChange = { [compare] in compare.lensCorrectionChanged() }
         grid.onOpen = { [unowned self] in commands.mode = .loupe }
         grid.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: true) }
+        grid.onBeginDrag = { [unowned self] urls, event, view in beginPhotoDrag(targets: urls, event: event, in: view) }
         filmStrip.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: false) }
+        filmStrip.onBeginDrag = { [unowned self] url, event, view in beginPhotoDrag(targets: [url], event: event, in: view) }
         commands.register("file.open") { [unowned self] _ in chooseFolder() }
         commands.register("file.reload") { [unowned self] _ in folder.reload() }
         commands.register("file.saveDecisions", isAvailable: { [unowned self] in folder.unsavedCount > 0 }) { [unowned self] _ in
@@ -558,6 +606,9 @@ final class AppModel {
             let urls = folder.revealURLs   // a RAW+JPEG pair reveals both files (V-10)
             NSWorkspace.shared.activateFileViewerSelecting(urls)
             announce(urls.count == 1 ? "Revealed 1 file in Finder" : "Revealed \(urls.count.formatted()) files in Finder")
+        }
+        commands.register("file.copyOriginals", isAvailable: { [unowned self] in !copyTargetPhotos.isEmpty }) { [unowned self] _ in
+            copyOriginals()
         }
         commands.register("file.copyPath", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty }) { [unowned self] _ in
             let paths = folder.cullTargets.map(\.path)
@@ -766,6 +817,19 @@ final class AppModel {
             if commands.mode == .compare { compare.redo() } else { loupe.redo(folder: folder) }
         }
         commands.inspectorKey = { [unowned self] code, shift, option in inspectorKey(code: code, shift: shift, option: option) }
+        commands.contextualCopy = { [unowned self] in
+            if let inspectorValue {
+                copyToPasteboard(inspectorValue)
+                HUD.shared.show("Copied")
+                announce("Copied")
+                return true
+            }
+            if commands.mode == .loupe && exifVisible && loupe.focusedExifField != nil {
+                loupe.copyExif()
+                return true
+            }
+            return false
+        }
         commands.start()
         // Decisions are written as they are made; this waits for the last ones to land before the process exits.
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [unowned self] _ in

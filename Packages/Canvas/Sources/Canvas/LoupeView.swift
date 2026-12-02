@@ -74,8 +74,6 @@ public final class LoupeView: NSView {
         }
     }
 
-    private enum DragState { case idle, dragging }
-
     private enum OverlayPass<Mask, Params, GPU> {
         case none
         case deferred
@@ -101,6 +99,8 @@ public final class LoupeView: NSView {
     public var onClick: (@MainActor () -> Void)?
     /// Called on a right-click to provide a context menu for the photo shown in this canvas (V-32).
     public var onContextMenu: (@MainActor () -> NSMenu?)?
+    /// Called at Fit when a pointer drag passes the threshold to start a copy-only file drag.
+    public var onBeginFileDrag: (@MainActor (NSEvent, NSView) -> Bool)?
     /// Called on a two-finger horizontal swipe at Fit (`-1` previous, `+1` next) (V-34).
     public var onSwipe: (@MainActor (Int) -> Void)?
     /// Called when pinching inward at Fit to return to Grid (V-34).
@@ -119,7 +119,7 @@ public final class LoupeView: NSView {
     private var spaceHeld = false {
         didSet { if spaceHeld != oldValue { window?.invalidateCursorRects(for: self) } }
     }
-    private var dragState: DragState = .idle
+    private var dragTracker = LoupeDragTracker()
     private var swipeTracker = SwipeTracker()
     private var pinchTracker = PinchNavigationTracker()
     /// Focus peaking (V-06); nil is off. Set with ``setPeaking(_:token:)``.
@@ -632,31 +632,50 @@ public final class LoupeView: NSView {
             setZoom(zoom == .fit ? .actual : .fit, token: Perf.begin(.zoom))
             return
         }
-        if zoom != .fit { beginDrag() } else { endDrag() }
+        let point = convert(event.locationInWindow, from: nil)
+        let actions = dragTracker.mouseDown(
+            isFit: zoom == .fit,
+            canDragFile: image != nil && onBeginFileDrag != nil,
+            spaceHeld: spaceHeld,
+            at: point
+        )
+        apply(actions)
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        guard dragState == .dragging else { return }
-        pan(byPoints: CGPoint(x: event.deltaX, y: event.deltaY))
+        let point = convert(event.locationInWindow, from: nil)
+        let actions = dragTracker.mouseDragged(to: point, delta: CGPoint(x: event.deltaX, y: event.deltaY))
+        apply(actions, event: event)
     }
 
     public override func mouseUp(with event: NSEvent) { endDrag() }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
+        endDrag()
         onClick?()
         return onContextMenu?()
     }
 
-    private func beginDrag() {
-        guard dragState == .idle else { return }
-        dragState = .dragging
-        NSCursor.closedHand.push()
+    private func endDrag() {
+        apply(dragTracker.end())
     }
 
-    private func endDrag() {
-        guard dragState == .dragging else { return }
-        dragState = .idle
-        NSCursor.pop()
+    private func apply(_ actions: [LoupeDragTracker.Action], event: NSEvent? = nil) {
+        for action in actions {
+            switch action {
+            case .pushClosedHand:
+                NSCursor.closedHand.push()
+            case .popCursor:
+                NSCursor.pop()
+            case .pan(let delta):
+                pan(byPoints: delta)
+            case .beginFileDrag:
+                guard let event, onBeginFileDrag?(event, self) == true else {
+                    dragTracker.cancelFileDrag()
+                    continue
+                }
+            }
+        }
     }
 
     public override func resetCursorRects() {

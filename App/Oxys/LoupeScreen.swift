@@ -17,6 +17,10 @@ struct LoupeScreen: View {
         ZStack(alignment: .bottom) {
             LoupeCanvas(controller: loupe,
                         onContextMenu: { model.photoContextMenu() },
+                        onBeginFileDrag: { event, view in
+                            guard let url = folder.currentURL else { return false }
+                            return model.beginPhotoDrag(targets: [url], event: event, in: view)
+                        },
                         onSwipe: { delta in model.commands.perform(delta > 0 ? "nav.next" : "nav.previous") },
                         onPinchToGrid: { model.commands.perform("view.grid") })
             if let failure = loupe.failure {
@@ -77,6 +81,7 @@ private struct LoadKey: Equatable {
 private struct LoupeCanvas: NSViewRepresentable {
     let controller: LoupeController
     let onContextMenu: @MainActor () -> NSMenu?
+    let onBeginFileDrag: @MainActor (NSEvent, NSView) -> Bool
     let onSwipe: @MainActor (Int) -> Void
     let onPinchToGrid: @MainActor () -> Void
 
@@ -84,6 +89,7 @@ private struct LoupeCanvas: NSViewRepresentable {
         let view = LoupeView()
         controller.canvas = view
         view.onContextMenu = onContextMenu
+        view.onBeginFileDrag = onBeginFileDrag
         view.onSwipe = onSwipe
         view.onPinchToGrid = onPinchToGrid
         return view
@@ -91,6 +97,7 @@ private struct LoupeCanvas: NSViewRepresentable {
 
     func updateNSView(_ view: LoupeView, context: Context) {
         view.onContextMenu = onContextMenu
+        view.onBeginFileDrag = onBeginFileDrag
         view.onSwipe = onSwipe
         view.onPinchToGrid = onPinchToGrid
     }

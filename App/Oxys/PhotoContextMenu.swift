@@ -57,6 +57,7 @@ final class PhotoContextMenu: NSObject {
 
         menu.addItem(.separator())
         menu.addItem(commandItem("file.reveal"))
+        menu.addItem(commandItem("file.copyOriginals"))
         menu.addItem(commandItem("file.copyPath"))
 
         let targets = model.folder.cullTargets

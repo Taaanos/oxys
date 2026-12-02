@@ -22,6 +22,8 @@ final class CommandCenter {
     var mainWindowOpen = true
     /// Offered every bare or `⌥` key first (M-18): code, shift, option. True when the inspector used the key.
     @ObservationIgnored var inspectorKey: (UInt16, Bool, Bool) -> Bool = { _, _, _ in false }
+    /// Offered `⌘C` before `file.copyOriginals` when an Inspector row or EXIF field has keyboard focus.
+    @ObservationIgnored var contextualCopy: () -> Bool = { false }
     /// Called for every key-down the window gets, held keys included (the film strip, V-20, waits for keys to stop).
     @ObservationIgnored var keyActivity: () -> Void = {}
     /// True while an in-window overlay (the command bar or editor chooser) owns the keyboard.
@@ -238,9 +240,18 @@ final class CommandCenter {
             NSApp.sendAction(action, to: nil, from: nil)
             return true
         }
+        // Preserve `⌘C` for mouse-selected read-only text in the Inspector or EXIF overlay.
+        if event.type == .keyDown, let tv = responder as? NSTextView, tv.selectedRange().length > 0,
+           input.modifiers == [.command], PhysicalKey(rawValue: input.keyCode) == .c {
+            NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+            return true
+        }
         if event.type == .keyDown, focus == .canvas,
            event.modifierFlags.isDisjoint(with: [.command, .control]),
            inspectorKey(event.keyCode, event.modifierFlags.contains(.shift), event.modifierFlags.contains(.option)) { return true }
+        if event.type == .keyDown, focus == .canvas,
+           input.modifiers == [.command], PhysicalKey(rawValue: input.keyCode) == .c,
+           contextualCopy() { return true }
         let result = router.handle(input, mode: mode, focus: focus)
         apply(result.actions)
         return result.consumed

@@ -104,6 +104,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     var onOpen: (() -> Void)?
     var onContextMenu: ((URL) -> NSMenu?)?
+    var onBeginDrag: (([URL], NSEvent, NSView) -> Bool)?
 
     init(folder: FolderModel, loupe: LoupeController) {
         self.folder = folder
@@ -438,19 +439,32 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     private func label(for photo: Photo) -> String { photo.cellLabel(burst: folder.burstMember(for: photo.url)) }
 
-    fileprivate func clicked(_ url: URL, open: Bool, modifiers: NSEvent.ModifierFlags) {
-        if open {
+    func cachedThumbnail(for photo: Photo) -> CGImage? {
+        loader.image(for: key(for: photo, edge: edge))
+            ?? loader.image(for: key(for: photo, edge: edge == 512 ? 1024 : 512))
+    }
+
+    fileprivate func dragTargets(startingAt anchorURL: URL) -> [URL] {
+        folder.selection.contains(anchorURL) ? folder.cullTargets : [anchorURL]
+    }
+
+    fileprivate func handlePointerAction(_ action: GridPointerTracker.Action, event: NSEvent, in view: NSView) -> Bool {
+        switch action {
+        case .open(let url):
             folder.setCurrent(url)
             onOpen?()
-        } else if modifiers.contains(.shift) {
-            folder.click(url, mode: .range)
-        } else if modifiers.contains(.command) {
-            folder.click(url, mode: .toggle)
-        } else {
+            return true
+        case .click(let url, let mode):
+            folder.click(url, mode: mode)
+            return true
+        case .activatePlain(let url):
             // A plain click makes the photo active and ends any selection, so a cull key cannot reach photos
             // the photographer no longer sees as chosen (M-19).
             folder.setCurrent(url)
             folder.selectNone()
+            return true
+        case .beginDrag(let anchorURL):
+            return onBeginDrag?(dragTargets(startingAt: anchorURL), event, view) ?? false
         }
     }
 
@@ -548,8 +562,9 @@ final class GridCellView: NSView {
     private let checkLayer = CATextLayer()
     private let badges = GridBadgeView()
     private(set) var url: URL?
-    /// What a click does: the file, whether it was a double-click, and the modifier keys.
-    private var onClick: ((URL, Bool, NSEvent.ModifierFlags) -> Void)?
+    private var pointerTracker = GridPointerTracker()
+    private var isCellSelected = false
+    private var onPointerAction: ((GridPointerTracker.Action, NSEvent, NSView) -> Bool)?
     private var onContextMenu: ((URL) -> NSMenu?)?
 
     override init(frame: NSRect) {
@@ -599,18 +614,21 @@ final class GridCellView: NSView {
     }
 
     func configure(from controller: GridController, index: Int) {
-        configure(controller.presentation(at: index), onClick: { [weak controller] url, open, modifiers in
-            controller?.clicked(url, open: open, modifiers: modifiers)
+        configure(controller.presentation(at: index), onPointerAction: { [weak controller] action, event, view in
+            controller?.handlePointerAction(action, event: event, in: view) ?? false
         }, onContextMenu: { [weak controller] url in
             controller?.onContextMenu?(url)
         })
     }
 
-    func configure(_ content: Content, onClick: @escaping (URL, Bool, NSEvent.ModifierFlags) -> Void,
+    func configure(_ content: Content,
+                   onPointerAction: @escaping (GridPointerTracker.Action, NSEvent, NSView) -> Bool,
                    onContextMenu: ((URL) -> NSMenu?)? = nil) {
-        self.onClick = onClick
+        if url != content.url { pointerTracker.cancel() }
+        self.onPointerAction = onPointerAction
         self.onContextMenu = onContextMenu
         url = content.url
+        isCellSelected = content.isSelected
         let isGlass = content.surface.isGlass
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -642,10 +660,40 @@ final class GridCellView: NSView {
             window?.makeFirstResponder(nil)
         }
         guard let url else { return }
-        onClick?(url, event.clickCount >= 2, event.modifierFlags)
+        var modifiers: GridPointerTracker.Modifiers = []
+        if event.modifierFlags.contains(.shift) { modifiers.insert(.shift) }
+        if event.modifierFlags.contains(.command) { modifiers.insert(.command) }
+        let point = convert(event.locationInWindow, from: nil)
+        let actions = pointerTracker.mouseDown(
+            url: url,
+            clickCount: event.clickCount,
+            modifiers: modifiers,
+            isSelected: isCellSelected,
+            at: point
+        )
+        applyPointerActions(actions, event: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        applyPointerActions(pointerTracker.mouseDragged(to: point), event: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        applyPointerActions(pointerTracker.mouseUp(), event: event)
+    }
+
+    private func applyPointerActions(_ actions: [GridPointerTracker.Action], event: NSEvent) {
+        for action in actions {
+            let handled = onPointerAction?(action, event, self) ?? false
+            if case .beginDrag = action, !handled {
+                pointerTracker.cancel()
+            }
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        pointerTracker.cancel()
         if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
             window?.makeFirstResponder(nil)
         }
@@ -655,7 +703,7 @@ final class GridCellView: NSView {
 
     override func accessibilityPerformPress() -> Bool {
         guard let url else { return false }
-        onClick?(url, true, [])
+        _ = onPointerAction?(.open(url), NSApp.currentEvent ?? NSEvent(), self)
         return true
     }
 }
