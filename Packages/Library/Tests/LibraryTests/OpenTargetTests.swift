@@ -276,4 +276,149 @@ private struct OpenTargetSplitMix64 {
             _ = externalOpenCount
         }
     }
+
+    @Test func mainWindowLifecyclePresentActions() {
+        var lifecycle = MainWindowLifecycle()
+        #expect(lifecycle.state == .unattached)
+        #expect(lifecycle.isWindowOpen)
+        #expect(lifecycle.actionForPresent() == .awaitInitialWindow)
+
+        lifecycle.attach(isFullScreen: false, isMiniaturized: false)
+        #expect(lifecycle.state == .open(fullScreen: false))
+        #expect(lifecycle.isWindowOpen)
+        #expect(lifecycle.actionForPresent() == .focusExisting)
+
+        lifecycle.didEnterFullScreen()
+        #expect(lifecycle.state == .open(fullScreen: true))
+        #expect(lifecycle.actionForPresent() == .focusExisting)
+        #expect(lifecycle.actionForPresent() != .openNewWindow)
+
+        lifecycle.didExitFullScreen()
+        #expect(lifecycle.state == .open(fullScreen: false))
+        #expect(lifecycle.actionForPresent() == .focusExisting)
+
+        lifecycle.didMiniaturize()
+        #expect(lifecycle.state == .miniaturized)
+        #expect(lifecycle.isWindowOpen)
+        #expect(lifecycle.actionForPresent() == .deminiaturizeAndFocus)
+        #expect(lifecycle.actionForPresent() != .openNewWindow)
+
+        lifecycle.didDeminiaturize(isFullScreen: true)
+        #expect(lifecycle.state == .open(fullScreen: true))
+        #expect(lifecycle.actionForPresent() == .focusExisting)
+
+        lifecycle.willClose()
+        #expect(lifecycle.state == .closed)
+        #expect(!lifecycle.isWindowOpen)
+        #expect(lifecycle.actionForPresent() == .openNewWindow)
+
+        lifecycle.attach(isFullScreen: false, isMiniaturized: false)
+        #expect(lifecycle.state == .open(fullScreen: false))
+        #expect(lifecycle.isWindowOpen)
+        #expect(lifecycle.actionForPresent() == .focusExisting)
+    }
+
+    @Test func mainWindowLifecycleDockReopenActions() {
+        var lifecycle = MainWindowLifecycle()
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: true) == .useSystemDefault)
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: false) == .useSystemDefault)
+
+        lifecycle.attach(isFullScreen: false, isMiniaturized: false)
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: true) == .useSystemDefault)
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: false) == .focusExisting)
+
+        lifecycle.didEnterFullScreen()
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: true) == .useSystemDefault)
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: false) == .focusExisting)
+
+        lifecycle.didMiniaturize()
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: true) == .useSystemDefault)
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: false) == .useSystemDefault)
+
+        lifecycle.willClose()
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: true) == .useSystemDefault)
+        #expect(lifecycle.actionForDockReopen(hasVisibleWindows: false) == .openNewWindow)
+    }
+
+    @Test func mainWindowLifecycleIgnoresStaleWindowNotifications() {
+        var unattached = MainWindowLifecycle()
+        unattached.didEnterFullScreen()
+        unattached.didExitFullScreen()
+        unattached.didMiniaturize()
+        unattached.didDeminiaturize(isFullScreen: true)
+        #expect(unattached.state == .unattached)
+
+        var closed = MainWindowLifecycle()
+        closed.attach(isFullScreen: true, isMiniaturized: false)
+        closed.willClose()
+        closed.didEnterFullScreen()
+        closed.didExitFullScreen()
+        closed.didMiniaturize()
+        closed.didDeminiaturize(isFullScreen: true)
+        #expect(closed.state == .closed)
+        #expect(!closed.isWindowOpen)
+    }
+
+    @Test func mainWindowLifecyclePropertySimulation() {
+        enum RefState: Equatable {
+            case unattached
+            case open(fullScreen: Bool)
+            case miniaturized
+            case closed
+        }
+
+        let seed: UInt64 = 0xD0C4_F01D_EA51_2026
+        var rng = OpenTargetSplitMix64(seed: seed)
+
+        for trial in 0..<250 {
+            var lifecycle = MainWindowLifecycle()
+            var ref: RefState = .unattached
+            let steps = rng.nextInt(25) + 1
+
+            for step in 0..<steps {
+                switch rng.nextInt(6) {
+                case 0:
+                    let fullScreen = rng.nextBool()
+                    let miniaturized = rng.nextBool()
+                    lifecycle.attach(isFullScreen: fullScreen, isMiniaturized: miniaturized)
+                    ref = miniaturized ? .miniaturized : .open(fullScreen: fullScreen)
+                case 1:
+                    lifecycle.didEnterFullScreen()
+                    switch ref {
+                    case .open, .miniaturized: ref = .open(fullScreen: true)
+                    case .unattached, .closed: break
+                    }
+                case 2:
+                    lifecycle.didExitFullScreen()
+                    if case .open = ref { ref = .open(fullScreen: false) }
+                case 3:
+                    lifecycle.didMiniaturize()
+                    if case .open = ref { ref = .miniaturized }
+                case 4:
+                    let fullScreen = rng.nextBool()
+                    lifecycle.didDeminiaturize(isFullScreen: fullScreen)
+                    if case .miniaturized = ref { ref = .open(fullScreen: fullScreen) }
+                default:
+                    lifecycle.willClose()
+                    ref = .closed
+                }
+
+                let expectedState: MainWindowLifecycle.State = switch ref {
+                case .unattached: .unattached
+                case .open(let fs): .open(fullScreen: fs)
+                case .miniaturized: .miniaturized
+                case .closed: .closed
+                }
+                #expect(lifecycle.state == expectedState, "seed=\(seed) trial=\(trial) step=\(step)")
+                #expect(lifecycle.isWindowOpen == (ref != .closed), "seed=\(seed) trial=\(trial) step=\(step)")
+
+                let present = lifecycle.actionForPresent()
+                #expect((present == .openNewWindow) == (ref == .closed), "seed=\(seed) trial=\(trial) step=\(step)")
+                #expect((lifecycle.actionForDockReopen(hasVisibleWindows: false) == .openNewWindow) == (ref == .closed),
+                        "seed=\(seed) trial=\(trial) step=\(step)")
+                #expect(lifecycle.actionForDockReopen(hasVisibleWindows: true) == .useSystemDefault,
+                        "seed=\(seed) trial=\(trial) step=\(step)")
+            }
+        }
+    }
 }

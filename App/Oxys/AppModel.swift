@@ -13,8 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var confirmQuit: (() -> NSApplication.TerminateReply)?
     @MainActor static var onOpenTarget: ((OpenTarget) -> Void)?
     @MainActor static var onResumeSession: (() -> Void)?
-    @MainActor static var onReopenMainWindow: (() -> Void)?
-    @MainActor static var isMainWindowMiniaturized: (() -> Bool)?
+    @MainActor static var onHandleReopen: ((Bool) -> Bool)?
 
     @MainActor private static var router = LaunchOpenRouter()
     @MainActor private static var shouldResumeSession = false
@@ -69,10 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard !flag else { return true }
-        if Self.isMainWindowMiniaturized?() == true { return true }
-        Self.onReopenMainWindow?()
-        return false
+        Self.onHandleReopen?(flag) ?? true
     }
 
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -539,8 +535,7 @@ final class AppModel {
             Task { _ = await saveDecisionsElsewhere() }
         }
         AppDelegate.confirmQuit = { [unowned self] in confirmQuit() }
-        AppDelegate.onReopenMainWindow = { [unowned self] in openMainWindow() }
-        AppDelegate.isMainWindowMiniaturized = { [unowned self] in mainWindow?.isMiniaturized == true }
+        AppDelegate.onHandleReopen = { [unowned self] flag in handleDockReopen(hasVisibleWindows: flag) }
         // Settings (M-22): the sidecar naming style applies at once. Existing sidecars are never renamed (M-22/Q1).
         folder.sidecarNaming = Self.configuredNaming
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
@@ -1015,18 +1010,94 @@ final class AppModel {
         UserDefaults.standard.set(on, forKey: "showFilmStrip")
     }
 
-    var ensureMainWindow: (() -> Void)?
+    var openSwiftUIMainWindow: (() -> Void)?
     @ObservationIgnored private weak var mainWindow: NSWindow?
     @ObservationIgnored private var mainWindowObservers: [Any] = []
+    @ObservationIgnored private var windowLifecycle = MainWindowLifecycle()
 
     func openMainWindow() {
-        ensureMainWindow?()
-        NSApp.activate()
+        presentMainWindow(activateApp: true)
+    }
+
+    func handleDockReopen(hasVisibleWindows: Bool) -> Bool {
+        reconcileWindowLifecycle()
+        switch windowLifecycle.actionForDockReopen(hasVisibleWindows: hasVisibleWindows) {
+        case .useSystemDefault:
+            return true
+        case .focusExisting, .openNewWindow:
+            presentMainWindow(activateApp: true)
+            return false
+        }
+    }
+
+    private func syncMainWindowOpen() {
+        let open = windowLifecycle.isWindowOpen
+        if commands.mainWindowOpen != open {
+            commands.mainWindowOpen = open
+        }
+    }
+
+    private func reconcileWindowLifecycle() {
+        guard let window = mainWindow else {
+            if case .open = windowLifecycle.state {
+                windowLifecycle.willClose()
+                syncMainWindowOpen()
+            } else if case .miniaturized = windowLifecycle.state {
+                windowLifecycle.willClose()
+                syncMainWindowOpen()
+            }
+            return
+        }
+        let isFullScreen = window.styleMask.contains(.fullScreen)
+        if window.isMiniaturized {
+            if windowLifecycle.state != .miniaturized {
+                windowLifecycle.didMiniaturize()
+            }
+        } else if windowLifecycle.state == .miniaturized {
+            windowLifecycle.didDeminiaturize(isFullScreen: isFullScreen)
+        } else if case .open(let wasFullScreen) = windowLifecycle.state, wasFullScreen != isFullScreen {
+            if isFullScreen {
+                windowLifecycle.didEnterFullScreen()
+            } else {
+                windowLifecycle.didExitFullScreen()
+            }
+        }
+    }
+
+    private func presentMainWindow(activateApp: Bool) {
+        reconcileWindowLifecycle()
+        switch windowLifecycle.actionForPresent() {
+        case .awaitInitialWindow:
+            if activateApp { NSApp.activate() }
+        case .focusExisting:
+            if let window = mainWindow {
+                if activateApp {
+                    if NSApp.isHidden { NSApp.unhide(nil) }
+                    NSApp.activate()
+                }
+                window.makeKeyAndOrderFront(nil)
+            }
+        case .deminiaturizeAndFocus:
+            if let window = mainWindow {
+                if activateApp {
+                    if NSApp.isHidden { NSApp.unhide(nil) }
+                    NSApp.activate()
+                }
+                window.deminiaturize(nil)
+                window.makeKeyAndOrderFront(nil)
+            }
+        case .openNewWindow:
+            openSwiftUIMainWindow?()
+            if activateApp { NSApp.activate() }
+        }
     }
 
     func attachMainWindow(_ window: NSWindow) {
+        let isFullScreen = window.styleMask.contains(.fullScreen)
+        let isMiniaturized = window.isMiniaturized
         if mainWindow === window {
-            commands.mainWindowOpen = true
+            windowLifecycle.attach(isFullScreen: isFullScreen, isMiniaturized: isMiniaturized)
+            syncMainWindowOpen()
             return
         }
         let center = NotificationCenter.default
@@ -1035,23 +1106,61 @@ final class AppModel {
         }
         mainWindowObservers.removeAll()
         mainWindow = window
-        commands.mainWindowOpen = true
+        windowLifecycle.attach(isFullScreen: isFullScreen, isMiniaturized: isMiniaturized)
+        syncMainWindowOpen()
         mainWindowObservers.append(
             center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.mainWindowWillClose() }
             }
         )
+        mainWindowObservers.append(
+            center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.windowLifecycle.didEnterFullScreen() }
+            }
+        )
+        mainWindowObservers.append(
+            center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.windowLifecycle.didExitFullScreen() }
+            }
+        )
+        mainWindowObservers.append(
+            center.addObserver(forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.windowLifecycle.didMiniaturize() }
+            }
+        )
+        mainWindowObservers.append(
+            center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window else { return }
+                    self.windowLifecycle.didDeminiaturize(isFullScreen: window.styleMask.contains(.fullScreen))
+                }
+            }
+        )
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
             mainWindowObservers.append(
-                center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.commands.mainWindowOpen = true }
+                center.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let window else { return }
+                        self.windowLifecycle.attach(
+                            isFullScreen: window.styleMask.contains(.fullScreen),
+                            isMiniaturized: window.isMiniaturized
+                        )
+                        self.syncMainWindowOpen()
+                    }
                 }
             )
         }
     }
 
     private func mainWindowWillClose() {
-        commands.mainWindowOpen = false
+        let center = NotificationCenter.default
+        for observer in mainWindowObservers {
+            center.removeObserver(observer)
+        }
+        mainWindowObservers.removeAll()
+        mainWindow = nil
+        windowLifecycle.willClose()
+        syncMainWindowOpen()
         commands.cancelHeldKeys()
         modalOverlay = .none
         if commands.mode == .compare {
@@ -1063,14 +1172,13 @@ final class AppModel {
     }
 
     func open(_ url: URL) {
-        ensureMainWindow?()
+        presentMainWindow(activateApp: false)
         openFolder(url, forcedMode: nil, focusing: [])
     }
 
     /// Opens a folder or photo target received from Finder, Services, or drag-and-drop.
     func open(_ target: OpenTarget) {
-        ensureMainWindow?()
-        NSApp.activate()
+        presentMainWindow(activateApp: true)
         if target.isPhotoLaunch {
             if folder.content == .photos,
                folder.folder?.resolvingSymlinksInPath().standardizedFileURL == target.folder.resolvingSymlinksInPath().standardizedFileURL,

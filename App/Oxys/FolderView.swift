@@ -87,8 +87,10 @@ struct FolderView: View {
         .navigationSubtitle(Self.subtitle(folder, reloadKey: model.commands.keyText("file.reload")))
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in model.handleDrop(urls) }
         .onAppear {
-            model.ensureMainWindow = { openWindow(id: "main") }
-            model.commands.mainWindowOpen = true
+            model.openSwiftUIMainWindow = { openWindow(id: "main") }
+            if !model.commands.mainWindowOpen {
+                model.commands.mainWindowOpen = true
+            }
         }
     }
 
@@ -272,7 +274,8 @@ private struct WindowToolbarCollapser: NSViewRepresentable {
         let hidden = hidden
         let folderURL = folderURL
         DispatchQueue.main.async { [weak view] in
-            guard let window = view?.window else { return }
+            guard let view, let window = view.window else { return }
+            view.onWindow?(window)
             if let toolbar = window.toolbar, toolbar.isVisible != !hidden {
                 toolbar.isVisible = !hidden
             }

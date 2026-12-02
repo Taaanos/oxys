@@ -145,3 +145,85 @@ public struct LaunchOpenRouter: Sendable, Equatable {
         return .none
     }
 }
+
+/// Explicit state machine tracking the single main `NSWindow` so `openWindow(id:)` is only called when closed.
+public struct MainWindowLifecycle: Sendable, Equatable {
+    public enum State: Sendable, Equatable {
+        case unattached
+        case open(fullScreen: Bool)
+        case miniaturized
+        case closed
+    }
+
+    public enum PresentAction: Sendable, Equatable {
+        case awaitInitialWindow
+        case focusExisting
+        case deminiaturizeAndFocus
+        case openNewWindow
+    }
+
+    public enum DockReopenAction: Sendable, Equatable {
+        case useSystemDefault
+        case focusExisting
+        case openNewWindow
+    }
+
+    public private(set) var state: State = .unattached
+
+    public init() {}
+
+    public var isWindowOpen: Bool { state != .closed }
+
+    public mutating func attach(isFullScreen: Bool, isMiniaturized: Bool) {
+        state = isMiniaturized ? .miniaturized : .open(fullScreen: isFullScreen)
+    }
+
+    public mutating func didEnterFullScreen() {
+        switch state {
+        case .open, .miniaturized:
+            state = .open(fullScreen: true)
+        case .unattached, .closed:
+            break
+        }
+    }
+
+    public mutating func didExitFullScreen() {
+        if case .open = state {
+            state = .open(fullScreen: false)
+        }
+    }
+
+    public mutating func didMiniaturize() {
+        if case .open = state {
+            state = .miniaturized
+        }
+    }
+
+    public mutating func didDeminiaturize(isFullScreen: Bool) {
+        if case .miniaturized = state {
+            state = .open(fullScreen: isFullScreen)
+        }
+    }
+
+    public mutating func willClose() {
+        state = .closed
+    }
+
+    public func actionForPresent() -> PresentAction {
+        switch state {
+        case .unattached: .awaitInitialWindow
+        case .open: .focusExisting
+        case .miniaturized: .deminiaturizeAndFocus
+        case .closed: .openNewWindow
+        }
+    }
+
+    public func actionForDockReopen(hasVisibleWindows: Bool) -> DockReopenAction {
+        switch state {
+        case .unattached: .useSystemDefault
+        case .open: hasVisibleWindows ? .useSystemDefault : .focusExisting
+        case .miniaturized: .useSystemDefault
+        case .closed: hasVisibleWindows ? .useSystemDefault : .openNewWindow
+        }
+    }
+}
