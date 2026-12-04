@@ -684,16 +684,14 @@ final class GridCellView: NSView {
         frontTileLayer.frame = front
         imageLayer.frame = frontTileLayer.bounds
         tintLayer.frame = frontTileLayer.bounds
-        let badgeVisible = !stackBadge.isHidden
-        let checkX = badgeVisible ? front.minX + 6 : front.maxX - 24
-        checkLayer.frame = NSRect(x: checkX, y: front.maxY - 24, width: 18, height: 18)
+        checkLayer.frame = NSRect(x: front.maxX - 24, y: front.maxY - 24, width: 18, height: 18)
         checkLayer.contentsScale = window?.backingScaleFactor ?? 2
         CATransaction.commit()
         badges.frame = NSRect(x: front.minX, y: front.minY + GridBadgeView.lift, width: front.width, height: GridBadgeView.height)
-        if badgeVisible {
+        if !stackBadge.isHidden {
             let badgeSize = stackBadge.intrinsicContentSize
             let pad: CGFloat = 5
-            stackBadge.frame = NSRect(x: front.maxX - badgeSize.width - pad,
+            stackBadge.frame = NSRect(x: front.minX + pad,
                                       y: front.maxY - badgeSize.height - pad,
                                       width: badgeSize.width, height: badgeSize.height)
         }
@@ -1034,7 +1032,7 @@ private final class GridScroller: NSObject {
     }
 }
 
-/// Interactive top-right count pill on burst cells: clicking expands a collapsed stack or collapses an expanded burst.
+/// Interactive top-left count pill on burst cells: clicking expands a collapsed stack or collapses an expanded burst.
 @MainActor
 private final class BurstStackBadgeView: NSView {
     private static let pillHeight: CGFloat = 17
