@@ -1,0 +1,933 @@
+# Phase 1: MVP
+
+**Gate to leave the phase (PRD):** performance targets met on the test set; the Lightroom Classic and RawTherapee matrix passes.
+
+**Walking skeleton.** M-01 to M-08 together open a folder, step through previews in Loupe, rate them, and show the stars in Lightroom. They prove the PRD's two riskiest promises, keyboard speed and sidecar interoperability, so we build them first. Every later MVP story widens that path.
+
+### M-01 · Open a folder
+
+**Progress:** 5,000-file timing measured warm on APFS clones; cold SSD, SD and a live UI click-through pending
+
+**Depends on:** F-01
+
+> As a photographer, I want to press ⌘O or drop a folder on the window and see my shoot listed at once, so that there is no import step.
+
+**Scope**
+- `⌘O` folder picker, dropping a folder on the window, and the empty state as a drop target.
+- Scan: supported extensions (any case); skip hidden files, AppleDouble `._*` files (common on exFAT cards) and `.xmp` files.
+- `Photo` model: URL, format, file size, modification date, capture time (filled in asynchronously), decision (M-06), preview info (M-02).
+- Capture time from EXIF (`DateTimeOriginal` plus sub-seconds and offset) without decoding the image. Default sort: capture time, then filename.
+- Window title is the folder name; the subtitle reads "1,204 photos" (it becomes "312 of 1,204 shown" in M-20).
+- Opening another folder replaces the current one.
+- Until Grid exists (M-12), opening a folder lands in Loupe on the first photo.
+
+**Acceptance criteria**
+- [x] 5,000 files listed with capture times in under 3 s on the internal SSD (signpost).
+- [x] The list appears before the capture times finish loading.
+- [x] Unsupported, hidden and `._*` files never appear.
+- [ ] An empty folder, or one without photos, shows a clear one-line message.
+- [x] Nothing is written into the folder.
+
+**Implementation notes**
+- Read files concurrently with a bound. On SD cards, sequential reads may be faster; measure both.
+- Capture-time reading shares code with EXIF (M-16).
+
+**Open questions**
+1. Subfolders: see G-4. **Decided** as proposed: not recursive; the empty-folder message changes when a subfolder up to 3 levels down holds photos.
+2. File → Open Recent? **Decided:** yes, via `NSDocumentController`'s recent list, shown in a hand-built File menu item.
+3. Frames with no capture time (screenshots, exported JPEGs)? **Decided:** fall back to the file's modification date (`Photo.sortDate`; `captureTime` stays nil).
+
+**Built (decisions and results)**
+- `Metadata.CaptureTime` reads `DateTimeOriginal`, sub-seconds and `OffsetTimeOriginal` through ImageIO without decoding; no offset means the Mac's current time zone. `Library` has `Photo`, `PhotoFormat`, `FolderScanner` (list, then capture times with 8 reads in flight) and `FolderModel` (publishes the list first, re-sorts once when the times arrive; a newer `open` supersedes an older one).
+- Extensions decide the format here. Detection by sniffing (the raw.pixls `.tiff` files hold DNG, PEF and NEF) is left to M-02 and V-02, which open the files anyway.
+- `Photo` has no `decision` or `preview` fields yet; M-06 and M-02 add them with their first use.
+- Signposts: `folder-scan` and `capture-times` in `PerfInterval`. `ScanBench <folder> [widths]` in `Packages/Library` times both.
+- Measured on an M4 with a release build, warm, on the APFS-clone bench folders: `scan-5000` lists in 0.10 s and reads all 5,000 capture times in 2.2 s at width 8 (9.7 s at width 1, 2.1 s at 16), so 2.3 s total against the 3 s budget. That margin is thin for the G-3 baseline (M1); the next lever is reading the EXIF IFD with `Containers`' parser instead of ImageIO. Cold-SSD and SD-card numbers are not measured.
+- Until M-03 the window shows a stand-in naming the first photo. `OXYS_OPEN=<folder>` opens a folder at launch for scripted checks.
+- Not yet checked by hand: the ⌘O panel, drag-and-drop, Open Recent and the window title/subtitle. Automating them needs Accessibility permission, which this session lacks; the model behind them is unit-tested and the app launches with `OXYS_OPEN` set.
+
+### M-02 · Embedded preview reader
+
+**Progress:** orientation checked by eye on the two rotated corpus files; no Preview.app color comparison, no Adobe RGB sample, no CR3/ORF file in the corpus
+
+**Depends on:** F-03, M-01
+
+> As a photographer, I want each RAW's embedded JPEG shown instantly with the right orientation and color, so that browsing feels like flipping through prints.
+
+**Scope**
+- The production version of F-03's locators (or the library chosen there) behind one `PreviewSource` API: list the embedded images, pick the largest for Loupe and the smallest adequate one for Grid.
+- Memory-mapped reads; ImageIO decodes to the requested maximum size.
+- Orientation from the RAW's EXIF when the preview lacks it.
+- Color: an embedded ICC profile is honored; EXIF-signalled Adobe RGB is assigned; untagged images are treated as sRGB.
+- JPEG, HEIC and TIFF originals are their own preview (using their embedded thumbnail for Grid when there is one).
+- The preview's pixel size is stored on the `Photo` (the info strip uses it now, the truth badge in V-05).
+- Files with no embedded preview get a clear placeholder and message.
+
+**Acceptance criteria**
+- [~] Every corpus file shows with the correct orientation, and colors match Preview.app (spot-check sRGB and Adobe RGB samples). *Orientation: `PreviewCheck` renders all 13 corpus photos; the two rotated ones (A7C II ARW, iPhone DNG) come out upright. Colors: not compared with Preview.app, and the corpus has no Adobe RGB sample (see below).*
+- [x] Unit tests cover each container type against fixtures. *Locators per container were already tested in F-03 (TIFF, CR3, RAF, synthetic); M-02 adds reader tests on synthetic TIFF containers and standalone JPEGs.*
+- [x] A truncated or corrupt file shows an error tile and never crashes the app. *A test cuts a container at 40 points and decodes each; the stand-in view shows the tile. The tile was not seen live.*
+
+**Open questions**
+1. "Smallest adequate" for Grid: adequate for the current cell size, or one fixed size? *Proposed:* the smallest embedded image at least as large as the biggest Grid cell in pixels; otherwise downscale the next larger one and keep it in the disk cache (M-04).
+
+**Built (decisions and results)**
+- `Imaging.PreviewSource`: `open(url, isRaw:)` maps the file and runs `Containers`' locator (headers only); `decodeLoupe(maxPixelSize:)` and `decodeGrid(longEdge:)` return a `DecodedPreview` (pixels plus the EXIF orientation still to apply, so Metal can do the rotation in M-03). Nothing is cached here; M-04 owns that. Errors are `PreviewError`: `unreadable`, `noPreview`, `corrupt`.
+- Open question 1 **decided** as proposed. Grid takes the smallest embedded image whose long edge reaches the requested size and ImageIO scales it down to exactly that edge; never upscaled. Writing the downscaled result to the disk cache is M-04's.
+- Orientation: the preview JPEG's own Exif, else its container tag, else IFD0's (DNG reduced previews). Color: an embedded ICC profile is left to ImageIO; without one, Exif `InteroperabilityIndex` `R03` assigns Adobe RGB and everything else sRGB, using the interop value from the JPEG's own Exif (new `JPEGHeader.exifInteropIndex`) or the container's. The `R03` path is covered by unit tests only, since no corpus camera writes it.
+- Sniffing, as left open in M-01: a file whose extension says JPEG, HEIC or TIFF is still treated as a RAW when its container holds a JPEG with a long edge of 512 px or more (the raw.pixls `.tiff` DNG, PEF and NEF files). `Photo.format` still follows the extension. The Coolscan NEF, whose only image is uncompressed RGB, shows as a plain TIFF original (320×218).
+- JPEG, HEIC and TIFF originals are their own Loupe preview. For Grid, ImageIO's embedded thumbnail is used when it is large enough, else the full image is scaled.
+- `Library.PreviewInfo` (upright pixel size) is stored on `Photo.preview` through `FolderModel.setPreview`. The window's stand-in (`PreviewStandIn`) loads the first photo's preview off the main thread, shows it or an error tile, and fills `Photo.preview`. M-03 replaces the view.
+- Signposts: `preview-read` around open and `decode` around each decode. Not yet measured in the app.
+- `PreviewCheck <out-dir> <files...>` in `Packages/Imaging` writes upright Loupe and Grid PNGs and prints what was found, for checking by eye.
+- Known limit: files are memory-mapped, so a file truncated by another process (a card pulled mid-read) can fault the process (SIGBUS). A truncated file already on disk is handled. Decision (B-3): tried reading whole files instead of mapping on removable, remote and unknown volumes (`FileBytes.load`, commit 9b867c7), then reverted it. It read about 5 to 15 times more bytes per file (the whole RAW, not the preview) and slowed Grid and Loupe on cards and shares, so we accept the known limit. A later fix must keep reads lazy: read the header and then only the preview byte range with `pread`, which needs locators and decoders that work on a windowed reader, not on a whole `Data`.
+
+
+### M-03 · Loupe canvas
+
+**Progress:** , needs visual check
+
+**Depends on:** M-02
+
+> As a photographer, I want one frame at a time on a neutral dark canvas, stepping with ← and →, so that I can judge each photo without distraction.
+
+**Scope**
+- An AppKit view on a `CAMetalLayer`, using Metal from the start so the v1.0 overlays slot in. It draws only when something changes.
+- Fit-to-window with high-quality downsampling.
+- Color management: the layer is tagged with the image's color space so the system matches it to the display profile; SDR only.
+- `←` / `→` for next and previous, `Home` / `End` for first and last. Image changes are cuts, never animations.
+- A minimal info strip: filename and "Preview 1616 px" (stars and label arrive in M-06).
+- The canvas is neutral dark gray whatever the system appearance.
+
+**Acceptance criteria**
+- [ ] 0% CPU while idle (Activity Monitor).
+- [ ] Moving the window between a Retina and a non-Retina display re-renders sharply.
+- [ ] A photo looks the same as in Preview.app on the same display.
+
+**Implementation notes**
+- Downsampling quality at Fit matters: a poor filter makes sharp frames look soft or jagged. Use mipmaps or a good pre-filter, and test on a frame with fine detail.
+
+**Open questions**
+1. Which gray exactly? *Proposed:* about `#303030`, identical in light and dark appearance; tune by eye.
+
+**Built (decisions and results)**
+- Open question 1 **decided** as proposed: `#303030` (`LoupeView.canvasGray`), drawn by Metal's clear color and the layer background, so the system appearance never touches it. Not yet tuned by eye.
+- `Canvas.LoupeView` is a `CAMetalLayer`-backed `NSView` that renders only on a new image, layout, or backing-scale change (no display link, no timer). `LoupeGPU` (shared device, queue, pipeline; shader compiled from source at first use) prepares a `PreparedImage` off the main thread: the CGImage is drawn into BGRA8 in its own color space (values untouched), uploaded with a full mip chain, and sampled trilinear with 16x anisotropy for the Fit downsample. The layer's `colorspace` is set to the image's, so the system does the display match. Untagged or non-RGB images are treated as sRGB.
+- Orientation is applied on the GPU through `OrientationMap` (corner texture coordinates per EXIF value); a test checks all eight against `CIImage.oriented`. `FitGeometry` centers the image and snaps its rect to device pixels. Fit fills the window, upscaling small images; 1:1 is M-14.
+- Live resize presents with a transaction so the frame matches the layout.
+- Navigation: `FolderModel.currentURL` (tracked by URL so the capture-time re-sort cannot change the frame), `move(.next/.previous/.first/.last)`, stopping at the ends. Keys `←` `→` (repeating) and `Home` `End` go through `KeyRouter` with a four-entry keymap in `LoupeController`, plus a Go menu for display and the mouse. M-05 replaces both with the command table. `PhysicalKey` gained `home` and `end`.
+- The previous frame stays up until the next one is decoded; the info strip (name, "Preview N px" on the long edge) changes together with the frame, so it never describes another photo. Loading is a stopgap (decode up to 8192 px per navigation, no cache); M-04 replaces it.
+- `key-to-frame` begins at the key or menu action and ends in the layer's presented handler; `texture-upload` wraps the upload.
+- Files that cannot be previewed show the error tile and an empty canvas.
+- Checked: idle CPU read 0.0% in `ps` with a folder open. Unit tests: orientation (8 cases), fit geometry, mip chain, navigation.
+- **Not checked:** the three acceptance criteria that need eyes (sharp on moving between Retina and non-Retina, match with Preview.app, Activity Monitor), and fine-detail downsample quality. This session cannot capture the app's window. Keys and the Go menu were not exercised live.
+
+### M-04 · Image pipeline: prefetch, cancellation, caches
+
+**Depends on:** M-03, F-02
+
+> As a photographer, I want the next frame on screen before my next key repeat, even while I hold →, so that I never look at a stale image.
+
+**Scope**
+- Every request carries a token. Newer requests cancel stale ones before the read, before the decode and before the upload, so the newest target always wins.
+- A prefetch window of a few frames on each side, weighted toward the direction of travel, with bounded concurrency.
+- An in-memory cache with a byte budget (default 2 GB, adjustable in Settings) and least-recently-used eviction.
+- While scrubbing fast, show the best image of the target that is already available (its Grid thumbnail) at once, and swap in the full preview when ready. The frame on screen is always the newest one.
+- A disk thumbnail cache keyed by path, size and modification date, with a size cap and eviction.
+- Textures created without copies (shared storage on unified memory).
+
+**Acceptance criteria**
+- [ ] Next image p95 under 50 ms when prefetched and under 100 ms cold (signposts, SSD, 24 MP set).
+- [ ] Holding `→` at the fastest key repeat, a per-frame log of (cursor, displayed photo) never shows a photo the cursor has already left.
+- [ ] Memory stays within the budget while scrubbing 1,000 frames.
+- [ ] No cache file ever appears in the photo folder.
+
+**Open questions**
+1. Disk cache location: see G-7.
+2. Disk cache size cap. *Proposed:* 2 GB, least recently used first out.
+3. Prefetch window. *Proposed:* 4 ahead and 2 behind in the direction of travel, widened automatically when reads are slow (SD cards, shares).
+
+**Built (decisions and results)**
+- Open question 1 (G-7) **decided** as proposed: `~/Library/Caches/<bundle id>/thumbnails/`. Question 2 **decided**: 2 GB cap, least recently used out (file modification date is touched on every hit; trimmed every 64 writes). Question 3 **decided**: 4 ahead, 2 behind in the direction of travel (two ahead for each one behind, nearest first), doubled while the smoothed frame load time is over 150 ms.
+- Memory budget: 2 GB, or a quarter of the RAM when that is less (G-3: 2 GB on an 8 GB M1 is too much). The `prefetchBudgetMB` default overrides it and applies live; Settings has a stepper for it until M-22 builds the real pane.
+- `Imaging`: `FramePipeline<Frame>` (actor; the loader closure knows nothing about Metal), `ByteBudgetCache` (LRU by byte cost), `PrefetchPlan`, `DiskThumbnailCache`, `FrameKey` (path, size, modification date). A request that is neither the target nor in the new prefetch window is cancelled when a newer one arrives; the loader checks cancellation before the read, before the decode and before the upload. A cancelled request never fills the cache. Prefetch runs at utility priority, two at a time.
+- The app side: `FrameLoader` (open, decode up to 8192 px, upload) and `LoupeController.load`. A frame reaches the canvas only if the task is not cancelled and the cursor is still on that photo, checked with no suspension before `show`. On a cache miss the 512 px disk thumbnail is shown at once if it exists, and the full preview replaces it; `key-to-frame` still ends at the full frame, so it measures what the story's targets measure. The thumbnail is written the first time a file is loaded (background priority).
+- Textures: Core Graphics now draws straight into a shared `MTLBuffer` and the GPU copies it into the mipmapped texture, which drops the CPU staging copy. A fully copy-free texture is not possible with a mip chain (buffer-backed textures cannot have mips).
+- New signpost `frame-load` (read, decode and upload of one frame). `OXYS_FRAME_LOG=<file>` logs `cursor / displayed / kind` per frame for the held-key audit.
+- Unit tests: LRU and budget, prefetch plan, repeats served from cache, stale cancellation, budget under 200 frames, changed file misses, failures not cached, disk round trip and key, LRU trim, nothing written into the photo folder.
+- Also fixed (M-03 bug found by you): exiting fullscreen left the image stretched; see the M-03 fix commit. Not verified live here.
+- **Checked live** (24 MP bench set, a held `→`, Release build): the `OXYS_FRAME_LOG` audit over 526 frames shows no line where the displayed photo differs from the cursor, and frames were skipped as intended (about every fifth) while the key was held. Resident memory read about 270 MB. Navigation felt fast to the user. Note for measuring: launch the binary directly and attach `xctrace` to it (`--attach`); `xctrace --launch` starts the app without key focus, so the keys do nothing.
+- **Deferred (by the user):** the p95 numbers (under 50 ms prefetched, under 100 ms cold), memory over a 1,000-frame scrub against the budget, and the fullscreen-exit fix are not measured. `perf-record.sh --report` on the attached trace did not return, so the trace needs another look when this is picked up (M-26 is the natural place for the full performance pass).
+
+### M-05 · Command table, keymap and menu bar
+
+**Progress:** menu bar and live key checks pending, see the story
+
+**Depends on:** F-05
+
+> As a photographer, I want every action in the menu bar with its key shown, and the keys to behave the same everywhere, so that I can learn the app from its menus.
+
+**Scope**
+- One command table. Each entry has an ID, a title, a menu placement, the modes it is available in, an enablement rule, a kind (action, toggle, or toggle with momentary hold) and a handler.
+- The keymap is data: a bundled Default (Lightroom-style) preset plus a per-user file that overrides it. Rebinding needs no code change.
+- The F-05 router dispatches by physical key and mode.
+- The menu bar is generated from the table in the standard order: app, File, Edit, View, Photo, Filter, Window, Help. Items are disabled, never hidden.
+- Help-menu search finds every command (real menu items give us this for free).
+- Register the commands that exist so far (open, navigation); later stories add their own.
+
+**Acceptance criteria**
+- [ ] Adding a command to the table is all it takes to get a menu item and a key.
+- [ ] Editing the per-user keymap file and relaunching changes the binding.
+- [ ] Menu items show the key as printed on the current keyboard layout.
+- [ ] Bare keys do nothing while a text field has focus (G-13 for `Esc`).
+
+**Open questions**
+1. Keymap file location and format. *Proposed:* `~/Library/Application Support/<app>/Keymap.json`, storing only the overrides, with a schema version.
+2. Show bare-key shortcuts in menus ("Reject   X")? *Proposed:* yes; AppKit displays key equivalents without modifiers.
+
+**Built (decisions and results)**
+- Question 1 **decided** as proposed, with the folder named `Oxys` (not the bundle ID, which is still a placeholder): `~/Library/Application Support/Oxys/Keymap.json`, `{"version": 1, "bindings": {"<command>": [{"position": "rightArrow"} | {"character": "[", "modifiers": [...]}]}}`. A command listed there loses its default keys and gets exactly the listed ones (`[]` unbinds); a key claimed there is taken from another command's default; two user claims on one key keep the first by command name. Bad entries are skipped and logged (`os.Logger`, category `commands`); a file that does not parse or has another version leaves the defaults. There is no UI for these problems yet. Question 2 **decided** as proposed.
+- `Commands`: `Command` (id, title, `MenuPlacement`, modes, `Requirements`, kind, `repeats`, default keys), `CommandTable` (`standard` holds the entries; `groups(in:)` gives a menu's divider-separated groups), `Keymap.resolve(table:userFile:)`, `PhysicalKey.name`. The Default preset is the table's own default keys, so adding a command is one table entry: it gets a menu item and a key, and the app registers its handler. A command's modes and behavior (`once` / `repeating` / `toggleOrHold`) apply to all its keys, including the user's.
+- App: `CommandCenter` owns the keymap, router, the single key monitor and the handlers, and answers enabled / checked / shortcut for the menu bar. `TableCommands` generates the menus; Edit, View, Window and Help items are added to the system's menus, Photo and Filter appear once they have items, and the old Go menu is gone (navigation lives in Photo). Items are disabled, never hidden (no handler, wrong mode, or no photos). Menu shortcuts are the command's first key, printed from the current layout and refreshed on an input-source change.
+- Registered now: `file.open` (⌘O), `nav.next`, `nav.previous`, `nav.first`, `nav.last`. `LoupeController` lost its own keymap and monitor. The monitor now runs for the whole app, so ⌘O works with no folder open; it ignores events for panels (Open, alerts) and when the window is not key. Held keys revert when the window or app resigns.
+- Numeric keypad digits were not aliased to the digit row; M-06 added the aliases for the rating and label keys.
+- Checked: package tests (table, menu groups, enablement, repeat policy, override, unbind, steal, character keys, bad entries, conflicts, unreadable and newer files, key names; 34 in `Commands`), Release build with no warnings.
+- **Not checked live** (this session cannot read the menu bar or send keys): the menu bar contents and shortcut display, a relaunch with an edited `Keymap.json`, and bare keys with a text field focused (there is no text field in the app yet; M-13 adds the first). Risk to look at then: AppKit may fire a bare-key menu equivalent before a field editor sees the key.
+
+### M-06 · Cull decisions and feedback
+
+**Progress:** badge timing as a number and the text-field menu-equivalent check pending
+
+**Depends on:** M-03, M-05
+
+> As a photographer, I want 1–5, 0, [, ], 6–9 and X to rate, label and reject the current frame with instant confirmation, and ⇧ to apply and advance, so that the first pass has a rhythm.
+
+**Scope**
+- Decision model: rating -1 (reject) or 0 to 5; label none, Red, Yellow, Green, Blue or Purple.
+- Keys: `1`–`5` set stars, `0` clears, `[` / `]` step down and up, `6`–`9` set Red, Yellow, Green, Blue; Purple is menu-only; `X` rejects and clears the reject when pressed again.
+- `⇧` plus any of these keys applies it and moves to the next frame.
+- A small on-canvas badge confirms each change; the info strip shows stars, label and reject state.
+- Photo menu entries for all of the above.
+- Decisions live in memory in this story; M-08 saves them.
+- VoiceOver announces the new state as one phrase ("3 stars, red label").
+
+**Acceptance criteria**
+- [ ] The badge appears within one display frame of the key press (signpost; 16 ms at 60 Hz).
+- [ ] `⇧3` rates the current frame and shows the next one.
+- [ ] The label badge carries a letter or shape, not color alone.
+
+**Open questions**
+1. `X` on a 3-star photo, then `X` again: back to 0 or back to 3 stars? *Proposed:* back to 0. The file holds a single rating value, and restoring 3 would need hidden state.
+2. Pressing the current label's key again: clear the label? *Proposed:* yes, so `6`–`9` both set and clear.
+3. Pressing the current star count again: no change or clear? *Proposed:* no change; `0` clears.
+4. `[` / `]` on a rejected photo? *Proposed:* they work within 0 to 5; `]` on a reject gives 1 star, `[` does nothing.
+5. Several photos selected in Grid: see G-5. Filter side effects: see G-6. Auto-repeat: see G-12.
+
+**Built (decisions and results)**
+- Questions 1 to 4 **decided** as proposed. `Library.CullAction.applied(to:)` is the one place they live (tested): `X` on a reject goes to 0; a label key sets or clears; the current star count again changes nothing and `0` clears; `]` on a reject gives 1 star, `[` does nothing, and both stay in 0 to 5. A star key on a reject un-rejects. A reject keeps its label. Question 5: Loupe acts on the active photo only; Grid joins in M-12 (the cull commands list `loupe` and `compare` as their modes). G-6 has nothing to do yet (no filter); G-12 holds because the cull commands do not repeat.
+- `Library.Decision` (rating -1...5, `ColorLabel?`, `summary` such as "3 stars, red label") lives on `Photo.decision`; `FolderModel.apply(_:to:)` changes it. In memory only; M-08 saves it. Fixed on the way: the capture-time re-sort rebuilt the list from a snapshot and would have dropped decisions (and previews) made while times were being read; it now merges into the live list.
+- Commands `cull.rate.0` to `.5`, `cull.rate.down` and `.up` (`[` `]`), `cull.reject` (`X`), `cull.label.red` to `.blue` (`6`–`9`) and `cull.label.purple` (menu only) sit in the Photo menu in four groups. The numeric keypad digits are now aliased to the digit row (the open note from M-05).
+- `⇧`: a command with `shiftAdvances` gets a twin binding for every key, which routes as the new `RoutedAction.performAdvancing` and reaches the handler as `CommandPhase.performAdvancing`; the app then navigates to the next frame (same `key-to-frame` path as `→`). The menu shows only the bare key. A character key cannot carry `⇧`, so the twin of `[` is the character `{` and of `]` is `}` (US shifted characters); a user binding of another character key gets no `⇧` twin. Decision: acceptable until a layout shows otherwise.
+- Feedback: an on-canvas badge (stars, or a reject mark, plus a label chip with its letter inside a rounded square; "No rating" after `0`; with `⇧` it also names the photo it is about) that times out after 1.2 s, and the info strip shows the same glyphs. VoiceOver gets one phrase through an announcement ("3 stars, red label"; with `⇧`, prefixed by the file name) and the strip's accessibility label carries the decision.
+- New signpost `cull-feedback`: begins at the key handler and ends on the first display-link tick after the badge state is set. This is the next display frame, not a measured present, so treat it as a lower bound.
+- Checked: unit tests for every rule above, the `⇧` twins, keypad, auto-repeat, Grid exclusion, and decisions surviving the re-sort (`Library` 26, `Commands` 37); Release build with no warnings.
+- **Checked live (by the user):** the badge appears at once, `⇧3` rates and shows the next frame, the label reads by its letter, the menu items show their keys, and `⇧X` rejects once and advances (no double fire from the bare-key menu equivalent, because the key monitor consumes the event first).
+- **Not checked:** VoiceOver speech; the badge timing as a number (the signpost ends at the next display tick, a lower bound); the bare-key menu equivalent with a text field focused (M-13 adds the first field; AppKit tries menu equivalents before the field editor, so `3` or `X` typed there could rate or reject the photo underneath). (VoiceOver: not checked, by decision 4 Oct 2026)
+- **Changed later (rating cue):** the plate in the middle of the photo is gone. A cull key now bounces the rating glyphs where they are already drawn: the filled stars one after another, 30 ms apart (a new star morphs from outline to filled with Magic Replace, and flashes; only the last filled star bounces, once, so `1`→`5` is one wave and one bounce, not five; stars that did not change and a plain change of photo stay still), the reject mark with `bounce`, the label chip with a short swell (the plain fade when Reduce Motion is on). Loupe and Compare pulse the info strip. With the strip off (`I`), `⌥I` ("Always Show Rating", `info.rating`, saved) keeps a small rating capsule (Liquid Glass, tinted dark for contrast) at the bottom-left; with it off too there is no visual cue, for slideshow use, and VoiceOver still hears the phrase. After `⇧`+rating the strip already shows the next frame, so its glyphs bounce for the frame just left. Grid shows no extra cue: its cells already update. `cull-feedback` still ends at the next display tick.
+
+### M-07 · Read existing sidecars
+
+**Progress:** ART and hand-written fixtures; no Lightroom or RawTherapee fixtures until M-25; live UI check pending
+
+**Depends on:** M-01, F-04
+
+> As a photographer, I want stars and labels set earlier, in this app or in Lightroom, to appear when I open the folder, so that decisions travel both ways.
+
+**Scope**
+- For each photo, look for a sidecar in the configured naming style, then in the other style.
+- A namespace-aware parse (by namespace URI, not prefix): `xmp:Rating` and `xmp:Label` as attributes or as elements, across any number of `rdf:Description` blocks, with or without the `<?xpacket?>` wrapper.
+- Sidecars are read after the list appears, off the main thread; ratings fill in progressively.
+- Remember which file each photo's sidecar is (M-08 and the inspector need it).
+
+**Acceptance criteria**
+- [ ] Every F-04 fixture (Lightroom, RawTherapee, ART, hand-written) parses to the expected values.
+- [ ] A malformed sidecar leaves the photo without a decision, shows the problem in the inspector, and flags the file so M-08 won't overwrite it blindly.
+- [ ] Reading 5,000 sidecars doesn't delay the first image.
+
+**Open questions**
+1. Both `name.xmp` and `name.ext.xmp` exist: which wins? *Proposed:* the configured style; the inspector mentions the other file.
+2. A label we don't know, such as a custom Lightroom label "Select"? *Proposed:* show "Other: Select" and leave it untouched unless the user sets a new label.
+3. Read ratings embedded in JPEG, DNG, TIFF and HEIC files, where Lightroom writes them? *Proposed:* yes, read-only, as a fallback when no sidecar exists. It's cheap with ImageIO and makes the Lightroom-to-app direction work for those formats (G-8).
+
+**Status:** done (live UI check pending)
+
+**Decisions**
+- All three proposals accepted. Q1: the configured style wins (`FolderModel.sidecarNaming`, default `name.xmp`; the Settings control arrives with its story) and `SidecarInfo.alsoPresent` names the other file. Q2: an unknown label leaves `Decision.label` empty, is kept in `SidecarInfo.unknownLabel` and shown as "Other label: Select". Q3: JPEG, HEIC, TIFF and DNG fall back to embedded `xmp:Rating`/`xmp:Label` through ImageIO when no sidecar exists (`SidecarInfo.isEmbedded`).
+- `XMPReader` parses with `XMLParser` and resolves namespaces itself: Foundation's namespace mode reports attributes by qualified name and never calls `didStartMappingPrefix`, so attribute namespaces could not be checked. It matches the XMP namespace URI (so `xap:` and any prefix work), attributes and child elements, any number of `rdf:Description` blocks, with or without the xpacket wrapper. A file with no `rdf:RDF` or broken XML is malformed. A rating outside -1 to 5 is clamped; a non-integer rating is ignored. A missing rating reads as 0 stars.
+- Sidecars are found with one directory listing per folder (`SidecarIndex`, case-insensitive lookup), not a `stat` per photo. `.arp` and other files are never matched.
+- A malformed sidecar gives no decision, sets `SidecarInfo.problem` and keeps `file`, so M-08 can refuse to overwrite it. A sidecar over 8 MB counts as malformed.
+- Reads run in chunks of 64 with 4 in flight, off the main thread, beside the capture-time pass, and apply chunk by chunk. A decision made before the read finishes is kept (a photo with no decision is the only one filled in; resetting a photo to 0 stars within that window is indistinguishable and would be filled in).
+- Until the inspector exists, the info strip shows the first note (problem, other label, embedded source, second file) with all of them in its tooltip and VoiceOver label.
+- New signpost `sidecar-read`.
+
+**Checked**
+- Unit tests (`Sidecar` 8, `Library` 30): every F-04 fixture (ART 1.26.7 four files) plus hand-written ones for attribute, child-element, `xap:`, multi-`Description`, xpacket-wrapped, reject, custom label, foreign namespace and truncated forms; both naming styles and the both-exist case; malformed handling; a decision surviving the read; 5,000 sidecars read serially in 0.21 s (so far off the first-image path).
+- Release build with no warnings.
+- **Not checked:** the info strip note by eye; embedded-rating fallback against a real Lightroom-written JPEG/DNG (no such file in the corpus); Lightroom and RawTherapee fixtures (M-25).
+
+### M-08 · Write sidecars safely
+
+**Progress:** Lightroom and RawTherapee walking-skeleton check pending
+
+**Depends on:** M-06, M-07
+
+> As a photographer, I want every decision saved immediately to a standard XMP sidecar without ever damaging what is already in it, so that quitting mid-session loses nothing.
+
+**Scope**
+- A write queue off the main thread with per-photo coalescing (only the latest state is written). It never blocks input.
+- Always read, then modify, then write: read the file just before writing, patch only `xmp:Rating`, `xmp:Label` and `xmp:MetadataDate`, and keep every other byte.
+- A new sidecar is created from a minimal template on the photo's first decision.
+- Atomic: write a temporary file in the same folder, then rename it over the original, keeping its permissions.
+- Pending writes are flushed on quit.
+- Uses the naming setting (default `name.xmp`); its Settings UI arrives in M-22.
+
+**Acceptance criteria**
+- [ ] Golden-file tests: for each fixture, the output differs from the input only inside our three properties.
+- [ ] Killing the app mid-write leaves either the old or the new sidecar, never a partial one (automated test).
+- [ ] 1,000 decisions in one minute: no dropped key, every sidecar correct (stress script).
+- [ ] Walking-skeleton check: rate 20 frames, open the folder in Lightroom Classic and RawTherapee, and the values match.
+
+**Implementation notes**
+- A full XMP toolkit (Adobe's XMP Toolkit SDK is BSD-licensed) re-serializes the whole packet, which breaks "keep everything else byte-for-byte". Proposal: a small tokenizer that records byte offsets, and a patcher that edits spans (an attribute value or element text), or inserts an attribute on the `rdf:Description` that declares the XMP namespace, declaring the namespace if needed.
+- Because every write re-reads the file first, the PRD's rule "reload before our next write" holds by construction. M-10 covers the UI side.
+- Temporary files: see G-9.
+
+**Open questions**
+1. Rating 0: write `xmp:Rating="0"` or remove the property? No label: remove the property or write it empty? *Proposed:* follow F-04's findings; until then, write `0` and remove `xmp:Label`.
+2. Also update `xmp:ModifyDate` or add `xmp:CreatorTool`? *Proposed:* no; touch as little as possible.
+3. The existing sidecar is malformed (M-07)? *Proposed:* don't write; keep the decision in memory and say so in a banner and in the inspector.
+
+**Status:** done (walking-skeleton check in Lightroom Classic and RawTherapee pending)
+
+**Decisions**
+- Q1 to Q3 accepted. Rating is always written (`0` included); no label removes `xmp:Label`; `xmp:MetadataDate` is written (local time with offset) and nothing else is touched (no `ModifyDate`, no `CreatorTool`). A malformed sidecar is never written: `FolderModel` skips it, and the writer re-parses just before writing and refuses too (`SidecarWriteOutcome.refused`, which sets `sidecar.problem` and `lastWriteFailure`). The banner and inspector wording arrive with M-11 and the inspector.
+- `XMPPatcher` scans the bytes once (start tags, attribute and element-text ranges, namespace scopes by URI) and edits spans: replaces attribute values and element text, removes an attribute or element with its indentation, and inserts missing attributes on the first `rdf:Description` that has the XMP namespace in scope (declaring it, with a free prefix, when none has; adding a `rdf:Description` when the packet has none). Every duplicate occurrence is patched (the reader is last-wins). UTF-16, a DOCTYPE and unbalanced markup are refused, not guessed at. New sidecars come from `XMPPatcher.template` through the same path.
+- `SidecarWriter`: read, patch, write a hidden `.name.xmp.oxys-tmp-xxxxxxxx` in the same folder, `F_FULLFSYNC`, restore the original's permissions, `rename`. Nothing is written when the patched bytes equal the file. Leftover temp files older than a minute are deleted when a folder is read (G-9).
+- `SidecarWriteQueue`: one serial utility queue, per-sidecar coalescing (a dictionary keyed by target), `submit` never waits on disk, `flush()` runs from `willTerminate`. Signpost `sidecar-write` wraps each write.
+- A decision made before the sidecar read reaches its photo carries a fallback target (the other naming style), so an existing `name.ARW.xmp` is patched instead of a second file created. An unknown label (`Select`) is kept (`LabelChange.keep`) until the user changes the label.
+- Tools: `SidecarStress crashloop` (the child the kill test SIGKILLs) and `SidecarStress stress`; `make sidecar-stress` runs the latter.
+
+**Checked**
+- Unit tests (`Sidecar` 25, `Library` 36): golden-style check over every fixture (output equals input once our three properties are cut out), foreign `crs:` data and untouched bytes, element form, namespace declaration, new description, refusals, permissions kept, read-just-before-write, fallback, stale temps, 1,000 queued decisions, `submit` under 50 ms for 200 calls, and `FolderModel` end to end (create, patch, malformed, custom label, full-name sidecar).
+- Kill test: 25 rounds of SIGKILL against a child writing in a loop; the file is always one whole state and no temp file stays visible after cleanup.
+- `make sidecar-stress`: 1,000 decisions in 60 s across 40 sidecars, 0 wrong, 0 temp files left.
+- Release build with no warnings from our code.
+- **Not checked:** rating 20 frames and reading them in Lightroom Classic and RawTherapee (needs you, G-10); quit while a write is pending, by hand.
+
+### M-09 · Undo and redo
+
+**Progress:** live ⌘Z click-through pending
+
+**Depends on:** M-08
+
+> As a photographer, I want ⌘Z to take back a mistyped rating, sidecar included, so that speed never costs me a decision.
+
+**Scope**
+- Each cull action registers its inverse (the previous decision of each photo it touched) with the window's undo manager. A multi-photo action is one undo step.
+- Undo and redo queue a sidecar write of the restored state.
+- The Edit menu names the action ("Undo Set Rating", "Undo Reject").
+- Undo brings the affected photo on screen if it isn't there.
+
+**Acceptance criteria**
+- [x] `⇧3`, then `⌘Z`: the previous rating is back in the UI and in the sidecar; `⇧⌘Z` applies it again.
+- [x] Unit tests cover undo stacks mixing all action types.
+
+**Open questions**
+1. Undoing the decision that created a sidecar: delete the file, or keep it with rating 0? *Proposed:* delete it only if its content is still exactly what we created; otherwise patch it.
+2. Undo after an apply-and-advance: also move back? *Proposed:* yes, undo navigates to the photo it changes.
+3. Undo history lifetime? *Proposed:* per folder, cleared when another folder opens.
+
+**Status:** done (live check pending: ⌘Z by hand with the Edit menu open)
+
+**Decisions**
+- Q1 to Q3 accepted. `SidecarWriteQueue` remembers the exact bytes of each sidecar it created; an undo that returns a photo to "nothing decided" submits with `removeIfCreatedByUs`, and the file is deleted only while its bytes still match. Any other file (an existing one, or ours after another program touched it) is patched. The check runs on the write queue, so it is ordered with the writes around it; a do-then-undo that has not been written yet leaves no file at all. `.removed(url)` is a new `SidecarWriteOutcome`.
+- The history is `UndoStack` in `Library` (pure values, 10,000 steps), owned by `FolderModel` and cleared in `open`. It is not an `NSUndoManager`: the stack is unit-tested without AppKit and the Edit menu titles come from it. Revisit if text fields (rename, search) need the system manager.
+- One step is a list of per-photo changes (before, after, and the unknown label a color change drops), so `apply(_:toAll:)` is already the one-step group of G-5 for Grid. A key that changes nothing records nothing. A new action empties the redo history.
+- Undo and redo move to the first photo they change, so the undo of `⇧3` also goes back one frame (Q2), and show the badge and announce "Undid Set Rating. IMG_0001, 2 stars".
+- Edit menu: `edit.undo` (`⌘Z`) and `edit.redo` (`⇧⌘Z`) in the command table replace the system Undo and Redo items; titles carry the action name; the items are disabled when there is nothing to undo.
+
+**Checked**
+- Unit tests (`Library` 49): rating and sidecar round trip, delete-on-undo and re-create on redo, a changed file patched instead of deleted, a pre-existing file never deleted, group is one step, a mixed history of seven actions across two photos undone and redone step by step against snapshots, redo ends on a new action, history cleared on open, menu names.
+- Release build with no warnings from our code.
+- **Not checked:** the shortcut and menu in the running app by eye.
+
+### M-10 · React to outside sidecar changes
+
+**Depends on:** M-08
+
+> As a photographer, I want the app to notice when Lightroom or another tool rewrites a sidecar while the folder is open, so that I always see and keep the latest values.
+
+**Scope**
+- A file-level FSEvents stream on the open folder.
+- Our own writes are ignored (matched by the modification date and inode we produced).
+- On an outside change: re-read the sidecar and update the photo's decision on screen.
+- The merge is per property: our next write patches only our properties on top of the fresh file (M-08).
+
+**Acceptance criteria**
+- [ ] Editing a sidecar in a text editor while the folder is open updates the UI within 1 s.
+- [ ] Automated test: an outside writer adds Camera Raw settings between two of our writes, and both sets of changes survive.
+
+**Open questions**
+1. Photos added to or removed from the folder while it's open (not a hot folder, which is v1.x)? *Proposed:* removed photos leave the view; added ones are ignored until reopened, with a small "3 new files, reload" banner.
+2. An outside tool changes the rating while our own change to it is still queued: who wins? *Proposed:* ours, since it is the user's latest intent here; the inspector records the overwrite.
+
+**Status:** done (live check pending: edit a sidecar in a text editor with the app open)
+
+**Decisions**
+- Q1 and Q2 accepted. Removed photos leave the list (the current photo moves to its neighbour; an emptied folder shows the empty state). Added photo files are only counted: the window subtitle reads "N new files, reload with ⌥⌘R" and `file.reload` ("Reload Folder", ⌥⌘R, File menu) reopens the folder. A banner view can replace the subtitle later.
+- `FolderWatcher` (`Sidecar`) is a file-level FSEvents stream (200 ms latency, direct children only) that hands over file names. `FolderModel` maps them to photos by sidecar name (both naming styles, case-insensitive) and re-reads just those photos off the main thread with a fresh `SidecarIndex`. A JPEG, DNG, TIFF or HEIC with no sidecar is re-read when the image file itself changes (Lightroom writes there, G-8).
+- Own writes are recognised by `FileSignature` (inode, modification time in ns, size) that `SidecarWriteQueue` records after each write or removal; an event for a file that still has it is ignored. Hidden temp files are ignored by name.
+- Q2: when our change to that photo is still queued or being written (`hasPendingWrite`), the decision on screen stays ours, and the sidecar info gets `overwrittenOutsideChange` ("Replaced a change made outside Oxys (…)") for the inspector. Our write then patches our properties onto the fresh file, so other changes survive (M-08).
+- An outside edit that leaves the file unparseable keeps the decision on screen, sets `sidecar.problem`, and so stops our writes until the file parses again. A deleted sidecar clears the decision.
+- The undo history is not rewritten for outside changes: undoing a step restores its recorded "before" value.
+- A folder that is gone (card pulled, share dropped, folder deleted) is not the photographer deleting photos. `FolderModel.handleChanges` ignores every event while the folder does not exist, so the list, the decisions and the unsaved marks stay (M-11). Before this, the watcher reported every file of the gone folder as removed (200 ms later). The list emptied, a failed write found no photo to mark as unsaved, and a saved decision was cleared because its sidecar "disappeared". A photo deleted from a folder that still exists leaves the list, as before.
+
+**Checked**
+- Unit tests (`Library` 56, `Sidecar` 25): a real FSEvents round trip updates the decision in under 1 s, own-write signature versus outside edit, Camera Raw settings added by an outside writer between two writes survive with both rating changes, malformed rewrite, removed and new photos, own-write echo not read back.
+- Release build with no warnings from our code.
+- **Not checked:** the text-editor check in the running app by eye; the pending-write overwrite note (no deterministic test).
+
+### M-11 · Write failures and read-only folders
+
+**Progress:** live locked-card and eject checks pending
+
+**Depends on:** M-08
+
+> As a photographer culling from a locked card or a read-only share, I want my decisions kept and a clear notice that doesn't block me, so that nothing is lost and nothing interrupts me.
+
+**Scope**
+- Detect read-only volumes and folders on open and show a non-modal banner.
+- Any failed write (permissions, full disk, card removed): banner, decision kept in memory, retry queue.
+- A "Save decisions to…" action in the banner: pick a folder and write the sidecars there.
+- The inspector shows which decisions are unsaved.
+- Quitting with unsaved decisions asks once. This is the only modal, and it sits outside the cull loop.
+
+**Acceptance criteria**
+- [ ] On a locked SD card, culling continues uninterrupted, the banner appears once, and sidecars land in the chosen folder.
+- [ ] Ejecting the card mid-session never crashes the app or loses decisions held in memory.
+
+**Open questions**
+1. What should "pick a place to save them" produce: sidecars only in another folder (the user moves them next to the RAWs later), or copies of the RAWs as well? *Proposed:* sidecars only, with the same names, and the banner explains how to reunite them.
+2. Keep unsaved decisions across a relaunch? *Proposed:* yes, once session state exists (V-15); in the MVP, the quit warning covers it.
+
+**Status:** done (live locked-card and eject checks pending)
+
+**Decisions**
+- Q1 and Q2 accepted. "Save Decisions To…" (⇧⌘S, enabled while something is unsaved, also in the banner) writes sidecars only, with the configured names, through the same patcher, so an existing sidecar in that folder is patched. Once copied, those photos count as saved and their failed writes are forgotten (a folder that becomes writable later is not written to). The banner then says where they went and that the files must be moved next to the photos.
+- Read-only is found on open (`volumeIsReadOnly` or not writable) and again on Retry. Writes are still attempted, so there is one failure path: `SidecarWriteQueue` keeps each `.failed` job (`retryFailed`, `unsavedCount`, `forgetFailure`); a newer decision for the same sidecar replaces it and a retry never overwrites a newer one. Refusals count as unsaved but are not retried.
+- `FolderModel` tracks `SidecarInfo.unsaved` per photo (`unsavedCount`, `banner`, `isBannerDismissed`); the info strip shows "Not saved yet" until the inspector exists. The banner appears once per opened folder (Dismiss hides it), is non-modal, never takes focus, and is announced to VoiceOver. Retry runs from the banner and whenever the app becomes active.
+- Quit: `AppDelegate.applicationShouldTerminate` retries and flushes, and only if something is still unsaved shows the one alert (Save Decisions To…, Cancel, Quit; V-15 renamed the last button).
+- A folder that vanishes keeps the list and its unsaved decisions, so Retry and Save Decisions To… still work (rule in M-10, Decisions). Found when `aFolderThatVanishesMidSessionKeepsEveryDecisionInMemory` failed in about one run in ten under load. It passed only when it asserted before the watcher's removal report arrived. Four tests in `WriteFailureTests` now give that report to the model themselves, in both orders against the failed write, so the result does not depend on FSEvents timing or machine load.
+
+**Checked**
+- Unit tests (`Sidecar` 26, `Library` 63): read-only banner on open, decisions kept and marked unsaved, retry after unlocking, newer decision not overwritten, save to another folder with same names, folder vanishing mid-session.
+- Not yet done by hand: a real locked SD card and ejecting a card mid-session.
+
+### M-12 · Grid view
+
+**Progress:** 60 fps scroll in Instruments, badge-in-one-frame as a number pending
+
+**Depends on:** M-04, M-06
+
+> As a photographer, I want a thumbnail grid of the whole folder with star, label and reject badges, so that I can see the shoot at a glance and jump anywhere.
+
+**Scope**
+- An AppKit collection view with a flow layout. Thumbnails come from the disk cache; visible cells fill first, then the rows ahead in the scroll direction.
+- Badges: stars, label (color plus a letter), reject mark.
+- Keys: `←↑→↓` move, `Home` / `End`, `−` / `=` change thumbnail size, `Return` or `Space` opens Loupe.
+- Mouse: click makes a photo active, double-click opens Loupe (selection arrives in M-19).
+- Opening a folder now lands in Grid.
+
+**Acceptance criteria**
+- [ ] 60 fps scrolling through 10,000 files with a warm disk cache (Instruments).
+- [ ] The first visible thumbnails appear within 300 ms of opening the 1,000-file folder.
+- [ ] Rating in Grid updates the badge within one frame.
+
+**Open questions**
+1. Filenames under thumbnails? *Proposed:* off by default; the `I` info levels could apply to Grid as well.
+2. Thumbnail size range. *Proposed:* five steps from about 120 to 480 points.
+
+**Decisions and notes**
+- Questions 1 and 2 **decided** as proposed. No filenames under thumbnails (they are in each cell's VoiceOver label; the `I` levels come later). Sizes 120, 160, 240, 320, 480 pt, default 240, remembered in `gridThumbnailStep`.
+- Pure logic is in `Library.GridGeometry` (columns, visible range, arrow moves, prefetch order, tested). `Imaging.CGImage.upright(_:)` applies EXIF orientation (all eight tested), because Grid draws plain layers. `GridThumbnailLoader` keeps a 256 MB memory cache, four loads at once, the newest wish list wins and cancels the rest; Loupe and Grid share one disk cache (512 px, or 1024 px when a cell is wider than 512 device pixels).
+- The folder model stays the source of truth: `GridController` observes `photos` and `currentURL` and redraws only cells whose decision changed. The active photo is `currentURL` (a ring); selection is M-19. New commands: `nav.up`/`nav.down` (Grid), `view.loupe` (`Return`, `Space`), `view.grid` (`G`), `grid.smaller`/`grid.larger` (`−`/`=`). `G` is only the way back until M-13 adds `E`, `Esc` and the mode picker. Cull keys now work in Grid on the active photo; G-5's whole-selection rule waits for M-19.
+- Opening a folder (⌘O, drop, `OXYS_OPEN`) lands in Grid. New signposts: `grid-thumbnail`, `grid-first-screen` (open to every first-screen thumbnail drawn).
+- **Changed later (D-13):** the active cell is a glass lens, not a 3 pt ring, and the full-width black badge bar is one small capsule on every cell.
+
+**Checked**
+- Unit tests: `Library` 70, `Imaging` 28, `Commands` 38.
+- 1,000-file folder, Release, via xctrace: `grid-first-screen` 116 ms with a cold disk cache and 122 ms warm (scan included); `grid-thumbnail` p50 5 ms cold, 1 ms warm. Thumbnails render upright with the active ring on the sample corpus.
+- Not yet done: 60 fps scrolling through 10,000 files in Instruments, keys and clicks in the running app, badge timing as a number, VoiceOver. (VoiceOver: not checked, by decision 4 Oct 2026)
+
+### M-13 · Modes and window chrome
+
+**Progress:** keys, toolbar and `⇥` not checked in the running app
+
+**Depends on:** M-12
+
+> As a photographer, I want G, E and Esc to move between Grid and Loupe, and a window that stays out of the way, so that the photo is always the focus.
+
+**Scope**
+- A mode state machine following the PRD's diagram (Compare joins in V-08): `G`, `E`, `Esc` to Grid, `Return` / `Space` to Loupe.
+- Keys that depend on the mode: `−` / `=` resize thumbnails in Grid and zoom in Loupe (M-15).
+- A native, customizable toolbar with few items.
+- `⇥` hides and shows the toolbar and panels; moving the pointer to the top edge brings them back.
+- Full screen with `⌃⌘F` (the standard View menu item).
+- Title is the folder name; the subtitle shows the count.
+
+**Acceptance criteria**
+- [ ] Every transition in the PRD's mode diagram, Compare aside, works by key.
+- [ ] The toolbar can be customized and hidden; the chrome follows the system appearance while the canvas stays neutral gray.
+
+**Open questions**
+1. Default toolbar items. *Proposed:* a mode picker (Grid, Loupe, Compare), a filter-bar toggle and an inspector toggle; nothing else.
+2. Tapping `Space` in Loupe (holding it and dragging pans, M-15)? *Proposed:* does nothing.
+3. `Esc` in a zoomed Loupe: back to Fit, or to Grid as the PRD says? *Proposed:* to Grid, as the PRD says; `Z` returns to Fit.
+
+**Decisions and notes**
+- Questions 1 to 3 **decided** as proposed. Toolbar: a Grid/Loupe picker plus Filter and Inspector toggles that are disabled until M-20 and M-18 (items are disabled, never hidden); Compare becomes a third segment in V-08. Tapping `Space` in Loupe does nothing; `Esc` in Loupe goes to Grid whatever the zoom.
+- Keys: `view.loupe` is `E`, `Return`, `Space` (Grid, and Compare once it exists); `view.grid` is `G`, `Esc` (Loupe, Compare). `Esc` and `G` in Grid do nothing. G-13 was already in the router: in a text field the first `Esc` returns focus to the canvas, the next goes to Grid. `view.chrome` (`⇥`, title "Hide Toolbar" / "Show Toolbar") works in every mode.
+- Chrome: SwiftUI `toolbar(id:)` makes the toolbar customizable; `⇥` flips `toolbarVisibility`. The first build also showed it again when the pointer came within 6 pt of the content top. That is removed: the inspector shares the flag, so a pointer that drifted to the top edge brought back the inspector and shifted the canvas. Only `⇥` and `⌥⌘T` show the chrome again. There are no panels yet; M-18 and M-20 hang off the same `chromeHidden` flag. Full screen and the title/subtitle (folder name, photo count) were already standard.
+- Loupe's screen is kept alive behind Grid (hidden, not rebuilt) and only loads while it is in front. Rebuilding its Metal canvas on every Grid-to-Loupe entry sometimes left the canvas blank; eight enter/leave cycles in a script now end with the photo showing, 4 runs of 4. Leaving Loupe blanks the canvas so the next entry never flashes the old photo.
+- `−` / `=` stay Grid-only until M-15 gives them a Loupe meaning (done: they step the zoom in Loupe).
+
+**Checked**
+- Unit tests: `Commands` 40 (new: every mode-diagram transition except Compare's entries, `⇥` in every mode). Release build clean, arm64.
+- Not checked in the running app (this session cannot send keys or see the window): the picker, toolbar customization, `⇥` hide/show, pointer-at-top reveal, full screen, and that `Esc` reaches the key monitor before the menu. Risk: the pointer reveal depends on `contentLayoutRect` while the toolbar is hidden.
+
+### M-14 · Zoom: Fit and 1:1
+
+**Progress:** , needs visual check
+
+**Depends on:** M-03, F-05
+
+> As a photographer, I want Z to show one image pixel per physical screen pixel at the spot I'm pointing at, so that I can check focus with one key.
+
+**Scope**
+- `Z` toggles between Fit and 1:1; holding `Z` shows 1:1 only while held. `⌘1` / `⌘0` set 1:1 and Fit explicitly.
+- 1:1 is computed from physical panel pixels, taking the backing scale and scaled display modes into account.
+- Anchor: the pointer if it's over the image, otherwise the center (the AF point joins in V-01).
+- Instant: the current preview is scaled right away.
+- The info strip shows the zoom level and flags when the preview has fewer pixels than 1:1 needs (the full truth badge is V-05).
+
+**Acceptance criteria**
+- [ ] On a Retina display at its default scaling, a test chart with 1-pixel lines shows exactly one image pixel per screen pixel.
+- [ ] Zoom completes within one display frame from any image (signpost).
+- [ ] The point under the pointer stays under the pointer.
+
+**Implementation notes**
+- In scaled display modes ("More Space"), macOS renders at twice the point size and then resamples to the panel, so one backing pixel is not one physical pixel. The true factor comes from the display's native pixel width against the current mode's width in points (`CGDisplayCopyDisplayMode`). Verify this on hardware.
+
+**Open questions**
+1. At 200% and 400%, nearest-neighbor (see the actual pixels) or smooth? *Proposed:* nearest-neighbor; honesty over prettiness.
+2. In a scaled display mode, an exact pixel-for-pixel view is impossible because the system resamples the whole screen. Is the closest match, with a note in the inspector, acceptable? *Proposed:* yes.
+
+**Built (decisions and results)**
+- Both open questions **decided** as proposed. Nearest-neighbor is used whenever the view is at 1:1 or larger (`LoupeGPU.nearestSampler`); Fit keeps the trilinear mip sampler, including when it upscales a small image. In a scaled mode the 1:1 scale is the closest match (below); the inspector note waits for M-18.
+- `ZoomGeometry` (Canvas, pure, tested): `oneToOneScale` = the mode's framebuffer pixel width over the panel's native pixel width (the display mode flagged `kDisplayModeNativeFlag`), so it is 1 at the default scaling; `rect` places the image from a center point (0...1 in the image), centers an axis smaller than the view, never shows a gap at an edge, and uses whole-pixel origins so 1:1 lands one image pixel on one drawable pixel; `center(keeping:under:)` keeps the image point under the pointer.
+- `Z` is `toggleOrHold` (tap toggles, held past the threshold shows 1:1 only while held); `⌘1` is 1:1 and `⌘0` is Fit, all Loupe-only, in the View menu. Plain digits still rate.
+- Anchor: the pointer when it is over the image, otherwise the middle of the view. Near an image edge the clamp (no gap) wins over the pointer. Back to Fit always recenters. The zoom state is the image point at the view's middle, so M-15 pans by changing it.
+- A different photo opens at Fit (sticky zoom is M-15); the thumbnail stand-in giving way to the preview of the same photo keeps the zoom and spot, because the state is normalized to the image. A zoom command acts on the frame on screen at once, no reload.
+- `zoom` signpost: from the command to the presented frame. Info strip: "Fit 31%" or "1:1" (percent of physical pixels), and for a RAW at 1:1 an orange "Preview pixels, fewer than the sensor". The sensor size is not known yet (M-16), so every RAW at 1:1 is flagged, including a camera whose embedded preview is full size. V-05 replaces it.
+
+**Checked**
+- Unit tests: `Canvas` 12 (new: 1:1 scale at default and scaled modes, whole-pixel placement, pointer stays put, no gap, small image centered, center round trip), `Commands` 42 (new: `Z` tap and hold, `⌘1`/`⌘0` against plain digits). Release build clean, arm64.
+- **Not checked** (this session cannot send keys or see the window): the three acceptance criteria (1-pixel chart on a Retina display, the `zoom` interval under one frame in the signpost report, pointer pinning), the scaled-mode factor on hardware, and that `Z` hold releases correctly in the live app.
+
+### M-15 · Zoom steps, panning and sticky zoom
+
+**Depends on:** M-14
+
+> As a photographer, I want to step through zoom levels, move around a zoomed photo, and keep the same spot while stepping through a burst, so that I can inspect any part of any frame without the mouse.
+
+**Scope**
+- In Loupe, `=` / `−` step through Fit, 25, 50, 100 (1:1), 200 and 400%; `⌘+` / `⌘−` work everywhere.
+- Pinch and `⌥`-scroll zoom around the pointer.
+- Pan with two-finger scroll, drag, `⌥`-arrows, or by holding `Space` and dragging; panning stops at the image edges.
+- Bare arrows still change the image while zoomed.
+- Sticky zoom: on by default, zoom and position (in normalized image coordinates) carry over to the next frame; `⌥Z` switches it off.
+
+**Acceptance criteria**
+- [ ] Every zoom and pan input works in Loupe, and none of them changes a decision or the current image.
+- [ ] `⌥`-arrows can reach every edge of the image.
+- [ ] Stepping through a burst at 1:1 stays on the same spot.
+
+**Implementation notes**
+- The PRD's phasing lists only "one-key 1:1 zoom" for the MVP, but the core workflow's first pass relies on sticky zoom and it's cheap once zoom exists, so it's here.
+
+**Open questions**
+1. Pinch: snap to the steps, or continuous? *Proposed:* continuous; `Z`, `=` and `−` snap.
+2. How far does `⌥`-arrow move? *Proposed:* a quarter of the view; `⌥⇧`-arrow moves a full view.
+3. The next frame has a different orientation (portrait after landscape): keep the normalized center? *Proposed:* yes.
+
+**Built (decisions and results)**
+- All three open questions **decided** as proposed: pinch and `⌥`-scroll are continuous (clamped between Fit and 400%, at or under Fit it is Fit), `=`/`−`/`Z` snap; `⌥`-arrow pans a quarter of the view and `⌥⇧`-arrow a whole view; the normalized center carries over to a frame of another orientation.
+- `ZoomMode` became `ZoomLevel` (`.fit` or `.scale(s)`, physical pixels per image pixel). `ZoomSteps.next` (pure, tested): the stops are Fit and every step of 25, 50, 100, 200, 400% above Fit's own scale (so no 25% on a photo whose Fit is 31%, and a small image that Fit upscales gets only the steps above that). Between stops (after a pinch) a step goes to the nearest stop that way. `ZoomGeometry.panned` (pure, tested) moves the content by a delta from the rect actually on screen, so pushing against an edge does not wind up.
+- Commands (Loupe only, View menu): `zoom.in` (`=`, `⌘=`, `⌘⇧=`, i.e. `⌘+`), `zoom.out` (`−`, `⌘−`), `zoom.sticky` (`⌥Z`, a checked toggle), `pan.*` (`⌥`-arrows, repeating) and `pan.page*` (`⌥⇧`-arrows). In Grid `⌘+`/`⌘−` resize thumbnails like the bare keys, so the shortcut means "bigger/smaller" in both modes. Bare arrows still navigate.
+- Mouse and trackpad: two-finger scroll pans, `⌥`-scroll and pinch zoom about the pointer, a drag pans once zoomed in (open hand cursor, closed while dragging). Holding Space shows the hand cursor; since a drag always pans, Space adds nothing else. No input here touches a decision or the current photo.
+- `Z` out of a zoom that was not 1:1 remembers it: the next `Z` (or the end of a hold) returns to that zoom, not 1:1.
+- Sticky zoom is on by default, persisted (`stickyZoom` default), and keeps the level and spot across photos, across an unreadable photo, and across Grid and back. Off, a different photo opens at Fit. A new folder resets to Fit.
+- A thumbnail stand-in is smaller than its preview, so at a sticky 1:1 it would flash tiny. The view scales the stand-in's zoom geometry to the last preview's long side (`zoomSizeFactor`), so it covers the same area, and the preview replaces it at the same spot.
+- Info strip: Fit shows "Fit n%", 1:1 shows "1:1", anything else "n%". The RAW preview warning shows at any zoom past Fit.
+
+**Checked**
+- Unit tests: `Canvas` 19 (new: step order and ends, between-stop steps, small-image steps, pan reaches all four edges, no wind-up, pan by delta, an axis that fits stays put, normalized center in another orientation), `Commands` 43 (new: the zoom, pan and sticky keys in Loupe and Grid; `−` in Loupe now zooms out). Release build clean, arm64.
+- **Not checked** (this session cannot send keys, gestures or see the window): that each input works in the live app, that `⌥`-arrows reach every edge on a real photo, and that stepping a burst at 1:1 keeps the spot.
+
+### M-16 · EXIF
+
+**Progress:** reference comparison passes on the corpus; live panel, ⌘C and the one-frame timing not checked in the running app
+
+**Depends on:** M-01
+
+> As a photographer, I want camera, lens and exposure facts for the current frame without waiting for a decode, so that I can explain what I see.
+
+**Scope**
+- ImageIO properties, read without decoding pixels: camera, lens, focal length, aperture, shutter, ISO, exposure compensation, white balance, metering, flash, capture time, dimensions, file size, GPS.
+- Human-readable formatting (1/250 s, f/2.8, +⅓ EV, 35 mm).
+- Loaded lazily per photo and cached; shares its reader with M-01's capture times.
+- `⌘C` copies the focused value.
+- Lens names from maker notes and AF data arrive in V-01.
+
+**Acceptance criteria**
+- [x] For every corpus file, values match an independent reference tool for the same fields.
+- [ ] Values appear within one frame of changing to a prefetched image.
+
+**Open questions**
+1. GPS: coordinates only, or also a place name (which needs a network lookup)? **Decided:** coordinates plus a "Show in Maps" action.
+
+**Built (decisions and results)**
+- Q1 **decided** as proposed: coordinates (`48.8584° N, 2.2945° E`) plus **Show in Maps** (View menu, enabled only when the frame has GPS), which opens an Apple Maps URL. Oxys itself makes no lookup.
+- `Metadata`: `ExifReader` (ImageIO properties, no pixels decoded), `ExifFormat` (1/250 s, f/2.8, +⅓ EV, 35 mm with the 35 mm equivalent when it differs, ISO, metering, white balance, flash, camera name without a repeated make, coordinates), `ExifInfo` (formatted fields in a fixed order; missing ones are left out) and `ExifCache` (lazy, bounded to 2,000 entries, remembers files with no EXIF). `CaptureTime.read` now uses the same properties call as `ExifReader`, and `ExifReader.parse` parses the same date, so M-01's scan and the panel agree.
+- Loupe: `I` shows or hides a panel at the top left (remembered across launches; M-18's cycle takes the key over). `↑`/`↓` move between values, a click also focuses one, `⌘C` copies the focused value or, with none focused, every value as "Label: value" lines. Each row has a VoiceOver label and the move announces itself. `↑`/`↓` do nothing in Loupe otherwise, so they are free.
+- Within one frame: `load` reads the current photo's EXIF and its prefetch neighbors' on a utility task; when a photo is shown, a cache hit is applied in the same state change as the frame. A miss reads on a background task and is dropped if the photo has changed.
+- Dimensions are what ImageIO reports for the file's main image (the sensor size for most RAWs, a preview for some, see the M-14 note); this is the number V-05 needs. The "Preview pixels, fewer than the sensor" flag in the info strip is unchanged until V-05.
+- Not in this story: lens names from maker notes (V-01), the histogram and the inspector (M-17, M-18).
+
+**Checked**
+- Unit tests: `Metadata` 19 (formatting, parsing a property dictionary with every field and GPS signs, field order, cache bounds), `Commands` 44 (new: `I`, `↑`, `⌘C` in Loupe only; Loupe's `↓` is now an EXIF key). Release build clean, arm64.
+- `ExifCheck` (new tool in `Packages/Metadata`): with `PREVIEW_ORACLE=<path to a reference extractor>` it compares 10 fields per file after running the oracle's numbers through the same formatters. The 13 camera files in `TestData/` that ImageIO reads: 106 values compared, 0 differ (metering is compared against the EXIF tag; a Canon maker note carries a second, differently numbered code).
+- **Known gap:** ImageIO returns no EXIF for the Pentax K10D file (a PEF), although the reference tool reads exposure, aperture, ISO and capture time from it. That frame shows no values, and its capture time is missing in M-01's sort too. Fixing it needs our own TIFF/EXIF walker in `Containers` (F-03 already parses the container); parked until a story picks it up (likely V-01).
+- **Not checked** (this session cannot send keys or see the window): the panel's look over bright photos, `I`, `↑`/`↓`, click and `⌘C` in the live app (including whether the menu's `⌘C` item and the standard Copy item coexist), VoiceOver, and the one-frame criterion for a prefetched image (no signpost for it yet). (VoiceOver: not checked, by decision 4 Oct 2026)
+
+### M-17 · Histogram
+
+**Depends on:** M-03
+
+> As a photographer, I want a luminance and RGB histogram with clip markers for the frame I'm looking at, labeled with its source, so that I can judge exposure at a glance.
+
+**Scope**
+- Computed with Metal Performance Shaders or vImage from the displayed source image (the embedded preview in the MVP, the RAW from V-02), off the main thread.
+- Luminance plus R, G and B, with markers at both ends showing the clipped percentages.
+- Labeled "Preview" or "RAW".
+- Updates on every image change.
+- One reusable view for the info overlay and the inspector (M-18).
+
+**Acceptance criteria**
+- [ ] Synthetic test images with known distributions produce the expected bins.
+- [ ] Switching images at key-repeat speed never delays the image; the histogram may lag it by one frame at most.
+
+**Open questions**
+1. The whole image, or only the visible part when zoomed? The PRD says it "updates live while zooming". *Proposed:* the whole image by default (stable), with a visible-region mode later.
+2. Which luminance and which color space: Rec. 709 weights on the image's encoded values (as most viewers do), or on linear values? *Proposed:* encoded values in the image's own color space; check against FastRawViewer or RawTherapee on the "trust in checks" images.
+
+**Built (decisions and results)**
+- Q1 **decided** as proposed: the whole image. A visible-region mode is not built; the histogram does not change while zooming.
+- Q2 **decided** as proposed: Rec. 709 weights (fixed point, rounded) on the encoded 8-bit values in the image's own RGB color space (a non-RGB image is drawn as sRGB). Comparison against a reference tool on the "trust in checks" images is **not done**.
+- `Imaging`: `Histogram` (256 bins each for R, G, B and luminance, the source label `Preview`/`RAW`, and the clipped shares). The image is first drawn down to at most 1,024 px on its long side, so the cost does not depend on the preview size, and then binned in one loop; this deviates from "MPS or vImage" because a single pass over about a million pixels needs neither. The clipped share at each end is the largest of the three channels' shares in their lowest or highest bin, not a count of pixels with any channel clipped. Scaling leaves flat (clipped) areas alone but blends edges, so the shares can read slightly low.
+- The histogram is computed inside `FrameLoader.load` (new `histogram` signpost), off the main thread, and stored in the cached frame, so a prefetched photo has its histogram ready when it is shown and the histogram never trails the image. While a thumbnail stand-in is up there is no histogram (not a stale one).
+- Loupe: `⇧I` (View menu, `info.histogram`) shows or hides it at the top right; remembered across launches. `HistogramView` is the reusable view (luminance filled, R, G, B as lines on a square-root scale, `◀ n%` and `n% ▶` clip markers, source label); VoiceOver reads the source and both clipped shares. M-18 adds it to the inspector; `⇧I` stays its only key.
+
+**Checked**
+- Unit tests: `Imaging` (new: flat gray, separate channels and luminance weights, both ends clipped, per-channel maximum, a ramp with one pixel per bin, scaling keeps flat areas). `Commands` (new: `⇧I`). Release build clean, arm64.
+- **Not checked** (this session cannot send keys or see the window): the panel's look, `⇧I` in the live app, the histogram's cost on a 24 MP preview (read it from the `histogram` signpost with `scripts/perf-record.sh`), key-repeat switching never delaying the image, and agreement with a reference tool.
+
+### M-18 · Info overlay and inspector
+
+**Progress:** , not checked in the live app
+
+**Depends on:** M-16, M-17
+
+> As a photographer, I want I to cycle how much information sits on the image, and ⌥⌘I to open a full inspector, so that facts are one key away but never in the way.
+
+**Scope**
+- `I` cycles: off → filename and stars → plus EXIF. `⇧I` toggles the histogram.
+- An inspector sidebar (`⌥⌘I`) with Histogram, EXIF and Sidecar sections. The Sidecar section shows the file path, whether it exists, the saved values, the last write, errors, and unsaved decisions (M-11).
+- Every field can be selected and copied.
+
+**Acceptance criteria**
+- [ ] Every level is readable on both bright and dark photos (a backing plate keeps text contrast at 4.5:1 or better).
+- [ ] The inspector is fully usable with Full Keyboard Access.
+
+**Open questions**
+1. Is `⇧I` an independent histogram switch, or a jump to the histogram level? *Proposed:* independent.
+2. Remember the `I` level across launches? *Proposed:* yes.
+
+**Built (decisions and results)**
+- Both questions **decided** as proposed: `⇧I` is independent of the `I` level, and the level is remembered across launches (default: filename and stars, as before).
+- `I` (`info.cycle`, replaces `info.exif`) cycles Off → filename and stars → plus EXIF → Off, announcing the new level. The histogram is not a level (changed 4 Oct 2026 after live use: a histogram level made `I` do nothing when `⇧I` had already turned it on, and Off hid it). `⇧I` toggles it alone at any level, also when info is Off, and `I` never touches it. Off hides the strip too, including its sidecar notes (the inspector and the write banner still carry those).
+- Inspector (`⌥⌘I`, `info.inspector`, toolbar button, View menu): a SwiftUI `.inspector` sidebar in Grid and Loupe, hidden with the toolbar by `⇥`, remembered across launches. Sections: Histogram (only for the photo open in Loupe), EXIF (the Loupe cache), Sidecar (path it reads or will write, exists, rating and label, saved or kept in memory, last write time from the file, the problem, the last write error, outside changes, the other naming style's file, unsaved count for the folder).
+- Keyboard: `⇥` stays the toolbar key, so "Move Focus to Inspector" (`⌃⌘I`) or a click on a row activates the inspector. While it is active `⇥`/`⇧⇥` (wrapping) and `↑`/`↓` move between rows, `⌘C` copies the focused row, `Esc` returns to the image, and other keys route as usual. While the inspector is open `⌥↑`/`⌥↓` also walk the rows (activating it, no wrap), like message navigation in chat apps; they replace Loupe's `⌥`-arrow pan up and down then (`⌥⇧` still pans a view, `⌥←`/`⌥→` are unchanged). The first version used SwiftUI focus; in the live app it did not take the keyboard from the image view and `⇥` never moved, so focus is now ours (`AppModel.inspectorKey`, offered each bare key first by `CommandCenter.route`). Opening the inspector does not take the keyboard, so Grid and Loupe arrows keep working. Rows are one VoiceOver element each, and the move announces itself.
+- Contrast: all text on the image sits on a plate of black at 70% (`InfoPlate.swift`) with secondary text at 85% white, which computes to about 6.7:1 over a pure white photo; the strip used 45% before, which would have been about 3.4:1.
+- New `FolderModel.sidecarTarget(for:)`.
+
+**Checked**
+- Unit tests: `Commands` (new: `⌥⌘I` and `⌃⌘I` in Grid and Loupe; `I` now cycles). All packages pass. Release build clean, arm64.
+- **Not checked** (this session cannot send keys or see the window): the cycle and the inspector in the live app, `⇥` and `Esc` between the inspector and the image, `⌘C` from an inspector row, Full Keyboard Access and VoiceOver, and the contrast on real bright and dark photos (computed, not measured). (VoiceOver: not checked, by decision 4 Oct 2026)
+
+### M-19 · Selection
+
+**Progress:** , not checked in the live app
+
+**Depends on:** M-12
+
+> As a photographer, I want to select photos from the keyboard, including by rating or label, so that I can act on a whole set at once.
+
+**Scope**
+- A selection separate from the active photo, kept across mode changes.
+- `⌘A` selects all visible (filtered) photos, `⇧⌘A` selects none, `/` deselects the active photo, `⌥⌘A` selects by rating, label or reject (a small popover you can operate by keyboard), `⇧⌘I` inverts.
+- Mouse in Grid: click, `⇧`-click for a range, `⌘`-click to toggle; `⇧`-arrows extend the selection.
+- The selection count is visible.
+
+**Acceptance criteria**
+- [ ] With a ≥3-star filter, `⌘A` selects exactly the visible photos.
+- [ ] Every selection command is in the menu and works in Grid and Loupe.
+
+**Open questions**
+1. When a filter hides selected photos, do they stay selected? *Proposed:* no, they're deselected, so hand-off acts on exactly what is visible.
+2. Cull keys with several photos selected: see G-5.
+
+**Built (decisions and results)**
+- Q1 **decided** as proposed: only photos in `FolderModel.photos` can be selected, and `Selection.retain` drops the rest when photos leave the list. There is no filter yet (M-20), so "visible" is the whole folder today; M-20 must call `selection.retain` with the filtered list. Opening another folder clears the selection.
+- Q2 follows **G-5**: in Grid, cull keys act on the selection when there is one (one undo step), otherwise on the active photo; Loupe and Compare act on the active photo only. A plain click in Grid clears the selection, so a key never reaches photos that no longer look chosen; plain arrows move the active photo and leave the selection alone.
+- `Selection` and `SelectionCriteria` (new, `Library`) are pure and tested; `FolderModel` holds the selection (by URL, so a re-sort cannot change it) and adds `selectAll`, `selectNone`, `invertSelection`, `deselectCurrent`, `select(matching:)`, `click(_:mode:)` and `extendSelection(toIndex:)`.
+- Commands (Edit menu, every mode): `select.all` `⌘A`, `select.none` `⇧⌘A`, `select.invert` `⇧⌘I`, `select.deselectActive` `/`, `select.by` `⌥⌘A`. Grid only: `select.extendNext/Previous/Up/Down` on `⇧`-arrows (the range runs from the anchor, which a click sets, or from the active photo).
+- `⌥⌘A` opens a popover styled like a filter strip: a row of ✕ and five stars, a row of label circles (gray means no label). Choosing selects at once, so the subtitle count is the preview. A star click selects that rating exactly, `⇧`-click that many or fewer, `⌥`-click that many or more (rejects are never in a star range); a second click clears the row. The rating and label rows combine. Keys inside it: `1`–`5` (`⇧` fewer, `⌥` more), `0` unrated, `X` rejected, `6`–`9` the colors, `-` no label, `Return` or `Esc` closes. The first version used segmented pickers and a Select button; it was replaced after review.
+- Mouse in Grid: click, `⇧`-click for a range, `⌘`-click to toggle. A selected cell has an accent tint and a checkmark (so it never relies on color alone), and the active photo keeps its ring; VoiceOver reads a selected cell as selected and announces the count.
+- The count is in the window subtitle ("1,204 photos · 38 selected"), visible in Grid and Loupe.
+
+**Checked**
+- Unit tests: `Library` (select all and none, invert, click modes, `⇧`-arrow extension, deselect active, select by rating and label including "3 stars or more" with a reject, cull targets, one undo step for a group, cleared on reopen), `Commands` (keys, menu, modes). All packages pass. Release build clean, arm64.
+- **Not checked** (this session cannot send keys or see the window): the acceptance criterion with a ≥3-star filter (the filter arrives in M-20; the logic is tested against `select(matching:)` and `selectAll`), the popover and `⇧`-arrows in the live app, the cell tint and checkmark, VoiceOver, and Loupe's `⌘A` and friends by hand. Cull with a group in Grid shows no badge (no canvas), only the announcement.
+
+### M-20 · Filter and sort bar
+
+**Progress:** , not checked in the live app
+
+**Depends on:** M-19
+
+> As a photographer, I want to show only frames with at least N stars, certain labels, or no rejects, and sort by time or name, so that each pass raises the bar.
+
+**Scope**
+- The bar toggles with `\`; `⌘L` turns filtering on and off without losing the settings.
+- Minimum stars (`⌥⌘1`–`⌥⌘5`, `⌥⌘0` clears), labels (any of the chosen ones), rejects (show all, hide rejected, only rejected).
+- Sort by capture time or filename, ascending or descending.
+- `⌘F` finds by filename: it focuses the search field, and `Esc` returns to the image.
+- Subtitle "312 of 1,204 shown".
+- A Filter menu with all of the above.
+
+**Acceptance criteria**
+- [ ] Filter changes apply within one frame on 5,000 photos.
+- [ ] Step 4 of the PRD's core workflow ("Narrow") can be done by keyboard alone.
+
+**Open questions**
+1. A decision that takes the current photo out of the filter: see G-6.
+2. A default filter on open: none, or hide rejects? *Proposed:* none.
+3. Filters by camera, lens or file type? *Proposed:* not in v1.
+
+**Built (decisions and results)**
+- Q1 follows **G-6** as proposed: `FolderModel.visible` is the filtered, sorted list (Grid, Loupe's neighbours, the arrows, selection and cull targets all use it); `photos` stays the full list in capture order, where decisions and sidecars live. While a filter is narrowing, the current photo is kept in `visible` even after a decision stops it matching, and drops out once you move away. Changing the filter itself does move a hidden current photo to the next shown one (else the previous) and trims the selection to what is shown (M-19/Q1).
+- Q2 **decided** as proposed: no filter on open. The filter and sort settings are not reset when another folder opens (session persistence is V-15).
+- Q3 **decided** as proposed: no camera, lens or file-type filters in v1.
+- `PhotoFilter` (new, `Library`, pure and tested): on/off (`⌘L`), minimum stars (rejects never pass a minimum), any-of labels, rejects (show, hide, only), filename search (case and diacritic insensitive substring), sort key (capture time or filename, Finder-style numeric) and direction. `⌘L` keeps the settings; the search is part of the filter and goes off with it.
+- Commands (Filter menu): `filter.bar` `\`, `filter.enabled` `⌘L`, `filter.find` `⌘F`, `filter.clear`, `filter.stars.0`–`5` on `⌥⌘0`–`⌥⌘5`, `filter.label.red/yellow/green/blue` on `⌥⌘6`–`⌥⌘9` (purple and "any" menu-only), `filter.rejects.showAll/hide/only` plus `filter.rejects.cycle` on `⌥⌘X`, `filter.sort.time/name/reverse` (menu only). Any filter command turns filtering on and announces "312 of 1,204 shown, 3 stars or more".
+- Stars: the filter holds a set of ratings (`PhotoFilter.stars`, rejects never match a non-empty set). In the bar a click selects exactly that star (like the select-by popover); `⌘`-click adds or removes one (1 and 3); `⇧`-click makes a range from the last star clicked (2 then `⇧`5 is 2 to 5); `⌥`-click is that many or more; a second click on the only lit star clears. The `⌥⌘0`–`⌥⌘5` keys are "N or more" (0 clears).
+- The bar (`FilterBar`) has the on/off switch, five stars, label circles, a rejects menu, sort key and direction, and the search field; `⌘F` shows the bar if hidden and focuses the field, and `Esc` (or Return) hands the keyboard back to the image. Hiding the bar keeps the filter. The toolbar's Filter item is live and filled while a filter narrows.
+- The subtitle reads "312 of 1,204 shown" while narrowing.
+- **No stars and no label** (added after use): the filter could not show only the unrated or only the unlabeled photos. `PhotoFilter.stars` may now hold `0` (no stars; a reject is not "no stars"), and `PhotoFilter.noLabel` passes photos without a label. Both combine with the rest as "any of": no label plus blue shows blue and unlabeled photos. The bar has a `star.slash` button before the stars and a gray circle after the colors (gray is "no label", as in the select-by popover). `⌘`-click adds "no stars" to other ratings. Commands: `filter.stars.unrated` on `⌥⌘U`, `filter.label.none` on `⌥⌘-`; "Any Label" and Clear also reset `noLabel`. Sessions saved before `noLabel` still load (`decodeIfPresent`). Tested in `PhotoFilterTests`; the bar and shortcuts are not checked in the live app.
+
+**Checked**
+- Unit tests: `PhotoFilterTests` (each criterion, combinations, off keeps settings, numeric name sort, descending, keep-current) and `FilterModelTests` (navigation walks the visible list, G-6 stickiness, hidden current moves and selection is trimmed, sort leaves the catalog alone). All packages pass; Release build clean.
+- **Not checked** (this session cannot send keys or see the window): the one-frame criterion on 5,000 photos (the filter is one linear pass over the array, cached until the photos, filter or, while narrowing, the current photo change; Grid reloads when the list changes), the "Narrow" workflow by keyboard in the live app, the bar layout and VoiceOver.
+
+
+### M-21 · Reveal in Finder
+
+**Progress:** live Finder check pending
+
+**Depends on:** M-19
+
+> As a photographer, I want ⌘R to open one Finder window with exactly my selected files highlighted, so that I can hand my keepers to any tool.
+
+**Scope**
+- `⌘R` reveals the selected photos, or the active photo when nothing is selected, using `NSWorkspace.activateFileViewerSelecting`.
+- A Photo menu item.
+
+**Acceptance criteria**
+- [ ] With 500 files selected, one Finder window opens with exactly those files selected.
+- [ ] Works from Grid and Loupe.
+
+**Open questions**
+1. Reveal the sidecars too? **Decided** as proposed: no. RAW+JPEG pairs reveal both images (V-10).
+
+**Built (decisions and results)**
+- `file.reveal` (`⌘R`, Photo menu, every mode) passes `folder.cullTargets` (the selection in screen order, or the active photo when nothing is selected) to one `NSWorkspace.activateFileViewerSelecting` call, so a single Finder window opens. Disabled with no photos; announces "Revealed N files in Finder".
+- The command and key already existed in the key-routing spike's keymap, so the router sends `⌘R` here unchanged.
+
+**Checked**
+- All packages pass; Release build clean.
+- **Not checked** (this session cannot drive the window): 500 files selected opening one Finder window with exactly those files highlighted, and Grid and Loupe in the live app.
+
+### M-22 · Settings window
+
+**Progress:** keyboard walk-through and live naming switch not checked in the running app
+
+**Depends on:** M-05
+
+> As a photographer, I want a standard Settings window for the few choices that rarely change, so that the main window stays clean.
+
+**Scope**
+- A Settings scene (`⌘,`) with panes added as features arrive: General, Keys, Analysis, Editors, Sidecars.
+- MVP content: Sidecars (naming style plus the one-line RawTherapee hint) and General (memory budget for prefetch).
+- Settings persist in user defaults; the keymap keeps its own file (M-05).
+
+**Acceptance criteria**
+- [ ] Every control is reachable by keyboard, and changes apply without a relaunch.
+
+**Open questions**
+1. Switching naming style when sidecars already exist in the old one: rename them? **Decided** as proposed: no renaming. New writes use the new style, reads fall back to the old one (M-07), and the inspector shows which file is in use.
+
+**Built (decisions and results)**
+- `SettingsView.swift` replaces the stub: a `TabView` with General (an Automatic toggle, plus a frame-cache slider and a number field that edit the same value in MB, clamped from 256 MB to the RAM size; 0 stays "automatic" in the defaults) and Sidecars (radio group `name.xmp` / `name.ext.xmp`, the RawTherapee "XMP sidecar style" hint, and a note that nothing is renamed). Keys, Analysis and Editors panes arrive with their stories.
+- Values are `@AppStorage`: `prefetchBudgetMB` (already applied live by the loupe controller) and `sidecarNaming`. `AppModel` sets `folder.sidecarNaming` at launch and on every defaults change, so a switch applies to the next write and read without a relaunch. The inspector already shows the sidecar file in use.
+- The `Settings` scene gives `⌘,` and the app-menu item; controls are standard, so Full Keyboard Access reaches them.
+- Later layout change: panes fit their content (no scrolling). Analysis is split into Peaking and Clipping, and General is split into General, RAW and Memory. Each cache limit is an Automatic/Custom picker (0 stays "automatic" in the defaults). "Extract exact bytes" has no switch; the `extractExactBytes` default still works through `defaults write`.
+
+**Checked**
+- Release build clean. No package logic changed.
+- **Not checked** (this session cannot drive the window): tabbing through every control, and flipping the naming style with a folder open.
+
+### M-23 · Cheat sheet and menu audit
+
+**Depends on:** M-05 and every MVP command
+
+> As a new user, I want ? to show the keys that work in the current mode, so that I learn the shortcuts in minutes.
+
+**Scope**
+- A `?` overlay listing the current mode's commands, grouped as in the PRD, with key labels for the current keyboard, generated from the command table.
+- `?` or `Esc` dismisses it; it scrolls by keyboard.
+- Audit: every MVP command is in a menu and in the cheat sheet, and Help search finds them.
+
+**Acceptance criteria**
+- [x] A unit test fails if any command lacks a menu placement or a cheat-sheet group.
+
+**Built (decisions and results)**
+- `CheatSheet.swift` (Commands): `CheatGroup` (Rate, Label and Reject; Move and Switch View; Zoom and Pan; Info; Select; Filter and Sort; Files; Help). A command's group comes from its ID prefix, so new commands need no extra entry and an unmapped prefix fails the test. `CheatSheet.sections(table:keymap:mode:)` returns the current mode's commands with the keys of the live keymap (so user remaps show), commands without a key included.
+- `help.cheatsheet` ("Keyboard Shortcuts", `?`, every mode) is in the Help menu. `CheatSheetView` is an in-window overlay on a dimmed backdrop: keys print as the menus print them; a click outside, `?` or `Esc` closes it; arrows, Page, Home, End and Space scroll it (the command center gives it every key but `⌘` chords while it is up, so nothing leaks to the grid). Each row is one VoiceOver element ("Reject", value "X").
+- Help search: the system Help menu search indexes menu items, and every command has one (tested).
+
+**Checked**
+- Unit tests: every command has a menu placement and a group; per-mode listing; `?` routes to the command. Release build clean.
+- **Not checked** (this session cannot drive the window): scrolling by keyboard, `?`/`Esc` dismissal, Help search in the running app.
+
+### M-24 · Keyboard-only and accessibility pass
+
+**Progress:** ; Full Keyboard Access not checked; VoiceOver skipped by decision
+
+**Depends on:** all MVP UI
+
+> As a photographer who never wants to touch the mouse, or can't, I want every task reachable by keyboard and readable by VoiceOver, so that the app is both fast and inclusive.
+
+**Scope**
+- With Full Keyboard Access on, every control is reachable and shows focus.
+- VoiceOver reads the image as one phrase ("IMG_0412.ARW, 3 stars, red label" or "…, rejected") and announces changes.
+- No state shown by color alone; text contrast at least 4.5:1.
+- A full cull loop on a non-Latin keyboard layout.
+- A scripted UI test that walks through the core workflow without pointer events.
+
+**Acceptance criteria**
+- [x] Core workflow steps 1, 2, 4 and 5 (Reveal only; Edit and Extract come in v1.0) complete by keyboard alone. (Every command has a key and a menu item. `scripts/ui-walk.sh` passes on the real app: open, first pass with ratings and a reject, narrow, select all. Reveal is not in the walk, because it opens Finder.)
+- [x] The full cull loop passes on at least one non-Latin layout. (Greek and Russian, by test.)
+
+**Built (decisions and results)**
+- Audit result: VoiceOver phrases for the Loupe, the Grid cells, the cull confirmation and the banner were already in place (M-06, M-12, M-18, M-23). The gaps were contrast and Full Keyboard Access.
+- Contrast: white on the red and green label chips was 3.5:1 and 2.2:1, and red or orange text on the plate was below 4.5:1. Chips now use black letters (5:1 or better on all five colors). The "Rejected" and warning labels keep a colored icon and use white text (`PlateLabel`). The Grid's badge strip uses the Loupe plate opacity (70%) and a darker red under the white ✕. State is never color alone: stars are filled or hollow, labels carry a letter or a filled circle, a reject carries a word and an ✕, a selection carries a check.
+- Full Keyboard Access: `⇥` went to "Hide Toolbar" in every state, so Tab could not reach the filter bar, the toolbar or the banner buttons. With Full Keyboard Access on, `⇥` and `⇧⇥` now go to the system. "Hide Toolbar" gains `⌥⌘T` (the system's own key) so it stays reachable. A focused control (button, picker) now owns its keys, so Space presses a button; `Esc` returns to the image.
+- Non-Latin layouts: `NonLatinCullLoopTests` builds real key events under the Greek and Russian layouts and routes them through the standard keymap. Every positional default key gives the same actions as on the ABC layout, and a first-pass loop (next, rate and advance, reject, label, back, reveal, select all) gives the expected commands. Punctuation keys already use the ASCII-capable layout (M-05).
+- `scripts/ui-walk.sh` (`make ui-walk`): opens a copy of three corpus files, then walks open, first pass, narrow and select all with System Events key codes only, then checks the sidecars. A real XCUITest target was not added: it needs a project edit and the same permission. The walk starts with `Home`: the capture-time re-sort can move the photo that open selected (the current photo follows its file, G-6), so a fixed key count from the open position is not reliable.
+
+**Checked**
+- Unit tests pass (Commands: 50). Release build clean.
+- `make ui-walk` passed on the user's machine (ratings 3, -1 and 5 in three sidecars).
+- **Not checked**: Tab movement with Full Keyboard Access on; a VoiceOver pass; the focused-control rule on SwiftUI buttons (it assumes a hosted button is an `NSControl`); the contrast numbers are computed, not measured on screen. (VoiceOver: not checked, by decision 4 Oct 2026)
+
+### M-25 · MVP gate: interoperability and data safety
+
+**Progress:** automated parts done; the Lightroom Classic, RawTherapee and ART matrix waits for you: `docs/m25-interop-matrix.md`
+
+**Depends on:** M-07 to M-11
+
+> As a photographer, I want proof that my decisions survive every tool and every crash, so that I can trust the app with a real shoot.
+
+**Scope**
+- The PRD's test matrix with the real app (Lightroom Classic is first tested here, with users, since F-04 had no license; this includes the `MetadataDate` and custom label set checks from `docs/spikes/xmp-interop.md`): Lightroom Classic, RawTherapee and ART with Sony, Canon, Nikon and Fujifilm files, in both directions.
+- Automated sidecar diff tests on real Lightroom sidecars that contain Camera Raw settings.
+- A 10,000-write stress test that includes simulated outside writers and crashes.
+
+**Acceptance criteria**
+- [ ] The matrix passes for Lightroom Classic and RawTherapee; ART results are documented. **Waiting for you:** the steps are in `docs/m25-interop-matrix.md`. I cannot run them (G-10: no license, and the steps need the GUI of each tool).
+- [x] Zero corrupted sidecars, and zero sidecars that lost foreign data, across 10,000 writes.
+
+**Built**
+- `lightroom-style-crs-3star-red.xmp` (hand-written, Lightroom layout: `xpacket` padding, many `crs:` attributes, tone curve, masks, history). It is a stand-in until a real Lightroom sidecar arrives (Part C of the checklist). The diff tests (`PatcherTests`) now include it, and `lightroomStyleSidecarKeepsEveryCameraRawLine` compares every line except our three properties.
+- `make sidecar-gate` (`SidecarStress gate`): 10,000 decisions on 40 sidecars that start from the Lightroom-style file. Each decision is flushed alone, so each one is a real file write (the queue merges pending edits for one file; the older `stress` mode relies on that). Every 500 decisions, an outside program changes the Camera Raw exposure on 8 sidecars (and the rating and label on some), by atomic replace. Then one decision goes to every sidecar, so each write must start from the outside file. Then a writer process is killed with SIGKILL in the middle of its writes. After each step, every sidecar must parse, keep its foreign data (compared as text with our three properties cut out), and hold the expected rating and label.
+- Result: 10,040 decisions, 10,040 file writes, 152 outside edits, 19 killed writers; 0 unparsable, 0 with changed foreign data, 0 wrong decisions, 0 temp files left (after `removeStaleTemps`). About 77 s.
+
+**Decisions**
+- Outside edits happen between flushes, not at the same moment as a write. A real race exists: an outside program can replace the file after we read it and before we rename. The write path has no lock for it (no program can lock a file that another program replaces by rename). The gate does not test this race, and I did not find a way to close it. It stays a known limit.
+- A killed writer can leave a hidden temp file. The gate calls `removeStaleTemps` after each kill, as the app does at open.
+
+**Checked**
+- `swift test` passes in Sidecar (27 tests). `make sidecar-gate` passes.
+- **Not checked**: everything in the matrix (real Lightroom Classic, RawTherapee and ART with Sony, Canon, Nikon and Fujifilm files).
+
+### M-26 · MVP gate: performance
+
+**Progress:** gate not met: 6 misses
+
+**Depends on:** all MVP
+
+> As a photographer, I want the speed promises measured on the slowest supported Mac, so that "instant" holds on real hardware and real media.
+
+**Scope**
+- Measure every MVP-relevant PRD target on the test set (SSD, SD card, network share): launch, folder open, scan, next image, cull feedback, zoom to 1:1 on the preview, Grid scrolling, sidecar writes, memory cap, idle CPU.
+
+**Acceptance criteria**
+- [ ] `docs/perf/mvp.md` lists each target with its measured value, pass or fail, and the fix for each miss.
+
+**Open questions**
+1. Slow media: see G-11. **Decided** as proposed, but not measured: no SD card or share was at hand. The numbers are reported for the SSD only.
+
+**Built**
+- `docs/perf/mvp.md`: every target with its measured value, pass or fail, and the fix for each miss.
+- `OXYS_PERF_LOG` (`Perf.record`, `PerfTool log`) and an in-app driver (`PerfBench`, `OXYS_BENCH=<scenario>`, `scripts/perf-bench.sh`, `make perf-bench`) that runs a scenario through the key commands and prints p50 and p95 per interval. It replaces Instruments for the gate.
+- Two fixes found by the gate: `FramePipeline(transientFactor:)` counts the working memory of loads in flight against the budget (peak 4.6 GB to 3.4 GB), and the histogram runs beside the texture upload (cold frame load p50 184 ms to 137 ms).
+
+**Result:** passes: launch, folder open, scan list, next image prefetched, no stale frame, Grid 60 fps, sidecar writes, idle CPU. **Misses (not fixed here):** next image cold (p95 232 ms on the 24 MP set), capture times for 5,000 files (3.7 s), cull feedback, overlay toggles and zoom (p95 above one frame), and memory (3.4 GB footprint against a 2 GB budget). Each has a fix proposal in the document and a backlog item: B-13 (cold frames), B-14 (memory), B-15 (main-thread frame work), B-16 (capture times), B-17 (slowest Mac and slow media), B-18 (Loupe idle CPU).
+
+**Checked**
+- Unit tests pass (Imaging 35, Diagnostics 11). Release build clean. `make sidecar-stress` passes.
+- **Not checked**: the slowest supported Mac (base M1, 8 GB), SD card, network share, real 1,000-frame shoots (the bench sets are clones of 14 files, so the OS cache is warmer than in real use).
+
+---
+

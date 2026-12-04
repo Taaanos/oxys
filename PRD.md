@@ -278,8 +278,6 @@ Seven small additions belong in v1 because the cull loop feels incomplete withou
 | Auto-advance option | Some people want every rating to advance without holding ⇧ | v1 | PM (Preferences → Preview) |
 | Cheat sheet and remappable keys | Shortcuts are the primary interface | v1 | FRV, PM |
 | Session resume | Reopening a folder returns to the last frame, sort and selection (the filter starts clear) | v1 | new |
-| Burst and similar-shot stacks | Groups by capture-time gap and sequence number (no AI needed); rate a stack once, expand to pick the best; brackets and panorama sequences group the same way | v1.x | PhotoCuller stacks and similar scenes |
-| Focus-point overlay | Draw the camera's AF point from the maker note: shows whether focus landed on the subject, decisive for sports and wildlife | Shipped (post-1.0) | new |
 | Lights out (`L`) | Dims the surroundings so exposure judgments aren't skewed by the UI | v1.x | Lightroom |
 | Survey view, 3–4 up | Compare more than two candidates at once | v1.x | Lightroom Survey, FRV 4-up |
 | Progress and stats | "1,240 of 3,000 reviewed", counts per star and color; an Unreviewed filter | v1.x | PhotoCuller statistics |
@@ -294,7 +292,6 @@ Seven small additions belong in v1 because the cull loop feels incomplete withou
 | Waveform, RGB parade, vectorscope | Extra scopes for color-critical work | Later | RapidRAW |
 | Shadow boost preview | Lift shadows temporarily to judge noise | Later | FRV |
 | Second-display Loupe | Grid on one screen, image on the other | Later | FRV multi-window |
-| Card ingest with rename and verify | Copy from the card before culling | Later | PhotoCuller quick transfer |
 
 **Deliberately not suggested:** AI auto-culling, face and blink detection, client-proofing links, tethered capture, cross-device sync (PhotoCuller and RapidRAW have some of these). Each would pull the app away from being small and fast; revisit after v1 if users ask.
 

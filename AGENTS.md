@@ -2,7 +2,7 @@
 
 **Context:** Oxys is a keyboard-first RAW culler for macOS.
 **Tech Stack:** Swift 6, arm64 only, macOS 27+, no sandbox.
-**References:**`PRD.md` holds the product description and `STORIES.md` (workflow, DoD, decisions). Read them only when needed (large files).
+**References:**`PRD.md` holds the product description and `docs/stories/STORIES.md` (workflow and index); `docs/stories/decisions.md` (cross-story decisions). Read them only when needed (large files).
 
 - Never modify original photo files; write photo metadata to XMP sidecars and use atomic temporary files when needed.
 

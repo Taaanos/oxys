@@ -41,7 +41,7 @@ The cache is within its budget, but the process is not. Each 24 MP frame at 8192
 
 ## Corrections (P-01)
 
-Found while planning the performance phase (STORIES.md, "Phase 2b"):
+Found while planning the performance phase ([Phase 2b story file](../stories/phase-2b-performance.md)):
 
 - The texture upload does not run on the main thread: `FrameLoader.load` is `nonisolated` and runs on the cooperative pool. But `LoupeGPU.prepare` blocks one of those threads with `waitUntilCompleted()`, and the histogram blocks another with `group.wait()`.
 - One `MTLCommandQueue` (`LoupeGPU.queue`) carries the upload blits, the mip chains, the Core Image RAW renders, the overlay analysis and the present pass. A present can wait behind a prefetch. This explains "slow samples coincide with a frame load" better than the main thread does. The Instruments check of this is in the P-01 section below.

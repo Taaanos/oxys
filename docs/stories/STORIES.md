@@ -1,0 +1,154 @@
+# Oxys: implementation stories
+
+Derived from [PRD](../../PRD.md) (Sep 30, 2026). "Oxys" is a working name taken from the repo folder (see G-1).
+
+## How to use this document
+
+- Stories are listed in the suggested build order. Each one is a thin increment you can run and check before moving on.
+- IDs: `F-` foundation and spikes, `M-` MVP, `V-` v1.0, `P-` performance (Phase 2b, before the v1.0 gate), `D-` design (Phase 2c, Liquid Glass), `B-` / `L-` backlog (v1.x / Later).
+- Open questions are numbered per story, so we can refer to them as `M-08/Q1`. Every question has a *Proposed* default, so an unanswered question never blocks work: we build the default and revisit later. When one is settled, change *Proposed* to **Decided** where it stands.
+- Cross-story decisions live in [decisions.md](decisions.md); stories reference them by `G-n`.
+- Status lives in the [Story index](#story-index): `todo`, `in progress`, `done`, `parked`.
+
+### How we work through a story
+
+1. Pick the next story in index order (or agree to jump).
+2. Read its open questions. Answer the ones that change the design; accept the proposals for the rest.
+3. Build it, check every acceptance criterion, record decisions in the story, and update its status.
+
+### Definition of done (applies to every story)
+
+- Builds in Swift 6 language mode with strict concurrency and no warnings; arm64 only.
+- Logic that lives in a package has unit tests. UI behavior has the manual or UI-test check its acceptance criteria list.
+- New commands are in the command table (so they appear in the menu bar and the cheat sheet), with the PRD's default key.
+- Code on a performance-sensitive path emits signposts (F-02).
+- Reachable by keyboard. Anything that shows state has a VoiceOver label.
+- Nothing is written into the photographer's folders except sidecars (and their temporary files during an atomic write, see G-9). Originals are never written.
+
+## Story index
+
+Use this table to choose a story. Read only its phase file for scope and acceptance criteria.
+
+
+| ID | Story | Depends on | Status |
+| --- | --- | --- | --- |
+| **Phase 0** | **Foundations and spikes** | | |
+| F-01 | Project skeleton | none | done |
+| F-02 | Test corpus and performance harness | F-01 | done |
+| F-03 | Spike: locating embedded previews | F-01 | done |
+| F-04 | Spike: XMP interoperability | none | done |
+| F-05 | Spike: keyboard routing | F-01 | done |
+| F-06 | Spike: honest RAW decode | F-01 | done |
+
+| **Phase 1** | **MVP** | | |
+| M-01 | Open a folder | F-01 | done |
+| M-02 | Embedded preview reader | F-03, M-01 | done |
+| M-03 | Loupe canvas | M-02 | built |
+| M-04 | Image pipeline: prefetch, cancellation, caches | M-03, F-02 | done |
+| M-05 | Command table, keymap and menu bar | F-05 | done |
+| M-06 | Cull decisions and feedback | M-03, M-05 | done |
+| M-07 | Read existing sidecars | M-01, F-04 | done |
+| M-08 | Write sidecars safely | M-06, M-07 | done |
+| M-09 | Undo and redo | M-08 | done |
+| M-10 | React to outside sidecar changes | M-08 | done |
+| M-11 | Write failures and read-only folders | M-08 | done |
+| M-12 | Grid view | M-04, M-06 | done |
+| M-13 | Modes and window chrome | M-12 | built |
+| M-14 | Zoom: Fit and 1:1 | M-03, F-05 | built |
+| M-15 | Zoom steps, panning and sticky zoom | M-14 | done |
+| M-16 | EXIF | M-01 | done |
+| M-17 | Histogram | M-03 | done |
+| M-18 | Info overlay and inspector | M-16, M-17 | built |
+| M-19 | Selection | M-12 | built |
+| M-20 | Filter and sort bar | M-19 | built |
+| M-21 | Reveal in Finder | M-19 | built |
+| M-22 | Settings window | M-05 | done |
+| M-23 | Cheat sheet and menu audit | M-05 and all MVP commands | done |
+| M-24 | Keyboard-only and accessibility pass | all MVP UI | built |
+| M-25 | MVP gate: interoperability and data safety | M-07 to M-11 | in progress |
+| M-26 | MVP gate: performance | all MVP | done |
+
+| **Phase 2** | **v1.0** | | |
+| V-01 | Maker notes: lens and AF point | M-16, F-03 | built |
+| V-02 | Develop the RAW on demand | F-06, M-04, M-14 | done |
+| V-03 | RAW modes and automatic RAW at 1:1 | V-02 | done |
+| V-04 | LibRaw fallback | F-06, V-02, G-2 | parked |
+| V-05 | Truth badge | V-02 | done |
+| V-06 | Focus peaking | M-15 | done |
+| V-07 | Highlight and shadow clipping | M-17 | done |
+| V-08 | Compare: layout and culling | M-13, M-19 | done |
+| V-09 | Compare: linked zoom and EXIF differences | V-08, M-15, M-16 | done |
+| V-10 | RAW+JPEG pairs | M-08, M-21 | built |
+| V-11 | Auto-advance | M-06 | done |
+| V-12 | External editors | M-19, M-22 | built |
+| V-13 | Extract embedded JPEGs | M-02, M-19 | built |
+| V-14 | Key remapping and presets | M-22, M-23 | built |
+| V-15 | Session resume | M-20 | built |
+| V-16 | Interop guidance | M-22, F-04 | done |
+| V-17 | Distribution | G-2 | in progress |
+| V-19 | Optional lens correction for RAW | V-02, M-22 | built |
+| V-20 | Film strip in Loupe | M-12, M-13, M-04 | built |
+| V-21 | Export developed JPEG and HEIC | V-13, V-02 | done |
+| V-22 | Remove location and serial numbers on export | V-13, V-21 | built |
+| V-23 | Clear the thumbnail cache | M-22, P-02 | done |
+| V-24 | Focus mode | M-13, M-18, V-20 | built |
+| V-18 | v1.0 gate | all v1.0, P-11 | todo |
+
+| **Phase 2b** | **Performance** (build before V-18) | | |
+| P-01 | Performance gate tool and a real shoot | M-26 | done |
+| P-02 | Decode once, into GPU memory | P-01 | done |
+| P-03 | Screen-size frame first (cold next image) | P-02 | done |
+| P-04 | One memory budget | P-02 | done |
+| P-05 | Keys within one display frame while frames load | P-01 | closed, won't fix (1:1 scale cached; cull and zoom p95 about 50 ms, not noticeable; gate rows now report only)|
+| P-06 | Overlay toggles without new allocations | P-01 | done |
+| P-07 | Capture times in under 3 s | P-01 | closed, won't fix (accepted on 4 Oct 2026: 3.7 s against 3 s on 5,000 files is not noticeable; the re-open cache is not built)|
+| P-08 | Grid first pass without dropped frames | P-01 | done |
+| P-09 | Zero idle CPU in Loupe | P-01 | done |
+| P-10 | RAW develop and extraction on real files | P-01 | done |
+| P-11 | Performance gate | P-02 to P-10 | done |
+
+| **Phase 2c** | **Design (Liquid Glass)** (see G-14) | | |
+| D-01 | Contrast probe for labels on the photo | M-18, V-05, P-01 | done |
+| D-02 | Glass for the badges on the photo | D-01 | in progress |
+| D-03 | Glass for the floating panels | D-02 | built |
+| D-04 | The write banner as a floating glass notice | D-03 | built |
+| D-05 | The toolbar on macOS 27 | M-13 | built |
+| D-06 | The filter bar under the toolbar | D-05, M-20 | built |
+| D-07 | Glass for the EXIF panel and the histogram | D-02 | built |
+| D-08 | Corners concentric with the window | D-02, V-08 | built |
+| D-09 | The app icon in every appearance | none | built |
+| D-10 | Symbols in the menus | M-05, M-23 | done |
+| D-11 | Spike: the info strip as a floating glass bar | D-01, D-02 | done |
+| D-12 | Spike: a glass HUD for commands with no visible result | D-02 | built |
+| D-13 | Glass lens and capsule marks in Grid | V-20, M-12, M-19 | done |
+
+| **Phase 2d** | **Usage fixes & polish** | | |
+| V-25 | Reset filters when opening a new folder (I6) | M-20, V-15 | done |
+| V-26 | Standard text editing and defocus in filter search (I7) | M-20, M-05 | built |
+| V-27 | Rename "Keep Zoom Between Photos" to "Sticky Zoom" (I19) | M-15 | done |
+| V-28 | Spike + fix: ZV-1 ARW edge distortion with lens correction (Bug 1) | V-19 | done |
+| V-29 | Shortcut for lens correction (I11) | V-19, M-05 | done |
+| V-30 | Export format labels and JPEG/HEIC quality sliders (I12, I13) | V-21 | done |
+| V-31 | Spotlight-style searchable and executable shortcut panel (I14) | M-23, D-03 | done |
+| V-32 | Photo context menu, Copy Path, and AirDrop (I5, I10, I3) | M-19, M-21, V-12, V-21 | done |
+| V-33 | Clean color label circles respecting Differentiate Without Color (I16) | M-06, D-13 | done |
+| V-34 | Trackpad swipe and pinch navigation (I18) | M-12, M-15 | done |
+| V-35 | HIG window chrome, empty states, and quit alert | M-01, M-11, M-13 | done |
+| V-36 | HIG menu bar naming, submenus, Command Bar `?` alias, and context menu Share | M-05, M-23, D-10, V-32 | done |
+| V-37 | HIG Settings tabs, grouped forms, and native default-editor picker | M-22, V-06, V-07, V-12 | done |
+| V-38 | HIG inline search fields, transient clipping popover, and glass Select-By overlay | M-19, M-20, M-22, D-03, V-07 | done |
+| V-39 | Export file size estimation and max-file-size cap (JPEG/HEIC) | V-21, V-30 | done |
+
+
+
+## References
+
+- [Architecture and dependency map](architecture.md)
+- [Cross-cutting decisions and questions](decisions.md)
+- [Phase 0: Foundations and spikes](phase-0.md)
+- [Phase 1: MVP](phase-1.md)
+- [Phase 2: v1.0](phase-2-v1.md)
+- [Phase 2b: Performance](phase-2b-performance.md)
+- [Phase 2c: Design](phase-2c-design.md)
+- [Phase 2d: Usage fixes and polish](phase-2d-polish.md)
+- [Backlog: v1.x and later](backlog.md)
