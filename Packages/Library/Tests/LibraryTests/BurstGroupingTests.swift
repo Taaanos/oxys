@@ -451,4 +451,108 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         #expect(totalBursts > 0, "seed=\(seed) generated zero bursts across all trials")
         #expect(totalForwardMoves > 0 && totalBackwardMoves > 0, "seed=\(seed) never exercised burst stepping")
     }
+
+    @Test func coverPhotoPicksHighestStarredElseFirst() {
+        let unstarred = [
+            makePhoto("a.ARW", at: 0.0),
+            makePhoto("b.ARW", at: 0.2),
+            makePhoto("c.ARW", at: 0.4),
+        ]
+        #expect(BurstGrouping.coverPhoto(in: unstarred[...]).url == unstarred[0].url)
+
+        let starredTie = [
+            makePhoto("a.ARW", at: 0.0, decision: Decision(rating: 2)),
+            makePhoto("b.ARW", at: 0.2, decision: Decision(rating: 4)),
+            makePhoto("c.ARW", at: 0.4, decision: Decision(rating: 4)),
+        ]
+        #expect(BurstGrouping.coverPhoto(in: starredTie[...]).url == starredTie[1].url)
+    }
+
+    @Test func gridEntriesFoldCollapsedBurstsAndKeepExpandedRuns() {
+        let photos = [
+            makePhoto("s0.ARW", at: 0.0),
+            makePhoto("b0_0.ARW", at: 5.0),
+            makePhoto("b0_1.ARW", at: 5.3, decision: Decision(rating: 3)),
+            makePhoto("b0_2.ARW", at: 5.6),
+            makePhoto("b1_0.ARW", at: 20.0),
+            makePhoto("b1_1.ARW", at: 20.4),
+        ]
+        let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+        var state = BurstExpansionState(defaultMode: .collapsed)
+
+        let allCollapsed = BurstGrouping.gridEntries(from: photos, members: members, expansion: state)
+        #expect(allCollapsed.count == 3)
+        #expect(allCollapsed[0].burst == nil)
+        #expect(allCollapsed[1].photo.url == photos[2].url)
+        #expect(allCollapsed[1].burst == .collapsed(burstID: 0, count: 3, memberURLs: [photos[1].url, photos[2].url, photos[3].url]))
+        #expect(allCollapsed[2].photo.url == photos[4].url)
+        #expect(allCollapsed[2].burst == .collapsed(burstID: 1, count: 2, memberURLs: [photos[4].url, photos[5].url]))
+
+        // Expanding burst 0 keeps burst 1 collapsed.
+        state.toggle(0)
+        let mixed = BurstGrouping.gridEntries(from: photos, members: members, expansion: state)
+        #expect(mixed.count == 5)
+        #expect(mixed[1].burst == .expanded(burstID: 0, count: 3, isFirst: true, isLast: false))
+        #expect(mixed[2].burst == .expanded(burstID: 0, count: 3, isFirst: false, isLast: false))
+        #expect(mixed[3].burst == .expanded(burstID: 0, count: 3, isFirst: false, isLast: true))
+        #expect(mixed[4].burst?.isCollapsed == true)
+
+        // Stepping in Grid lands on both expanded and collapsed bursts.
+        #expect(BurstGrouping.stepInGrid(entries: mixed, current: 0, direction: 1) == 1)
+        #expect(BurstGrouping.stepInGrid(entries: mixed, current: 1, direction: 1) == 4)
+        #expect(BurstGrouping.stepInGrid(entries: mixed, current: 4, direction: -1) == 1)
+    }
+
+    @Test func burstExpansionStateMachineTransitions() {
+        var state = BurstExpansionState(defaultMode: .expanded)
+        let ids: Set<Int> = [0, 1, 2]
+        #expect(!state.areAllCollapsed(in: ids))
+        #expect(state.toggleAll(in: ids) == .collapsed)
+        #expect(state.areAllCollapsed(in: ids))
+        state.setExpanded(1)
+        #expect(!state.isCollapsed(1))
+        #expect(state.isCollapsed(0))
+        #expect(!state.areAllCollapsed(in: ids))
+        // Toggling all when mixed collapses all, then toggling again expands all.
+        #expect(state.toggleAll(in: ids) == .collapsed)
+        #expect(state.areAllCollapsed(in: ids))
+        #expect(state.toggleAll(in: ids) == .expanded)
+        #expect(!state.isCollapsed(0) && !state.isCollapsed(1) && !state.isCollapsed(2))
+    }
+
+    @Test func seededGridProjectionPreservesAllVisiblePhotos() {
+        let seed: UInt64 = 0x5EED_C011_A95E_0001
+        var rng = SeededRNG(seed: seed)
+
+        for trial in 0..<80 {
+            let count = rng.int(in: 1..<35)
+            var t: TimeInterval = 0
+            var photos: [Photo] = []
+            for i in 0..<count {
+                t += rng.double() < 0.65 ? rng.double() * 0.9 : 2.0 + rng.double() * 5.0
+                let stars = rng.double() < 0.25 ? rng.int(in: 1..<6) : 0
+                let decision = stars > 0 ? Decision(rating: stars) : .none
+                photos.append(makePhoto("p\(i).ARW", at: t, decision: decision))
+            }
+            let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+            var state = BurstExpansionState(defaultMode: rng.double() < 0.5 ? .collapsed : .expanded)
+            for id in Set(members.values.map(\.burstID)) where rng.double() < 0.4 {
+                state.toggle(id)
+            }
+            let entries = BurstGrouping.gridEntries(from: photos, members: members, expansion: state)
+            // Every visible photo must appear in exactly one Grid entry (either directly or inside a collapsed stack).
+            var accounted = 0
+            for entry in entries {
+                switch entry.burst {
+                case .collapsed(_, let c, let urls):
+                    #expect(c == urls.count && c >= 2, "seed=\(seed) trial=\(trial) invalid collapsed count")
+                    #expect(urls.contains(entry.photo.url), "seed=\(seed) trial=\(trial) cover not in burst")
+                    accounted += c
+                case .expanded, nil:
+                    accounted += 1
+                }
+            }
+            #expect(accounted == photos.count, "seed=\(seed) trial=\(trial) accounted=\(accounted) != count=\(photos.count)")
+        }
+    }
 }

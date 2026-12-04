@@ -56,6 +56,12 @@ struct LoupeScreen: View {
                             ClippingThresholdsPopover { loupe.showClippingPopover = false }
                         }
                 }
+                if active, model.showBurstStrip, !model.filmStripVisible {
+                    let burstPhotos = folder.currentBurstPhotos
+                    if !burstPhotos.isEmpty {
+                        BurstMiniFilmstrip(photos: burstPhotos, currentURL: folder.currentURL, model: model)
+                    }
+                }
                 if model.infoVisible {
                     InfoStrip(photo: loupe.shown, decision: loupe.shown.flatMap { folder.decision(for: $0.url) }, zoom: loupe.zoomInfo,
                               truth: loupe.showTruthBadge ? loupe.truthBadge : nil,

@@ -498,6 +498,9 @@ final class AppModel {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
+    /// Whether Loupe auto-shows the compact burst mini-filmstrip when the full Film Strip is hidden.
+    private(set) var showBurstStrip = BurstSettings.showBurstStrip
+
     /// The filter and sort bar (`\`, M-20). Hiding it keeps the filter; the subtitle still says what is shown.
     private(set) var showFilterBar = false
     /// Bumped by ⌘F; the bar focuses its search field when it changes.
@@ -540,6 +543,7 @@ final class AppModel {
         folder.sidecarNaming = Self.configuredNaming
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
         folder.burstGap = BurstSettings.configuredGap
+        folder.burstExpansion = BurstExpansionState(defaultMode: BurstSettings.defaultExpansionMode)
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [unowned self, folder] _ in
             MainActor.assumeIsolated {
                 let auto = UserDefaults.standard.bool(forKey: "autoAdvance")
@@ -563,7 +567,7 @@ final class AppModel {
             // In Compare the arrows step the active side (V-08).
             commands.register(CommandID(rawValue: id)) { [unowned self] _ in
                 switch commands.mode {
-                case .grid: folder.move(step)
+                case .grid: folder.moveInGrid(step)
                 case .loupe: loupe.navigate(step, folder: folder)
                 case .compare: compare.step(step)
                 }
@@ -575,7 +579,7 @@ final class AppModel {
             commands.register(CommandID(rawValue: id),
                               isAvailable: { [unowned self] in folder.isBurstGroupingEnabled && folder.filter.sortKey == .captureTime }) { [unowned self] _ in
                 switch commands.mode {
-                case .grid: folder.moveBurst(direction: direction)
+                case .grid: folder.moveBurstInGrid(direction: direction)
                 case .loupe: loupe.navigateBurst(direction: direction, folder: folder)
                 case .compare: compare.stepBurst(direction: direction)
                 }
@@ -585,6 +589,15 @@ final class AppModel {
             let next = BurstSettings.toggle()
             folder.burstGap = next
             let phrase = next.isEnabled ? "Burst grouping on (\(next.title))" : "Burst grouping off"
+            HUD.shared.show(phrase)
+            announce(phrase)
+        }
+        commands.register("view.burstCollapseAll",
+                          isAvailable: { [unowned self] in folder.canCollapseBursts && !folder.visibleBurstIDs.isEmpty },
+                          title: { [unowned self] in folder.areAllBurstsCollapsed ? "Expand All Bursts" : "Collapse All Bursts" }) { [unowned self] _ in
+            let next = folder.toggleAllBursts()
+            BurstSettings.setDefaultExpansionMode(next)
+            let phrase = next == .collapsed ? "Collapsed all bursts" : "Expanded all bursts"
             HUD.shared.show(phrase)
             announce(phrase)
         }
@@ -645,6 +658,13 @@ final class AppModel {
         commands.register("view.filmstrip",
                           title: { [unowned self] in (commands.mode == .loupe ? filmStripVisible : showFilmStrip) ? "Hide Film Strip" : "Show Film Strip" }) { [unowned self] _ in
             panelKey(.filmStrip, saved: showFilmStrip, toggle: { setFilmStrip(!showFilmStrip) }, turnOn: { setFilmStrip(true) })
+        }
+        commands.register("view.burstStrip", isOn: { [unowned self] in showBurstStrip }) { [unowned self] _ in
+            showBurstStrip.toggle()
+            BurstSettings.setShowBurstStrip(showBurstStrip)
+            let phrase = showBurstStrip ? "Burst strip on" : "Burst strip off"
+            HUD.shared.show(phrase)
+            announce(phrase)
         }
         commands.keyActivity = { [unowned self] in if filmStripVisible { filmStrip.keyPressed() } }
         commands.register("view.loupe") { [unowned self] _ in commands.mode = .loupe }
@@ -799,8 +819,20 @@ final class AppModel {
                     compare.cull(action, advance: advance)
                     return
                 }
-                loupe.cull(action, advance: advance, folder: folder,
-                           targets: commands.mode == .grid ? folder.cullTargets : nil)
+                if commands.mode == .grid {
+                    let targets = folder.cullTargets
+                    let collapsed = folder.collapsedBurstIDs(for: targets)
+                    if !collapsed.isEmpty {
+                        folder.expandBursts(collapsed)
+                        let phrase = collapsed.count == 1 ? "Expanded burst" : "Expanded \(collapsed.count) bursts"
+                        HUD.shared.show(phrase)
+                        announce(phrase)
+                        return
+                    }
+                    loupe.cull(action, advance: advance, folder: folder, targets: targets)
+                    return
+                }
+                loupe.cull(action, advance: advance, folder: folder, targets: nil)
             }
         }
         commands.register("edit.undo", isAvailable: { [unowned self] in folder.undoName != nil },

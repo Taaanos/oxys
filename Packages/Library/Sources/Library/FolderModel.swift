@@ -38,6 +38,9 @@ public final class FolderModel {
     /// Capture-time gap for grouping consecutive frames into bursts (`.off` disables burst grouping).
     public var burstGap: BurstGap = .defaultGap
 
+    /// Collapsed/expanded state for bursts in Grid.
+    public var burstExpansion = BurstExpansionState()
+
     /// The filter and sort bar's settings (M-20).
     public private(set) var filter = PhotoFilter() { didSet { visibleVersion &+= 1 } }
 
@@ -227,6 +230,7 @@ public final class FolderModel {
         selection.removeAll()
         undoStack.removeAll()
         filter = PhotoFilter()
+        burstExpansion.resetOverrides()
         newFiles = []
         isReadOnly = false
         unsavedCount = 0
@@ -596,6 +600,149 @@ public final class FolderModel {
     public func burstMarks(for displayed: [Photo]) -> [BurstMark?] {
         guard burstGap.isEnabled, filter.sortKey == .captureTime else { return Array(repeating: nil, count: displayed.count) }
         return BurstGrouping.marks(for: displayed, members: burstMembers)
+    }
+
+    /// True when bursts can be grouped and collapsed in Grid.
+    public var canCollapseBursts: Bool { burstGap.isEnabled && filter.sortKey == .captureTime }
+
+    /// Grid cells after folding collapsed multi-frame bursts into their cover photo.
+    public var gridEntries: [BurstGridEntry] {
+        let shown = visible
+        guard canCollapseBursts else { return shown.map { BurstGridEntry(photo: $0, burst: nil) } }
+        return BurstGrouping.gridEntries(from: shown, members: burstMembers, expansion: burstExpansion)
+    }
+
+    /// Multi-frame burst IDs currently visible in Grid.
+    public var visibleBurstIDs: Set<Int> {
+        guard canCollapseBursts else { return [] }
+        return Set(gridEntries.compactMap { $0.burst?.burstID })
+    }
+
+    /// True when every visible burst in Grid is collapsed (or default mode is collapsed when no bursts exist).
+    public var areAllBurstsCollapsed: Bool {
+        burstExpansion.areAllCollapsed(in: visibleBurstIDs)
+    }
+
+    /// Index in `gridEntries` for `url`, matching either a visible cell or a hidden frame inside a collapsed stack.
+    public func gridIndex(for url: URL) -> Int? {
+        gridEntries.firstIndex { $0.contains(url) }
+    }
+
+    /// The active photo's cell index in Grid.
+    public var currentGridIndex: Int? {
+        currentURL.flatMap { gridIndex(for: $0) }
+    }
+
+    /// All visible photos in the active photo's burst, for Loupe's burst mini-filmstrip.
+    public var currentBurstPhotos: [Photo] {
+        guard canCollapseBursts, let currentURL else { return [] }
+        return BurstGrouping.burstPhotos(for: currentURL, in: visible, members: burstMembers)
+    }
+
+    /// Returns collapsed burst IDs represented by any URL in `urls`.
+    public func collapsedBurstIDs(for urls: [URL]) -> Set<Int> {
+        guard canCollapseBursts, !urls.isEmpty else { return [] }
+        let targetSet = Set(urls)
+        var ids = Set<Int>()
+        for entry in gridEntries {
+            if case .collapsed(let burstID, _, let members) = entry.burst,
+               targetSet.contains(entry.photo.url) || members.contains(where: { targetSet.contains($0) }) {
+                ids.insert(burstID)
+            }
+        }
+        return ids
+    }
+
+    /// Toggles a single burst between collapsed and expanded in Grid.
+    public func toggleBurst(_ burstID: Int) {
+        burstExpansion.toggle(burstID)
+        normalizeSelectionForCollapsedBursts()
+    }
+
+    /// Expands the given burst IDs inline in Grid.
+    public func expandBursts(_ burstIDs: Set<Int>) {
+        guard !burstIDs.isEmpty else { return }
+        for id in burstIDs { burstExpansion.setExpanded(id) }
+    }
+
+    /// Switches all bursts between collapsed and expanded, returning the new default mode.
+    @discardableResult
+    public func toggleAllBursts() -> BurstExpansionState.DefaultMode {
+        let mode = burstExpansion.toggleAll(in: visibleBurstIDs)
+        normalizeSelectionForCollapsedBursts()
+        return mode
+    }
+
+    private func normalizeSelectionForCollapsedBursts() {
+        let entries = gridEntries
+        let shownPhotos = entries.map(\.photo)
+        selection.retain(shownPhotos)
+        if let currentURL, let entry = entries.first(where: { $0.contains(currentURL) }), entry.photo.url != currentURL {
+            self.currentURL = entry.photo.url
+        }
+    }
+
+    /// Moves the active photo across `gridEntries` (skipping hidden frames inside collapsed stacks).
+    @discardableResult
+    public func moveInGrid(_ step: Step) -> Bool {
+        let entries = gridEntries
+        guard !entries.isEmpty else { return false }
+        let from = currentGridIndex ?? 0
+        let to = switch step {
+        case .next: min(from + 1, entries.count - 1)
+        case .previous: max(from - 1, 0)
+        case .first: 0
+        case .last: entries.count - 1
+        }
+        let targetURL = entries[to].photo.url
+        guard targetURL != currentURL else { return false }
+        currentURL = targetURL
+        return true
+    }
+
+    /// Makes the Grid cell at `index` active.
+    @discardableResult
+    public func setCurrentInGrid(index: Int) -> Bool {
+        let entries = gridEntries
+        guard entries.indices.contains(index) else { return false }
+        let targetURL = entries[index].photo.url
+        guard targetURL != currentURL else { return false }
+        currentURL = targetURL
+        return true
+    }
+
+    /// Extends the Grid selection to `index` in `gridEntries`.
+    public func extendSelectionInGrid(toIndex index: Int) {
+        let shown = gridEntries.map(\.photo)
+        guard shown.indices.contains(index) else { return }
+        selection.extend(to: shown[index].url, from: currentURL, in: shown)
+        currentURL = shown[index].url
+    }
+
+    /// Handles a Grid click across `gridEntries` so range selection never selects hidden frames inside collapsed bursts.
+    public func clickInGrid(_ url: URL, mode: ClickMode) {
+        let shown = gridEntries.map(\.photo)
+        guard shown.contains(where: { $0.url == url }) else { return }
+        switch mode {
+        case .replace: selection.select(only: url)
+        case .toggle: selection.toggle(url)
+        case .range: selection.extend(to: url, from: currentURL, in: shown)
+        }
+        currentURL = url
+    }
+
+    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst in Grid, including collapsed stacks.
+    @discardableResult
+    public func moveBurstInGrid(direction: Int) -> Bool {
+        guard canCollapseBursts else { return false }
+        let entries = gridEntries
+        guard !entries.isEmpty else { return false }
+        let from = currentGridIndex ?? 0
+        let to = BurstGrouping.stepInGrid(entries: entries, current: from, direction: direction)
+        let targetURL = entries[to].photo.url
+        guard targetURL != currentURL else { return false }
+        currentURL = targetURL
+        return true
     }
 
     /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst run in `visible`.

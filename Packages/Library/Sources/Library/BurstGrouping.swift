@@ -78,6 +78,116 @@ public struct BurstMark: Sendable, Equatable {
     public var isConnected: Bool { connectsPrevious || connectsNext }
 }
 
+/// Explicit state machine for collapsed and expanded bursts in Grid.
+public struct BurstExpansionState: Sendable, Equatable {
+    public enum DefaultMode: String, Sendable, Equatable, Codable {
+        case expanded
+        case collapsed
+    }
+
+    public private(set) var defaultMode: DefaultMode
+    /// Burst IDs whose state differs from `defaultMode`.
+    public private(set) var overrides: Set<Int>
+
+    public init(defaultMode: DefaultMode = .expanded, overrides: Set<Int> = []) {
+        self.defaultMode = defaultMode
+        self.overrides = overrides
+    }
+
+    public func isCollapsed(_ burstID: Int) -> Bool {
+        switch defaultMode {
+        case .expanded: overrides.contains(burstID)
+        case .collapsed: !overrides.contains(burstID)
+        }
+    }
+
+    public func areAllCollapsed(in burstIDs: Set<Int>) -> Bool {
+        guard !burstIDs.isEmpty else { return defaultMode == .collapsed }
+        return burstIDs.allSatisfy { isCollapsed($0) }
+    }
+
+    public mutating func toggle(_ burstID: Int) {
+        if overrides.contains(burstID) {
+            overrides.remove(burstID)
+        } else {
+            overrides.insert(burstID)
+        }
+    }
+
+    public mutating func setExpanded(_ burstID: Int) {
+        switch defaultMode {
+        case .expanded: overrides.remove(burstID)
+        case .collapsed: overrides.insert(burstID)
+        }
+    }
+
+    public mutating func setCollapsed(_ burstID: Int) {
+        switch defaultMode {
+        case .expanded: overrides.insert(burstID)
+        case .collapsed: overrides.remove(burstID)
+        }
+    }
+
+    public mutating func setAll(_ mode: DefaultMode) {
+        defaultMode = mode
+        overrides.removeAll()
+    }
+
+    @discardableResult
+    public mutating func toggleAll(in burstIDs: Set<Int>) -> DefaultMode {
+        let next: DefaultMode = areAllCollapsed(in: burstIDs) ? .expanded : .collapsed
+        setAll(next)
+        return next
+    }
+
+    public mutating func resetOverrides() {
+        overrides.removeAll()
+    }
+}
+
+/// How a Grid cell participates in a multi-frame burst.
+public enum BurstCellState: Sendable, Equatable {
+    /// One stacked tile representing `count` frames (always at least 2) of `burstID`.
+    case collapsed(burstID: Int, count: Int, memberURLs: [URL])
+    /// One frame inside an expanded multi-frame burst run.
+    case expanded(burstID: Int, count: Int, isFirst: Bool, isLast: Bool)
+
+    public var burstID: Int {
+        switch self {
+        case .collapsed(let id, _, _), .expanded(let id, _, _, _): id
+        }
+    }
+
+    public var count: Int {
+        switch self {
+        case .collapsed(_, let count, _), .expanded(_, let count, _, _): count
+        }
+    }
+
+    public var isCollapsed: Bool {
+        if case .collapsed = self { true } else { false }
+    }
+}
+
+/// One cell shown in Grid after folding collapsed bursts into their cover photo.
+public struct BurstGridEntry: Sendable, Equatable {
+    public let photo: Photo
+    public let burst: BurstCellState?
+
+    public init(photo: Photo, burst: BurstCellState?) {
+        self.photo = photo
+        self.burst = burst
+    }
+
+    public func contains(_ url: URL) -> Bool {
+        if photo.url == url { return true }
+        if case .collapsed(_, _, let memberURLs) = burst {
+            return memberURLs.contains(url)
+        }
+        return false
+    }
+}
+
 /// One horizontal connecting band segment behind adjacent burst thumbnails, in collection-view document coordinates.
 public struct BurstBandSegment: Sendable, Equatable {
     public let rect: CGRect
@@ -175,6 +285,112 @@ public enum BurstGrouping {
             let nextSame = i + 1 < displayed.count && members[displayed[i + 1].url]?.burstID == member.burstID
             return BurstMark(burstID: member.burstID, connectsPrevious: prevSame, connectsNext: nextSame,
                              position: member.position, count: member.count)
+        }
+    }
+
+    /// Selects the cover photo for a collapsed burst run: highest star rating first (earliest on ties),
+    /// otherwise the first photo in the run.
+    public static func coverPhoto(in run: ArraySlice<Photo>) -> Photo {
+        var best = run[run.startIndex]
+        var bestStars = best.decision.stars
+        for photo in run.dropFirst() {
+            let stars = photo.decision.stars
+            if stars > bestStars {
+                best = photo
+                bestStars = stars
+            }
+        }
+        return best
+    }
+
+    /// Projects `displayed` photos into Grid cells, folding each collapsed multi-frame burst run into its cover photo.
+    /// Singletons and bursts narrowed to one visible frame remain plain cells with `burst == nil`.
+    public static func gridEntries(from displayed: [Photo], members: [URL: BurstMember],
+                                   expansion: BurstExpansionState) -> [BurstGridEntry] {
+        guard !displayed.isEmpty else { return [] }
+        guard !members.isEmpty else {
+            return displayed.map { BurstGridEntry(photo: $0, burst: nil) }
+        }
+        var entries: [BurstGridEntry] = []
+        entries.reserveCapacity(displayed.count)
+        var i = 0
+        while i < displayed.count {
+            guard let member = members[displayed[i].url] else {
+                entries.append(BurstGridEntry(photo: displayed[i], burst: nil))
+                i += 1
+                continue
+            }
+            let burstID = member.burstID
+            var end = i
+            while end + 1 < displayed.count, members[displayed[end + 1].url]?.burstID == burstID {
+                end += 1
+            }
+            let runCount = end - i + 1
+            if runCount == 1 {
+                entries.append(BurstGridEntry(photo: displayed[i], burst: nil))
+            } else if expansion.isCollapsed(burstID) {
+                let slice = displayed[i...end]
+                let cover = coverPhoto(in: slice)
+                entries.append(BurstGridEntry(photo: cover,
+                                              burst: .collapsed(burstID: burstID, count: runCount,
+                                                                memberURLs: slice.map(\.url))))
+            } else {
+                for j in i...end {
+                    entries.append(BurstGridEntry(photo: displayed[j],
+                                                  burst: .expanded(burstID: burstID, count: runCount,
+                                                                   isFirst: j == i, isLast: j == end)))
+                }
+            }
+            i = end + 1
+        }
+        return entries
+    }
+
+    /// Returns all visible frames belonging to the same burst as `url`, in `displayed` order,
+    /// or an empty array when `url` is not in a multi-frame visible burst.
+    public static func burstPhotos(for url: URL, in displayed: [Photo], members: [URL: BurstMember]) -> [Photo] {
+        guard let member = members[url] else { return [] }
+        let burstID = member.burstID
+        let matching = displayed.filter { members[$0.url]?.burstID == burstID }
+        return matching.count >= 2 ? matching : []
+    }
+
+    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst in `entries`,
+    /// supporting both collapsed single-tile bursts and expanded multi-tile bursts.
+    public static func stepInGrid(entries: [BurstGridEntry], current: Int, direction: Int) -> Int {
+        guard !entries.isEmpty, direction != 0 else { return current }
+        let clamped = min(max(current, 0), entries.count - 1)
+
+        func burstRun(containing index: Int) -> ClosedRange<Int>? {
+            guard let state = entries[index].burst else { return nil }
+            let id = state.burstID
+            var start = index
+            while start > 0, entries[start - 1].burst?.burstID == id { start -= 1 }
+            var end = index
+            while end + 1 < entries.count, entries[end + 1].burst?.burstID == id { end += 1 }
+            return start...end
+        }
+
+        if direction > 0 {
+            var cursor = (burstRun(containing: clamped)?.upperBound ?? clamped) + 1
+            while cursor < entries.count {
+                if let run = burstRun(containing: cursor) { return run.lowerBound }
+                cursor += 1
+            }
+            return clamped
+        } else {
+            var cursor: Int
+            if let currentRun = burstRun(containing: clamped) {
+                if currentRun.lowerBound < clamped { return currentRun.lowerBound }
+                cursor = currentRun.lowerBound - 1
+            } else {
+                cursor = clamped - 1
+            }
+            while cursor >= 0 {
+                if let run = burstRun(containing: cursor) { return run.lowerBound }
+                cursor -= 1
+            }
+            return clamped
         }
     }
 

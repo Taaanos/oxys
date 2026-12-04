@@ -81,9 +81,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     private var attached: AttachedView?
 
+    private var entries: [BurstGridEntry] = []
     private var photos: [Photo] = []
     private var burstMarks: [BurstMark?] = []
     private var indexByURL: [URL: Int] = [:]
+    /// Maps hidden member URLs of collapsed bursts to their collapsed Grid cell index.
+    private var indexByCollapsedMemberURL: [URL: Int] = [:]
     /// The positions of the pairs by the file whose pixels the cell shows (the JPEG of a RAW+JPEG pair, V-10);
     /// any other photo shows its own file, so `index(ofShown:)` falls back to `indexByURL`.
     private var indexByShownURL: [URL: Int] = [:]
@@ -133,7 +136,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         collection.onPinchToLoupe = { [weak self, weak collection] point in
             guard let self, let collection else { return }
             if let indexPath = collection.indexPathForItem(at: point) {
-                folder.setCurrent(index: indexPath.item)
+                folder.setCurrentInGrid(index: indexPath.item)
             }
             if folder.currentURL != nil { onOpen?() }
         }
@@ -153,7 +156,8 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         loader.batchHost = scroll
         loupe.fallbackHost = scroll
 
-        photos = folder.visible
+        entries = folder.gridEntries
+        photos = entries.map(\.photo)
         burstMarks = folder.burstMarks(for: photos)
         shownRevision = currentRevision
         reindex()
@@ -227,15 +231,15 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     func move(_ move: GridGeometry.Move) {
         guard !photos.isEmpty else { return }
-        let from = folder.currentIndex ?? 0
-        folder.setCurrent(index: geometry.moved(from: from, move, count: photos.count))
+        let from = folder.currentGridIndex ?? 0
+        folder.setCurrentInGrid(index: geometry.moved(from: from, move, count: photos.count))
     }
 
     /// `⇧`-arrow: moves the active photo like the plain arrow and selects the range to it (M-19).
     func extend(_ move: GridGeometry.Move) {
         guard !photos.isEmpty else { return }
-        let from = folder.currentIndex ?? 0
-        folder.extendSelection(toIndex: geometry.moved(from: from, move, count: photos.count))
+        let from = folder.currentGridIndex ?? 0
+        folder.extendSelectionInGrid(toIndex: geometry.moved(from: from, move, count: photos.count))
     }
 
     func resize(by delta: Int) {
@@ -269,6 +273,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             _ = folder.currentURL
             _ = folder.selection
             _ = folder.burstGap
+            _ = folder.burstExpansion
             _ = folder.filter
         } onChange: { [weak self] in
             // Runs before the change lands; look at the folder once it has.
@@ -279,11 +284,14 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private func folderChanged() {
         guard let attached else { return }
         defer { observe() }
-        let new = folder.visible
+        let newEntries = folder.gridEntries
+        let new = newEntries.map(\.photo)
         let old = photos
+        let entriesChanged = newEntries != entries
         let revision = currentRevision
         let sameList = new.count == old.count && ((revision != nil && revision == shownRevision) || zip(new, old).allSatisfy { $0.url == $1.url })
         shownRevision = revision
+        entries = newEntries
         photos = new
         let newMarks = folder.burstMarks(for: new)
         let marksChanged = newMarks != burstMarks
@@ -292,7 +300,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             // The photographer scrolled away from the active photo and the list came back in another order (the capture
             // times arriving during a scroll): the view stays where it is. Before, it jumped to the active photo's new
             // place in the middle of the flick.
-            let currentWasOnScreen = shownCurrent.flatMap { indexByURL[$0] }.map { wantedRange.contains($0) } ?? true
+            let currentWasOnScreen = shownCurrent.flatMap { gridIndex(for: $0) }.map { wantedRange.contains($0) } ?? true
             let keepsPlace = new.count == old.count && !currentWasOnScreen
             reindex()
             // The same number of photos in another order (the capture times arriving): the cells on screen stay and
@@ -308,7 +316,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         }
         let selection = folder.selection.urls
         if selection != shownSelection {
-            for url in selection.symmetricDifference(shownSelection) { if let i = indexByURL[url] { refresh(index: i) } }
+            for url in selection.symmetricDifference(shownSelection) { if let i = gridIndex(for: url) { refresh(index: i) } }
             announceSelection(selection.count)
             shownSelection = selection
         }
@@ -317,24 +325,26 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             decisionChanged = true
             refresh(index: i)
         }
-        if marksChanged { refreshAllVisible() }
+        if marksChanged || entriesChanged { refreshAllVisible() }
         if shownCurrent != folder.currentURL {
             let previous = shownCurrent
             shownCurrent = folder.currentURL
-            if let previous, let i = indexByURL[previous] { refresh(index: i) }
-            if let current = shownCurrent, let i = indexByURL[current] {
+            if let previous, let i = gridIndex(for: previous) { refresh(index: i) }
+            if let current = shownCurrent, let i = gridIndex(for: current) {
                 refresh(index: i)
-                announce(label(for: new[i]))
+                announce(label(for: entries[i]))
             }
             scrollToCurrent()
         }
-        if marksChanged || decisionChanged { updateBurstBands() }
+        if marksChanged || decisionChanged || entriesChanged { updateBurstBands() }
     }
 
-    /// `folder.listRevision` while the list shown is all of the photos in their own order, else nil (a filter or a sort
-    /// makes `visible` a different list, so only a comparison can tell).
+    /// `folder.listRevision` while the list shown is all of the photos in their own order, else nil (a filter, sort,
+    /// or collapsed burst makes the Grid list differ from raw `photos`, so a comparison is needed).
     private var currentRevision: Int? {
-        folder.filter.isNarrowing || !folder.filter.isDefaultSort ? nil : folder.listRevision
+        if folder.filter.isNarrowing || !folder.filter.isDefaultSort { return nil }
+        if folder.canCollapseBursts && (folder.burstExpansion.defaultMode == .collapsed || !folder.burstExpansion.overrides.isEmpty) { return nil }
+        return folder.listRevision
     }
 
     private func reindex() {
@@ -342,17 +352,24 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         // its own is left out of the second table.
         indexByURL = [:]
         indexByURL.reserveCapacity(photos.count)
+        indexByCollapsedMemberURL = [:]
         indexByShownURL = [:]
-        for (i, photo) in photos.enumerated() {
+        for (i, entry) in entries.enumerated() {
+            let photo = entry.photo
             indexByURL[photo.url] = i
+            if case .collapsed(_, _, let members) = entry.burst {
+                for url in members where url != photo.url { indexByCollapsedMemberURL[url] = i }
+            }
             if let companion = photo.companion { indexByShownURL[companion.url] = i }
         }
     }
 
+    private func gridIndex(for url: URL) -> Int? { indexByURL[url] ?? indexByCollapsedMemberURL[url] }
+
     private func index(ofShown url: URL) -> Int? { indexByShownURL[url] ?? indexByURL[url] }
 
     private func scrollToCurrent() {
-        guard let collectionView = attached?.collectionView, let index = folder.currentIndex else { return }
+        guard let collectionView = attached?.collectionView, let index = folder.currentGridIndex else { return }
         collectionView.layoutSubtreeIfNeeded()
         let g = geometry
         let rect = NSRect(x: 0, y: g.rowOrigin(of: index) - g.spacing, width: 1, height: g.itemSize + 2 * g.spacing)
@@ -417,13 +434,14 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     /// What a cell shows for the photo at `index`: its thumbnail (or one of the other size while that loads). The
     /// active photo's cell shows it through the glass lens, with its marks under the glass (D-13).
     fileprivate func presentation(at index: Int) -> GridCellView.Content {
-        let photo = photos[index]
+        let entry = entries[index]
+        let photo = entry.photo
         let primary = key(for: photo, edge: edge)
         let other = key(for: photo, edge: edge == 512 ? 1024 : 512)
         let shownKey = loader.image(for: primary) != nil ? primary : loader.image(for: other) != nil ? other : nil
         let plain = shownKey.flatMap { loader.image(for: $0) }
         let failed = loader.isFailed(primary)
-        let isCurrent = photo.url == folder.currentURL
+        let isCurrent = folder.currentURL.map { entry.contains($0) } ?? false
         let look = GlassCellLens.Look.bevel
         // A photo without a preview keeps "No preview" in the badge view, so its lens carries no marks.
         let lens = isCurrent ? glass.image(
@@ -434,10 +452,22 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair)
         return .init(url: photo.url, surface: surface, status: status,
                      isCurrent: isCurrent, isSelected: folder.selection.contains(photo.url),
-                     label: label(for: photo))
+                     label: label(for: entry), burst: entry.burst)
     }
 
-    private func label(for photo: Photo) -> String { photo.cellLabel(burst: folder.burstMember(for: photo.url)) }
+    private func label(for entry: BurstGridEntry) -> String {
+        let base = entry.photo.cellLabel(burst: folder.burstMember(for: entry.photo.url))
+        if case .collapsed(_, let count, _) = entry.burst {
+            return "\(base), collapsed burst of \(count) photos"
+        }
+        return base
+    }
+
+    fileprivate func toggleBurst(_ burstID: Int) {
+        let wasCollapsed = folder.burstExpansion.isCollapsed(burstID)
+        folder.toggleBurst(burstID)
+        announce(wasCollapsed ? "Expanded burst" : "Collapsed burst")
+    }
 
     func cachedThumbnail(for photo: Photo) -> CGImage? {
         loader.image(for: key(for: photo, edge: edge))
@@ -455,7 +485,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             onOpen?()
             return true
         case .click(let url, let mode):
-            folder.click(url, mode: mode)
+            folder.clickInGrid(url, mode: mode)
             return true
         case .activatePlain(let url):
             // A plain click makes the photo active and ends any selection, so a cull key cannot reach photos
@@ -550,22 +580,31 @@ final class GridCellView: NSView {
         let isCurrent: Bool
         let isSelected: Bool
         let label: String
+        var burst: BurstCellState? = nil
     }
 
     /// The tile behind a thumbnail, as a gray from 0 to 1.
     static let tileGray: Double = 0.2
     /// How much of the accent color a selected cell is tinted with.
     static let selectionTint: CGFloat = 0.28
+    /// Offset in points for the two stacked card edges behind a collapsed burst thumbnail.
+    private static let stackInset: CGFloat = 7
 
+    private let stackBackLayer = CALayer()
+    private let stackMidLayer = CALayer()
+    private let frontTileLayer = CALayer()
     private let imageLayer = CALayer()
     private let tintLayer = CALayer()
     private let checkLayer = CATextLayer()
     private let badges = GridBadgeView()
+    private let stackBadge = BurstStackBadgeView()
     private(set) var url: URL?
+    private var burstState: BurstCellState?
     private var pointerTracker = GridPointerTracker()
     private var isCellSelected = false
     private var onPointerAction: ((GridPointerTracker.Action, NSEvent, NSView) -> Bool)?
     private var onContextMenu: ((URL) -> NSMenu?)?
+    private var onToggleBurst: ((Int) -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -573,13 +612,35 @@ final class GridCellView: NSView {
         layer?.backgroundColor = NSColor(white: Self.tileGray, alpha: 1).cgColor
         layer?.cornerRadius = 3
         layer?.masksToBounds = true
+
+        stackBackLayer.backgroundColor = NSColor(white: 0.14, alpha: 1).cgColor
+        stackBackLayer.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        stackBackLayer.borderWidth = 0.5
+        stackBackLayer.cornerRadius = 3
+        stackBackLayer.isHidden = true
+        layer?.addSublayer(stackBackLayer)
+
+        stackMidLayer.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
+        stackMidLayer.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+        stackMidLayer.borderWidth = 0.5
+        stackMidLayer.cornerRadius = 3
+        stackMidLayer.isHidden = true
+        layer?.addSublayer(stackMidLayer)
+
+        frontTileLayer.backgroundColor = NSColor(white: Self.tileGray, alpha: 1).cgColor
+        frontTileLayer.cornerRadius = 3
+        frontTileLayer.masksToBounds = true
+        layer?.addSublayer(frontTileLayer)
+
         imageLayer.contentsGravity = .resizeAspect
         imageLayer.magnificationFilter = .trilinear
         imageLayer.minificationFilter = .trilinear
-        layer?.addSublayer(imageLayer)
+        frontTileLayer.addSublayer(imageLayer)
+
         tintLayer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(Self.selectionTint).cgColor
         tintLayer.isHidden = true
-        layer?.addSublayer(tintLayer)
+        frontTileLayer.addSublayer(tintLayer)
+
         // A checkmark as well as the tint, so selection never relies on color alone.
         checkLayer.string = "✓"
         checkLayer.fontSize = 13
@@ -589,23 +650,53 @@ final class GridCellView: NSView {
         checkLayer.cornerRadius = 9
         checkLayer.isHidden = true
         layer?.addSublayer(checkLayer)
+
         addSubview(badges)
+        stackBadge.isHidden = true
+        stackBadge.onPress = { [weak self] in
+            if let burstID = self?.burstState?.burstID { self?.onToggleBurst?(burstID) }
+        }
+        addSubview(stackBadge)
         setAccessibilityRole(.cell)
         setAccessibilityElement(true)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    private var frontCardFrame: NSRect {
+        guard burstState?.isCollapsed == true else { return bounds }
+        let inset = Self.stackInset
+        return NSRect(x: 0, y: 0, width: max(bounds.width - inset, 1), height: max(bounds.height - inset, 1))
+    }
+
     override func layout() {
         super.layout()
+        let front = frontCardFrame
+        let collapsed = burstState?.isCollapsed == true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageLayer.frame = bounds
-        tintLayer.frame = bounds
-        checkLayer.frame = NSRect(x: bounds.width - 24, y: bounds.height - 24, width: 18, height: 18)
+        if collapsed {
+            let inset = Self.stackInset
+            let mid = inset / 2
+            stackBackLayer.frame = NSRect(x: inset, y: inset, width: front.width, height: front.height)
+            stackMidLayer.frame = NSRect(x: mid, y: mid, width: front.width, height: front.height)
+        }
+        frontTileLayer.frame = front
+        imageLayer.frame = frontTileLayer.bounds
+        tintLayer.frame = frontTileLayer.bounds
+        let badgeVisible = !stackBadge.isHidden
+        let checkX = badgeVisible ? front.minX + 6 : front.maxX - 24
+        checkLayer.frame = NSRect(x: checkX, y: front.maxY - 24, width: 18, height: 18)
         checkLayer.contentsScale = window?.backingScaleFactor ?? 2
         CATransaction.commit()
-        badges.frame = NSRect(x: 0, y: GridBadgeView.lift, width: bounds.width, height: GridBadgeView.height)
+        badges.frame = NSRect(x: front.minX, y: front.minY + GridBadgeView.lift, width: front.width, height: GridBadgeView.height)
+        if badgeVisible {
+            let badgeSize = stackBadge.intrinsicContentSize
+            let pad: CGFloat = 5
+            stackBadge.frame = NSRect(x: front.maxX - badgeSize.width - pad,
+                                      y: front.maxY - badgeSize.height - pad,
+                                      width: badgeSize.width, height: badgeSize.height)
+        }
     }
 
     override func viewDidChangeBackingProperties() {
@@ -618,30 +709,53 @@ final class GridCellView: NSView {
             controller?.handlePointerAction(action, event: event, in: view) ?? false
         }, onContextMenu: { [weak controller] url in
             controller?.onContextMenu?(url)
+        }, onToggleBurst: { [weak controller] burstID in
+            controller?.toggleBurst(burstID)
         })
     }
 
     func configure(_ content: Content,
                    onPointerAction: @escaping (GridPointerTracker.Action, NSEvent, NSView) -> Bool,
-                   onContextMenu: ((URL) -> NSMenu?)? = nil) {
+                   onContextMenu: ((URL) -> NSMenu?)? = nil,
+                   onToggleBurst: ((Int) -> Void)? = nil) {
         if url != content.url { pointerTracker.cancel() }
         self.onPointerAction = onPointerAction
         self.onContextMenu = onContextMenu
+        self.onToggleBurst = onToggleBurst
         url = content.url
+        burstState = content.burst
         isCellSelected = content.isSelected
         let isGlass = content.surface.isGlass
+        let isCollapsed = content.burst?.isCollapsed == true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = content.surface.image
         imageLayer.contentsScale = window?.backingScaleFactor ?? 2
         // A reject is dimmed; on the lens the bitmap carries the dimming with the marks.
         imageLayer.opacity = content.status.isReject && !isGlass ? 0.35 : 1
-        layer?.backgroundColor = isGlass ? nil : NSColor(white: Self.tileGray, alpha: 1).cgColor
-        layer?.cornerRadius = content.surface.corner
+        layer?.backgroundColor = (isGlass || isCollapsed) ? nil : NSColor(white: Self.tileGray, alpha: 1).cgColor
+        layer?.cornerRadius = isCollapsed ? 0 : content.surface.corner
+        stackBackLayer.isHidden = !isCollapsed
+        stackMidLayer.isHidden = !isCollapsed
+        frontTileLayer.backgroundColor = isGlass ? nil : NSColor(white: Self.tileGray, alpha: 1).cgColor
+        frontTileLayer.cornerRadius = content.surface.corner
+        frontTileLayer.borderColor = isCollapsed ? NSColor.white.withAlphaComponent(0.3).cgColor : nil
+        frontTileLayer.borderWidth = isCollapsed && !isGlass ? 0.5 : 0
         // On the lens the tint is in the bitmap, under the glass.
         tintLayer.isHidden = !content.isSelected || isGlass
         checkLayer.isHidden = !content.isSelected
         CATransaction.commit()
+        switch content.burst {
+        case .collapsed(_, let count, _):
+            stackBadge.isHidden = false
+            stackBadge.configure(count: count, collapsed: true)
+        case .expanded(_, let count, true, _):
+            stackBadge.isHidden = false
+            stackBadge.configure(count: count, collapsed: false)
+        default:
+            stackBadge.isHidden = true
+        }
+        needsLayout = true
         switch content.status {
         case .failed:
             badges.isHidden = false
@@ -917,5 +1031,102 @@ private final class GridScroller: NSObject {
             scrollView.reflectScrolledClipView(clip)
         }
         last = link.timestamp
+    }
+}
+
+/// Interactive top-right count pill on burst cells: clicking expands a collapsed stack or collapses an expanded burst.
+@MainActor
+private final class BurstStackBadgeView: NSView {
+    private static let pillHeight: CGFloat = 17
+    private static let horizontalPadding: CGFloat = 5
+    private static let iconGap: CGFloat = 3
+
+    private var count = 0
+    private var collapsed = true
+    private var hovered = false
+    private var trackingArea: NSTrackingArea?
+    var onPress: (() -> Void)?
+
+    override var isFlipped: Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+        let label = attributedCount
+        let textW = ceil(label.size().width)
+        let iconW: CGFloat = 11
+        return NSSize(width: Self.horizontalPadding * 2 + iconW + Self.iconGap + textW, height: Self.pillHeight)
+    }
+
+    func configure(count: Int, collapsed: Bool) {
+        guard count != self.count || collapsed != self.collapsed else { return }
+        self.count = count
+        self.collapsed = collapsed
+        toolTip = collapsed ? "Expand burst (\(count) photos)" : "Collapse burst (\(count) photos)"
+        setAccessibilityRole(.button)
+        setAccessibilityElement(true)
+        setAccessibilityLabel(collapsed ? "Expand burst of \(count) photos" : "Collapse burst of \(count) photos")
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onPress?()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPress?()
+        return true
+    }
+
+    private var attributedCount: NSAttributedString {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        let color = NSColor.white.withAlphaComponent(hovered ? 0.95 : 0.85)
+        return NSAttributedString(string: "\(count)", attributes: [.font: font, .foregroundColor: color])
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                                 xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+        NSColor.black.withAlphaComponent(hovered ? 0.65 : 0.5).setFill()
+        shape.fill()
+        NSColor.white.withAlphaComponent(hovered ? 0.35 : 0.2).setStroke()
+        shape.lineWidth = 0.5
+        shape.stroke()
+
+        let symbolName = collapsed ? "square.stack.fill" : "square.stack"
+        let config = NSImage.SymbolConfiguration(pointSize: 8.5, weight: .medium)
+            .applying(.init(paletteColors: [NSColor.white.withAlphaComponent(hovered ? 0.95 : 0.82)]))
+        let iconSize: CGFloat = 10
+        if let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) {
+            let iconRect = NSRect(x: Self.horizontalPadding, y: (bounds.height - iconSize) / 2,
+                                  width: iconSize, height: iconSize)
+            symbol.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1.0,
+                        respectFlipped: true, hints: nil)
+        }
+
+        let label = attributedCount
+        let textSize = label.size()
+        let textX = Self.horizontalPadding + iconSize + Self.iconGap
+        let textY = (bounds.height - textSize.height) / 2
+        label.draw(at: NSPoint(x: textX, y: textY))
     }
 }
