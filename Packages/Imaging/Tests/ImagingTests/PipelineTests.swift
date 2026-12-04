@@ -236,6 +236,34 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
     #expect(cache.thumbnail(path: "/p/a.arw", size: 123, modified: date, longEdge: 128) == nil)
 }
 
+@Test func diskCachePreservesAlphaInPNGThumbnails() throws {
+    let dir = tempDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = DiskThumbnailCache(directory: dir.appendingPathComponent("t"))
+    let date = Date(timeIntervalSince1970: 2_000)
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let ctx = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.clear(CGRect(x: 0, y: 0, width: 16, height: 16))
+    ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.8, blue: 0.4, alpha: 0.5))
+    ctx.fill(CGRect(x: 8, y: 0, width: 8, height: 16))
+    let alphaImg = ctx.makeImage()!
+
+    cache.store(alphaImg, orientation: .left, path: "/p/a.jxl", size: 456, modified: date, longEdge: 16)
+    #expect(cache.contains(path: "/p/a.jxl", size: 456, modified: date, longEdge: 16))
+    let hit = try #require(cache.thumbnail(path: "/p/a.jxl", size: 456, modified: date, longEdge: 16))
+    #expect(hit.orientation == .left)
+    #expect(hit.image.hasAlphaChannel)
+    let data = try #require(hit.image.dataProvider?.data as Data?)
+    let bpr = hit.image.bytesPerRow
+    // Alpha byte (last in RGBA) is 0 on left half and ~128 on right half.
+    #expect(data[3] == 0)
+    #expect(abs(Int(data[12 * 4 + 3]) - 128) <= 4)
+    #expect(data[bpr + 3] == 0)
+    #expect(cache.clear() > 0)
+    #expect(!cache.contains(path: "/p/a.jxl", size: 456, modified: date, longEdge: 16))
+}
+
 @Test func diskCacheTrimsLeastRecentlyUsedFirst() throws {
     let dir = tempDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }

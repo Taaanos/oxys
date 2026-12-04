@@ -74,7 +74,7 @@ extension PhotoFormat {
     /// TIFF is counted too: it costs one gate check and the plugin's cache is the thing we protect.
     var readsThroughRawCamera: Bool {
         switch self {
-        case .jpeg, .heic: false
+        case .jpeg, .heic, .jxl: false
         default: true
         }
     }

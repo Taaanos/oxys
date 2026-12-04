@@ -2,11 +2,11 @@ import Foundation
 
 public enum PhotoFormat: String, Sendable, CaseIterable {
     case arw, cr2, cr3, nef, raf, dng, orf, rw2, pef
-    case jpeg, heic, tiff
+    case jpeg, heic, tiff, jxl
 
     public var isRaw: Bool {
         switch self {
-        case .jpeg, .heic, .tiff: false
+        case .jpeg, .heic, .tiff, .jxl: false
         default: true
         }
     }

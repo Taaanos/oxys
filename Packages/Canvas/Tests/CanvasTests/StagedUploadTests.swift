@@ -79,3 +79,26 @@ private func pixel(_ image: CGImage, x: Int, y: Int) -> [UInt8] {
                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
     #expect(try await gpu.prepare(huge, orientation: .up) { _ in 0 } == nil)
 }
+
+@Test func uploadPreservesTransparentAndSemiTransparentPixels() async throws {
+    let gpu = try #require(LoupeGPU.shared)
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let ctx = CGContext(data: nil, width: 32, height: 16, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.clear(CGRect(x: 0, y: 0, width: 32, height: 16))
+    ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 0.5))
+    ctx.fill(CGRect(x: 16, y: 0, width: 16, height: 16))
+    let img = ctx.makeImage()!
+
+    let plain = try #require(gpu.prepare(img, orientation: .up))
+    let staged = try #require(try await gpu.prepare(img, orientation: .up) { _ in 0 }).image
+    for prepared in [plain, staged] {
+        var left = [UInt8](repeating: 0xFF, count: 4)
+        var right = [UInt8](repeating: 0, count: 4)
+        prepared.texture.getBytes(&left, bytesPerRow: 4, from: MTLRegionMake2D(4, 4, 1, 1), mipmapLevel: 0)
+        prepared.texture.getBytes(&right, bytesPerRow: 4, from: MTLRegionMake2D(24, 4, 1, 1), mipmapLevel: 0)
+        #expect(left == [0, 0, 0, 0])
+        #expect(abs(Int(right[3]) - 128) <= 4)
+        #expect(right[0] > 100 && right[2] < 10)
+    }
+}

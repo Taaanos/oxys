@@ -11,6 +11,8 @@ public enum PreviewError: Error, Equatable, Sendable {
     case noPreview
     /// The bytes are there but ImageIO could not decode them: a truncated or corrupt file.
     case corrupt
+    /// A recognized file format variant Oxys intentionally rejects (for example, animated or multi-frame JXL).
+    case unsupported(String)
     /// The image would need more than `PreviewSource.maxDecodedPixels` pixels in memory (B-8): a header that claims
     /// 65,535 x 65,535 pixels, for example, would need about 17 GB. The value is the size in megapixels.
     case tooLarge(megapixels: Int)
@@ -22,6 +24,7 @@ extension PreviewError: LocalizedError {
         case .unreadable(let reason): "Can’t read this file: \(reason)"
         case .noPreview: "This file has no embedded preview."
         case .corrupt: "This file is damaged or incomplete."
+        case .unsupported(let reason): reason
         case .tooLarge(let megapixels): "Preview too large to show (\(megapixels) megapixels)."
         }
     }
@@ -60,10 +63,10 @@ public struct PreviewSource: Sendable {
     }
 
     /// The container backing this file: a RAW always carries non-empty located previews and its largest preview;
-    /// an original file is decoded directly (and may optionally have located previews).
+    /// an original file is decoded directly (and may optionally have located previews or a parsed JXL header).
     public enum Backing: Sendable {
         case raw(LocatedPreviews, largest: EmbeddedJPEG)
-        case original(LocatedPreviews?)
+        case original(LocatedPreviews?, jxl: JXLHeader?)
     }
 
     public let url: URL
@@ -80,7 +83,7 @@ public struct PreviewSource: Sendable {
     public var located: LocatedPreviews? {
         switch backing {
         case .raw(let located, _): located
-        case .original(let located): located
+        case .original(let located, _): located
         }
     }
 
@@ -128,14 +131,26 @@ public struct PreviewSource: Sendable {
             guard let located, let largest = located.largest else { throw .noPreview }
             return PreviewSource(url: url, backing: .raw(located, largest: largest), data: data)
         }
-        return PreviewSource(url: url, backing: .original(located), data: data)
+        let jxl: JXLHeader?
+        switch JXLHeader.inspect(data) {
+        case .notJXL:
+            jxl = nil
+        case .corrupt:
+            throw .corrupt
+        case .valid(let header):
+            if header.hasAnimation {
+                throw .unsupported("Animated JXL files are not supported.")
+            }
+            jxl = header
+        }
+        return PreviewSource(url: url, backing: .original(located, jxl: jxl), data: data)
     }
 
     /// The embedded JPEG Loupe shows (RAW only; originals show themselves).
     public var loupePreview: EmbeddedJPEG? {
         switch backing {
         case .raw(_, let largest): largest
-        case .original(let located): located?.largest
+        case .original(let located, _): located?.largest
         }
     }
 
@@ -150,7 +165,8 @@ public struct PreviewSource: Sendable {
         switch backing {
         case .raw(_, let largest):
             return largest.longEdge
-        case .original:
+        case .original(_, let jxl):
+            if let jxl { return max(jxl.width, jxl.height) }
             guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
                   let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int
@@ -180,8 +196,8 @@ public struct PreviewSource: Sendable {
         switch backing {
         case .raw(let located, let preview):
             decoded = try decodeEmbedded(preview, info: located.info, maxPixelSize: nil, deferred: false, subsample: factor)
-        case .original:
-            decoded = try decodeOriginal(gridEdge: nil, maxPixelSize: nil, deferred: false, subsample: factor)
+        case .original(_, let jxl):
+            decoded = try decodeOriginal(gridEdge: nil, maxPixelSize: nil, deferred: false, subsample: factor, jxl: jxl)
         }
         // A file that cannot be subsampled comes back at full size.
         let expected = (max(decoded.sourceWidth, decoded.sourceHeight) + factor - 1) / factor
@@ -200,7 +216,7 @@ public struct PreviewSource: Sendable {
     public func decodeGrid(longEdge: Int, sourceAtLeast: Int) throws(PreviewError) -> DecodedPreview {
         switch backing {
         case .raw: try decode(wanting: sourceAtLeast, maxPixelSize: longEdge)
-        case .original: try decodeOriginal(gridEdge: nil, maxPixelSize: longEdge, deferred: false)
+        case .original(_, let jxl): try decodeOriginal(gridEdge: nil, maxPixelSize: longEdge, deferred: false, jxl: jxl)
         }
     }
 
@@ -211,8 +227,8 @@ public struct PreviewSource: Sendable {
         case .raw(let located, let largest):
             let preview = gridEdge.flatMap(located.smallestAdequate) ?? largest
             return try decodeEmbedded(preview, info: located.info, maxPixelSize: maxPixelSize, deferred: deferred)
-        case .original:
-            return try decodeOriginal(gridEdge: gridEdge, maxPixelSize: maxPixelSize, deferred: deferred)
+        case .original(_, let jxl):
+            return try decodeOriginal(gridEdge: gridEdge, maxPixelSize: maxPixelSize, deferred: deferred, jxl: jxl)
         }
     }
 
@@ -248,29 +264,41 @@ public struct PreviewSource: Sendable {
     // MARK: Originals
 
     private func decodeOriginal(gridEdge: Int?, maxPixelSize: Int?, deferred: Bool,
-                                subsample: Int? = nil) throws(PreviewError) -> DecodedPreview {
-        // A JPEG states its size in its own header: check that before ImageIO sees the file. Other formats are checked
-        // with the size ImageIO reports, and count by their source size (their decoders read the whole image).
-        let jpegHeader = JPEGHeader.parse(ByteReader(data: data), at: 0)
+                                subsample: Int? = nil, jxl: JXLHeader? = nil) throws(PreviewError) -> DecodedPreview {
+        // A JPEG states its size in its own header: check that before ImageIO sees the file. JXL is checked from its
+        // codestream header too. Other formats are checked with the size ImageIO reports.
+        let jpegHeader = jxl == nil ? JPEGHeader.parse(ByteReader(data: data), at: 0) : nil
         if let jpegHeader {
             try Self.checkSize(width: jpegHeader.width, height: jpegHeader.height, maxPixelSize: maxPixelSize, subsample: subsample)
+        } else if let jxl {
+            try Self.checkSize(width: jxl.width, height: jxl.height, maxPixelSize: maxPixelSize, subsample: subsample, inputLimited: true)
         }
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) > 0,
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { throw .corrupt }
+        let frameCount = CGImageSourceGetCount(source)
+        guard frameCount > 0 else { throw .corrupt }
+        if jxl != nil && frameCount > 1 {
+            throw .unsupported("Multi-frame JXL files are not supported.")
+        }
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int
         else { throw .corrupt }
-        if jpegHeader == nil {
+        if jpegHeader == nil && jxl == nil {
             try Self.checkSize(width: width, height: height, maxPixelSize: maxPixelSize, subsample: subsample, inputLimited: true)
         }
         let raw = props[kCGImagePropertyOrientation] as? UInt32
         let orientation = raw.flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up
+        // Do not defer JXL decodes: ImageIO reports statusComplete on truncated codestreams and only fails when
+        // pixels are materialized.
+        let deferringEdge = (deferred && jxl == nil) ? max(width, height) : nil
         guard let decoded = Self.thumbnail(of: source, maxPixelSize: maxPixelSize.map { min($0, max(width, height)) },
                                            fromEmbeddedThumbnail: gridEdge != nil,
-                                           deferringBelow: deferred ? max(width, height) : nil, subsample: subsample)
+                                           deferringBelow: deferringEdge, subsample: subsample)
         else { throw .corrupt }
-        // A JPEG with no ICC profile is sRGB, or Adobe RGB when its Exif says so. HEIC and TIFF carry their own.
+        if jxl != nil && decoded.dataProvider?.data == nil {
+            throw .corrupt
+        }
+        // A JPEG with no ICC profile is sRGB, or Adobe RGB when its Exif says so. HEIC, TIFF, and JXL carry their own.
         var image = decoded
         if let header = jpegHeader, !header.hasICCProfile {
             let space = Self.colorSpace(hasICC: false, interop: header.exifInteropIndex)

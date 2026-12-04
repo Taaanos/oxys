@@ -45,13 +45,16 @@ struct TempFolder {
 @Suite struct FolderScannerTests {
     @Test func listsSupportedFormatsInAnyCase() throws {
         let folder = try TempFolder(); defer { folder.remove() }
-        for name in ["a.ARW", "b.cr2", "c.Cr3", "d.NEF", "e.raf", "f.DNG", "g.orf", "h.rw2", "i.pef", "j.jpg", "k.JPEG", "l.heic", "m.TIF", "n.tiff"] {
+        for name in ["a.ARW", "b.cr2", "c.Cr3", "d.NEF", "e.raf", "f.DNG", "g.orf", "h.rw2", "i.pef", "j.jpg", "k.JPEG", "l.heic", "m.TIF", "n.tiff", "o.jxl", "p.JXL"] {
             try folder.add(name)
         }
         let result = try FolderScanner.scan(folder.url)
-        #expect(result.photos.count == 14)
+        #expect(result.photos.count == 16)
         #expect(result.photos.first { $0.name == "k.JPEG" }?.format == .jpeg)
         #expect(result.photos.first { $0.name == "c.Cr3" }?.format == .cr3)
+        let jxl = try #require(result.photos.first { $0.name == "p.JXL" })
+        #expect(jxl.format == .jxl)
+        #expect(!jxl.format.isRaw)
     }
 
     @Test func skipsHiddenAppleDoubleSidecarsAndUnsupported() throws {

@@ -99,7 +99,7 @@ import Testing
     }
 
     @Test func onlyFormatsReadByRawCameraAreGated() {
-        let ungated: [PhotoFormat] = [.jpeg, .heic]
+        let ungated: [PhotoFormat] = [.jpeg, .heic, .jxl]
         let gated: [PhotoFormat] = [.arw, .cr2, .cr3, .nef, .raf, .dng, .orf, .rw2, .pef, .tiff]
         #expect(Set(ungated + gated) == Set(PhotoFormat.allCases))
         for format in ungated {

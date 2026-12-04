@@ -114,17 +114,17 @@ nonisolated enum FrameLoader {
             let decoded = try source.decodeLoupe(maxPixelSize: 8192, deferred: true)
             try Task.checkCancellation()
             guard let gpu = LoupeGPU.shared else { throw PreviewError.corrupt }
-            let thumbnailFile = thumbnails.fileURL(path: key.url.path, size: key.fileSize, modified: key.modified,
-                                                   longEdge: thumbnailEdge)
-            let needsThumbnail = !FileManager.default.fileExists(atPath: thumbnailFile.path)
+            let needsThumbnail = !thumbnails.contains(path: key.url.path, size: key.fileSize, modified: key.modified,
+                                                      longEdge: thumbnailEdge)
+            let hasAlpha = decoded.image.hasAlphaChannel
             let uploaded = try await gpu.prepare(decoded.image, orientation: decoded.orientation) { pixels in
                 (histogram: Perf.measure(.histogram) { Histogram.compute(pixels.image, source: .preview) },
-                 thumbnail: needsThumbnail ? pixels.image.downscaled(longEdge: thumbnailEdge) : nil)
+                 thumbnail: needsThumbnail ? pixels.image.downscaled(longEdge: thumbnailEdge, preserveAlpha: hasAlpha) : nil)
             }
             guard let (prepared, extras) = uploaded else { throw PreviewError.corrupt }
             let size = decoded.sourceDisplaySize
             if let thumbnail = extras.thumbnail {
-                storeThumbnail(thumbnail, orientation: decoded.orientation, key: key, into: thumbnails)
+                storeThumbnail(thumbnail, orientation: decoded.orientation, key: key, preserveAlpha: hasAlpha, into: thumbnails)
             }
             return LoadedFrame(frame: LoupeFrame(image: prepared, width: size.width, height: size.height,
                                                  histogram: extras.histogram),
@@ -156,16 +156,16 @@ nonisolated enum FrameLoader {
         try Task.checkCancellation()
         guard let gpu = LoupeGPU.shared else { throw PreviewError.corrupt }
         let wantsHistogram = request.histogram
-        let thumbnailFile = thumbnails.fileURL(path: key.url.path, size: key.fileSize, modified: key.modified,
-                                               longEdge: thumbnailEdge)
-        let needsThumbnail = !FileManager.default.fileExists(atPath: thumbnailFile.path)
+        let needsThumbnail = !thumbnails.contains(path: key.url.path, size: key.fileSize, modified: key.modified,
+                                                  longEdge: thumbnailEdge)
+        let hasAlpha = decoded.image.hasAlphaChannel
         let uploaded = try await gpu.prepare(decoded.image, orientation: decoded.orientation, mipmapped: false) { pixels in
             (histogram: wantsHistogram ? Perf.measure(.histogram) { Histogram.compute(pixels.image, source: .preview) } : nil,
-             thumbnail: needsThumbnail ? pixels.image.downscaled(longEdge: thumbnailEdge) : nil)
+             thumbnail: needsThumbnail ? pixels.image.downscaled(longEdge: thumbnailEdge, preserveAlpha: hasAlpha) : nil)
         }
         guard let (prepared, extras) = uploaded else { throw PreviewError.corrupt }
         if let thumbnail = extras.thumbnail {
-            storeThumbnail(thumbnail, orientation: decoded.orientation, key: key, into: thumbnails)
+            storeThumbnail(thumbnail, orientation: decoded.orientation, key: key, preserveAlpha: hasAlpha, into: thumbnails)
         }
         let size = decoded.sourceDisplaySize
         return LoupeFrame(image: prepared, width: size.width, height: size.height, histogram: extras.histogram, kind: .screenSize)
@@ -173,10 +173,10 @@ nonisolated enum FrameLoader {
 
     /// Writes the 512 px thumbnail once per file version, off the critical path.
     private static func storeThumbnail(_ image: CGImage, orientation: CGImagePropertyOrientation, key: FrameKey,
-                                       into cache: DiskThumbnailCache) {
+                                       preserveAlpha: Bool, into cache: DiskThumbnailCache) {
         Task.detached(priority: .background) {
             cache.store(image, orientation: orientation, path: key.url.path, size: key.fileSize,
-                        modified: key.modified, longEdge: thumbnailEdge)
+                        modified: key.modified, longEdge: thumbnailEdge, preserveAlpha: preserveAlpha)
         }
     }
 

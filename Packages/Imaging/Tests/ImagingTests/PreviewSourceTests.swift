@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 import Testing
@@ -302,4 +303,101 @@ private func makeJPEGClaiming(width: Int, height: Int) -> Data {
     let source = try PreviewSource.open(url, isRaw: true)
     #expect(throws: PreviewError.tooLarge(megapixels: 900)) { try source.decodeLoupe() }
     #expect(PreviewError.tooLarge(megapixels: 900).errorDescription == "Preview too large to show (900 megapixels).")
+}
+
+// MARK: - B-22: JPEG XL
+
+private enum JXLTestFixtures {
+    static let lossyBare = Data(base64Encoded: "/wrLQEJxIQATiAIAvAC1n+AljM32wiAhAC6Id9LFePEawJoiA3LiUfETAx5wGBRmZmQDCBG9xRkuva0kAQ==")!
+    static let losslessContainer = Data(base64Encoded: "AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAATanhscAAAAAD/CgfBguJCAAAARmJyb2JFeGlmG0cAAARKdvfbYMBRHEUygogSfZ0cH9T+nQ5U1tIsT9kkFILvQTvD6W/0H+UoWESnBV/FcnzMde7bAAAAADJqeGxwgAAAAQgAEACAAEsYixUA1Igx7m6Me4AhgLkOgCI2CiAQzy8EG/My2zL+")!
+    static let orient6 = Data(base64Encoded: "AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAAUanhscAAAAAD/CgctkFBcEgAAAEticm9iRXhpZhtTAAAEqnZ7f00TBxQFUSRPEFGi75TTwALkQJMWXG7nw8YYeKrVU7SZnN9BaOJ90eE/WgzbHFwyIFbkltkFAAAAADxqeGxwgAAAAQATiAIApAC1n+AljM32wiAhAC6IkVJkZGSDWM+zAIKh9ATA/QwUJmcpbECA0bKSBA==")!
+    static let alphaLossless = Data(base64Encoded: "AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAATanhscAAAAAD/CsXAguJCAAAAR2Jyb2JFeGlmG0cAAAQ+f/dvGwywF8WRjyCiRE8nxwe1f6cDlbU0y1M2CYXge9DOcPsb/Uc5CjbRacFXsRwfc5z7FgAAAAA3anhscIAAAAEIABAAlABLGJOOhYMJAIGM4+UCMgBM7/coULHKzj8ZZlY2wS81S/EIOIoA")!
+    static let displayP3 = Data(base64Encoded: "AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAAUanhscAAAAAD/CsVAQiY3AgAAAD5icm9iRXhpZhs7AAAEYnlfBQF2URx5BCOaaOCQ40AtvVBLs8BDtjcCClB3mX0g/+FGqjLR0zd9liUAAAAAOWp4bHCAAAABABOIAgCYALWf4CWMzfbCICHhDK0zXB+25rMFgAcNAH0QADKcbQvIlZrVShIA")!
+    static let animBare = Data(base64Encoded: "/wpDBANIKC4JABOQTFAAdAC1n+AljM32wiAh4Qxxt+dCNQ9Y4jhg+YChKKCSBAATkCwKAHgAtZ/gJYzN9sIgIeEIcTf3lJpngB3KQUcNGIoCKkkA")!
+    static let animContainer = Data(base64Encoded: "AAAADEpYTCANCocKAAAAFGZ0eXBqeGwgAAAAAGp4bCAAAAAVanhscAAAAAD/CkMEA0goLgkAAABGYnJvYkV4aWYbRwAABGp49xWE8QBHHsGIJvo6OT6o/TsdqLTAMstTNgmF4HvQ7HJ7G/1HOQoO0WnBV7EcH2+cewEAAAAAMWp4bHAAAAABABOQTFAAdAC1n+AljM32wiAh4Qxxt+dCNQ9Y4jhg+YChKKCSBAAAADJqeGxwgAAAAgATkCwKAHgAtZ/gJYzN9sIgIeEIcTf3lJpngB3KQUcNGIoCKkkA")!
+}
+
+@Test func jxlLossyAndLosslessDecodeForGridAndLoupeAndKeepSourceUnchanged() throws {
+    for (name, bytes, expectedW, expectedH) in [
+        ("lossy.jxl", JXLTestFixtures.lossyBare, 64, 48),
+        ("lossless.jxl", JXLTestFixtures.losslessContainer, 48, 32),
+    ] {
+        let url = try write(bytes, named: name)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let beforeHash = SHA256.hash(data: try Data(contentsOf: url))
+        let beforeAttrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        let beforeMod = beforeAttrs[.modificationDate] as? Date
+
+        let source = try PreviewSource.open(url, isRaw: false)
+        #expect(source.kind == .original)
+        #expect(source.loupeLongEdge == max(expectedW, expectedH))
+
+        let grid = try source.decodeGrid(longEdge: 32)
+        #expect(max(grid.image.width, grid.image.height) == 32)
+        #expect(grid.orientation == .up)
+
+        let loupe = try source.decodeLoupe(maxPixelSize: 8192, deferred: true)
+        #expect(loupe.image.width == expectedW && loupe.image.height == expectedH)
+        #expect(loupe.sourceWidth == expectedW && loupe.sourceHeight == expectedH)
+
+        let afterHash = SHA256.hash(data: try Data(contentsOf: url))
+        let afterMod = (try FileManager.default.attributesOfItem(atPath: url.path))[.modificationDate] as? Date
+        #expect(beforeHash == afterHash)
+        #expect(beforeMod == afterMod)
+    }
+}
+
+@Test func jxlAppliesOrientationAndColorProfileAndPreservesAlpha() throws {
+    let orientURL = try write(JXLTestFixtures.orient6, named: "orient6.jxl")
+    defer { try? FileManager.default.removeItem(at: orientURL) }
+    let orientSource = try PreviewSource.open(orientURL, isRaw: false)
+    let orientLoupe = try orientSource.decodeLoupe()
+    #expect(orientLoupe.orientation == .right)
+    #expect(orientLoupe.displaySize == (32, 48))
+
+    let p3URL = try write(JXLTestFixtures.displayP3, named: "p3.jxl")
+    defer { try? FileManager.default.removeItem(at: p3URL) }
+    let p3Loupe = try PreviewSource.open(p3URL, isRaw: false).decodeLoupe()
+    #expect(p3Loupe.image.colorSpace?.name == CGColorSpace.displayP3 as CFString)
+
+    let alphaURL = try write(JXLTestFixtures.alphaLossless, named: "alpha.jxl")
+    defer { try? FileManager.default.removeItem(at: alphaURL) }
+    let alphaSource = try PreviewSource.open(alphaURL, isRaw: false)
+    let alphaLoupe = try alphaSource.decodeLoupe()
+    #expect(alphaLoupe.image.hasAlphaChannel)
+    let alphaGrid = try alphaSource.decodeGrid(longEdge: 32)
+    #expect(alphaGrid.image.hasAlphaChannel)
+    let ready = try #require(alphaGrid.image.displayReady(alphaGrid.orientation))
+    #expect(ready.hasAlphaChannel)
+}
+
+@Test func jxlRejectsAnimatedAndCorruptFilesWithoutCrashing() throws {
+    for (name, bytes) in [("anim-bare.jxl", JXLTestFixtures.animBare),
+                          ("anim-container.jxl", JXLTestFixtures.animContainer)] {
+        let url = try write(bytes, named: name)
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            _ = try PreviewSource.open(url, isRaw: false)
+            Issue.record("Expected PreviewError.unsupported for \(name)")
+        } catch PreviewError.unsupported {
+        }
+    }
+
+    // Truncated container fails at open; garbage fails at decode.
+    let truncContainer = try write(JXLTestFixtures.losslessContainer.prefix(48), named: "trunc-container.jxl")
+    defer { try? FileManager.default.removeItem(at: truncContainer) }
+    #expect(throws: PreviewError.corrupt) { try PreviewSource.open(truncContainer, isRaw: false) }
+
+    let garbage = try write(Data("not a jpeg xl image at all".utf8), named: "garbage.jxl")
+    defer { try? FileManager.default.removeItem(at: garbage) }
+    let garbageSource = try PreviewSource.open(garbage, isRaw: false)
+    #expect(throws: PreviewError.corrupt) { try garbageSource.decodeLoupe() }
+    #expect(throws: PreviewError.corrupt) { try garbageSource.decodeGrid(longEdge: 160) }
+
+    // Truncated bare codestream fails at decode instead of returning a blank frame.
+    let truncBare = try write(JXLTestFixtures.lossyBare.prefix(16), named: "trunc-bare.jxl")
+    defer { try? FileManager.default.removeItem(at: truncBare) }
+    let truncBareSource = try PreviewSource.open(truncBare, isRaw: false)
+    #expect(throws: PreviewError.corrupt) { try truncBareSource.decodeLoupe(maxPixelSize: 8192, deferred: true) }
+    #expect(throws: PreviewError.corrupt) { try truncBareSource.decodeGrid(longEdge: 32) }
 }

@@ -51,6 +51,11 @@ public final class DiskThumbnailCache: Sendable {
         return directory.appendingPathComponent(name + ".jpg")
     }
 
+    /// True when a thumbnail file exists on disk.
+    public func contains(path: String, size: Int, modified: Date, longEdge: Int, variant: String = "") -> Bool {
+        FileManager.default.fileExists(atPath: fileURL(path: path, size: size, modified: modified, longEdge: longEdge, variant: variant).path)
+    }
+
     /// The cached thumbnail, or nil on a miss. A hit counts as a use for eviction.
     public func thumbnail(path: String, size: Int, modified: Date, longEdge: Int, variant: String = "") -> Thumbnail? {
         let file = fileURL(path: path, size: size, modified: modified, longEdge: longEdge, variant: variant)
@@ -68,17 +73,20 @@ public final class DiskThumbnailCache: Sendable {
         if first { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path) }
     }
 
-    /// Stores `image` (stored unrotated, with the orientation still to apply). Failures are silent: the cache
-    /// is an optimization.
+    /// Stores `image` (stored unrotated, with the orientation still to apply). Writes PNG bytes when alpha must be
+    /// preserved and JPEG otherwise; Image I/O sniffs the format by content. Failures are silent.
     public func store(_ image: CGImage, orientation: CGImagePropertyOrientation, path: String, size: Int,
-                      modified: Date, longEdge: Int, variant: String = "") {
+                      modified: Date, longEdge: Int, variant: String = "", preserveAlpha: Bool? = nil) {
+        let usePNG = preserveAlpha ?? image.hasAlphaChannel
         let file = fileURL(path: path, size: size, modified: modified, longEdge: longEdge, variant: variant)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
-        else { return }
-        let props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.85,
-                                      kCGImagePropertyOrientation: orientation.rawValue]
+        let uti = (usePNG ? UTType.png : UTType.jpeg).identifier as CFString
+        guard let destination = CGImageDestinationCreateWithData(data, uti, 1, nil) else { return }
+        var props: [CFString: Any] = [kCGImagePropertyOrientation: orientation.rawValue]
+        if !usePNG {
+            props[kCGImageDestinationLossyCompressionQuality] = 0.85
+        }
         CGImageDestinationAddImage(destination, image, props as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { return }
         try? (data as Data).write(to: file, options: .atomic)

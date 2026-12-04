@@ -48,6 +48,13 @@ public final class LoupeGPU: @unchecked Sendable {
         descriptor.vertexFunction = vertex
         descriptor.fragmentFunction = fragment
         descriptor.colorAttachments[0].pixelFormat = Self.pixelFormat
+        descriptor.colorAttachments[0].isBlendingEnabled = true
+        descriptor.colorAttachments[0].rgbBlendOperation = .add
+        descriptor.colorAttachments[0].alphaBlendOperation = .add
+        descriptor.colorAttachments[0].sourceRGBBlendFactor = .one
+        descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        descriptor.colorAttachments[0].sourceAlphaBlendFactor = .one
+        descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
         let samplerDescriptor = MTLSamplerDescriptor()
         samplerDescriptor.minFilter = .linear
@@ -112,6 +119,8 @@ public final class LoupeGPU: @unchecked Sendable {
         guard let context = CGContext(data: staging.contents(), width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo)
         else { return nil }
+        // Shared Metal buffers can hold previous frame bytes; clear before drawing transparent pixels.
+        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
         guard let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return nil }
@@ -161,6 +170,8 @@ public final class LoupeGPU: @unchecked Sendable {
               let context = CGContext(data: staging.contents(), width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo)
         else { return nil }
+        // Shared Metal buffers can hold previous frame bytes; clear before drawing transparent pixels.
+        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         try Task.checkCancellation()
 
@@ -277,8 +288,7 @@ public final class LoupeGPU: @unchecked Sendable {
 
     fragment float4 loupeFragment(VertexOut in [[stage_in]], texture2d<float> image [[texture(0)]],
                                   sampler s [[sampler(0)]]) {
-        float4 c = image.sample(s, in.uv);
-        return float4(c.rgb, 1.0);
+        return image.sample(s, in.uv);
     }
     """
 }

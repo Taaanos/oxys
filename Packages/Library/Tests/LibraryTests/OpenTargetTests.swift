@@ -41,6 +41,7 @@ private struct OpenTargetSplitMix64 {
             URL(fileURLWithPath: "/Shoot/IMG_0001.ARW"): .regularFile,
             URL(fileURLWithPath: "/Shoot/img_0001.arw"): .regularFile,
             URL(fileURLWithPath: "/Shoot/IMG_0002.JPG"): .regularFile,
+            URL(fileURLWithPath: "/Shoot/IMG_0004.jxl"): .regularFile,
             URL(fileURLWithPath: "/Other/IMG_0003.CR3"): .regularFile,
         ]
         let classify: (URL) -> OpenTarget.EntryKind = { kinds[$0.standardizedFileURL] ?? .other }
@@ -64,8 +65,12 @@ private struct OpenTargetSplitMix64 {
             URL(fileURLWithPath: "/Shoot/img_0001.arw"),
             URL(fileURLWithPath: "/Other/IMG_0003.CR3"),
             URL(fileURLWithPath: "/Shoot/IMG_0002.JPG"),
+            URL(fileURLWithPath: "/Shoot/IMG_0004.jxl"),
         ], classify: classify)
-        #expect(multi == OpenTarget(folder: URL(fileURLWithPath: "/Shoot", isDirectory: true), focusedNames: ["IMG_0001.ARW", "IMG_0002.JPG"]))
+        #expect(multi == OpenTarget(folder: URL(fileURLWithPath: "/Shoot", isDirectory: true), focusedNames: ["IMG_0001.ARW", "IMG_0002.JPG", "IMG_0004.jxl"]))
+
+        let singleJXL = OpenTarget.resolve([URL(fileURLWithPath: "/Shoot/IMG_0004.jxl")], classify: classify)
+        #expect(singleJXL == OpenTarget(folder: URL(fileURLWithPath: "/Shoot", isDirectory: true), focusedNames: ["IMG_0004.jxl"]))
 
         // Mixed folder after photo picks the photo target; folder first picks the folder.
         let mixedFolderFirst = OpenTarget.resolve([
