@@ -1,6 +1,6 @@
 # Backlog: v1.x and later
 
-These are not broken into stories yet. The right column shows what each one builds on, so the v1.0 design leaves room for it.
+Most items are not broken into stories yet. The JXL items below include their decisions, dependencies, and acceptance criteria.
 
 | ID | Item | Phase | Builds on | Note |
 | --- | --- | --- | --- | --- |
@@ -24,8 +24,148 @@ These are not broken into stories yet. The right column shows what each one buil
 | B-18 | Zero idle CPU in Loupe | v1.x | M-26 | **Moved to P-09.** 0.18% with nothing changing (Grid: 0.01%) |
 | B-19 | Key remapping and presets | v1.x | M-05, M-22, M-23 | **Moved from V-14** (4 Oct 2026), then **moved back to V-14** the same day: you asked to build it now |
 | B-20 | Tags (`dc:subject` XMP keywords) for exported JPEG/HEIC files (I17) | v1.x | V-21, M-08 | Lightweight tag popover (`⌘T`) writing `dc:subject` into XMP and embedding on exported non-RAWs for iOS Photos / Immich |
+| B-21 | Spike: native JXL decode, metadata, and encode capabilities | v1.x | M-02, V-21 | macOS 27, Apple silicon; no bundled codec. Gate all JXL stories on runtime evidence |
+| B-22 | Basic JXL viewing | v1.x | B-21, M-01, M-02 | Scan and open standard still `.jxl` files; show a grid thumbnail and loupe image |
+| B-23 | Complete JXL photo workflow | v1.x | B-22, M-04, M-16, M-17, V-01, V-07 | Full-resolution viewing, useful camera metadata, overlays, ratings, and sidecars |
+| B-24 | Export RAWs as JXL | v1.x | B-21, B-23, V-21, V-22, V-30, V-39 | Same export panel and controls; 10-bit Display P3 SDR; keep a path open for later HDR |
 | L-01 | Sharpness score badge | Later | V-06 | Reuses the peaking kernels |
 | L-02 | RAW-level histogram and clipping stats | Later | V-02, V-04 | Needs sensor data before white balance |
 | L-03 | Waveform, RGB parade, vectorscope | Later | M-17 | |
 | L-04 | Shadow boost preview | Later | M-03 | |
 | L-05 | Second-display Loupe | Later | M-13 | Breaks the "one window" principle; revisit then |
+
+## JPEG XL stories
+
+### B-21 · Spike: native JXL decode, metadata, and encode capabilities
+
+**Depends on:** M-02, V-21
+
+> As a developer, I want to verify macOS image support for JXL before implementation, so that Oxys uses only supported system capabilities.
+
+**Context and decisions**
+- Oxys targets macOS 27 or newer and Apple silicon only.
+- Do not bundle `libjxl` or another JXL codec. A JXL feature must use macOS-provided frameworks.
+- Apple publishes `UTType.jpegxl` as `public.jpeg-xl`: [Apple UTType documentation](https://developer.apple.com/documentation/uniformtypeidentifiers/uttype-swift.struct/jpegxl). A declared type does not prove that Image I/O can encode files.
+- Public documentation found so far does not confirm Image I/O JXL encoding or 10-bit output. Verify the runtime behavior on macOS 27.
+- JXL viewing compatibility must cover macOS 26 and 27. Oxys itself still requires macOS 27.
+- Animated JXL is out of scope.
+
+**Scope**
+- Check Image I/O source type recognition, full decode, thumbnail decode, alpha, color profile, and metadata extraction.
+- Check destination support and encode still JXL images at 10-bit Display P3 SDR.
+- Verify output with an independent reader available on macOS 26 and 27. Check sample depth, color profile, orientation, and metadata.
+- Test lossy and lossless files. Include files with camera EXIF, maker notes, GPS, XMP, alpha, and wide-gamut color.
+- Record macOS build, hardware, sample files, API results, and output inspection in `docs/spikes/jpeg-xl.md`.
+
+**Acceptance criteria**
+- [x] The spike report records system decode and thumbnail results for lossy and lossless files.
+- [x] The report records metadata fields the system APIs can read and write, including maker notes.
+- [x] The report confirms or rejects 10-bit Display P3 SDR encoding through system frameworks. (Rejected: no macOS system encoder exists.)
+- [ ] An exported sample opens on macOS 26 and 27 and reports the expected sample depth and profile. (Blocked: no system-exported JXL sample can be produced without a bundled codec; see [jpeg-xl.md](../spikes/jpeg-xl.md).)
+- [x] If any required capability is missing, the report marks dependent stories blocked by the no-bundled-codec decision and proposes reduced scope. (B-24 marked `parked`; reduced scope implements B-22 and B-23 only.)
+
+**Open questions**
+1. If macOS cannot encode 10-bit JXL through a system framework, should Oxys defer JXL export or offer another system-supported JXL mode? **Decided:** defer export (`B-24` parked); do not lower precision and do not bundle a codec.
+2. Which independent JXL reader will verify output on macOS 26 without adding a product dependency? **Decided:** use Homebrew `jpeg-xl` (`cjxl`/`jxlinfo` 0.13.0) and `exiftool` (13.55) locally for the spike only.
+
+### B-22 · Basic JXL viewing
+
+**Depends on:** B-21, M-01, M-02
+
+> As a photographer, I want to open JXL still images in Oxys, so that I can review them during a cull.
+
+**Decisions**
+- Scan `.jxl` files and accept them as open targets.
+- Support still images encoded with lossy or lossless compression.
+- Support standard JXL files with embedded metadata. Let macOS handle the file layout.
+- Reject animated JXL files. Do not select only their first frame.
+
+**Scope**
+- Add JXL to `PhotoFormat`, folder scanning, and open-target validation.
+- Decode a grid image and a full loupe image with the system image framework.
+- Apply orientation and color information as reported by the decoder.
+- Keep the original file unchanged. Do not extract or rewrite embedded metadata.
+- Show a clear unsupported or corrupt-file result when decode fails.
+
+**Acceptance criteria**
+- [ ] Lossy and lossless still JXL files appear in a folder scan and open directly.
+- [ ] Grid and loupe show the expected image, orientation, transparency, and color profile.
+- [ ] Animated JXL and corrupt JXL files do not crash the app and show a useful failure state.
+- [ ] The source file hash and metadata remain unchanged after viewing.
+- [ ] Existing JPEG, HEIC, TIFF, and RAW viewing behavior remains unchanged.
+
+**Open questions**
+1. Should a JXL with multiple non-animated frames be unsupported with animated files? **Proposed:** yes; Oxys treats one still image as one photo.
+
+### B-23 · Complete JXL photo workflow
+
+**Depends on:** B-22, M-04, M-16, M-17, V-01, V-07
+
+> As a photographer, I want JXL images to work throughout Oxys, so that I can judge and rate them like other photos.
+
+**Decisions**
+- JXL follows the existing image workflow for thumbnail caching, prefetch, full-resolution zoom, histogram, clipping, ratings, and XMP sidecars.
+- Preserve and expose camera information that is useful for identifying and judging a photograph.
+- Useful fields include camera make and model, lens make and model, focal length, exposure time, aperture, ISO, exposure compensation, capture date, orientation, GPS, serial numbers, AF and focus data, maker notes, and embedded XMP.
+- Use embedded previews when available. Otherwise, decode the JXL image at the size required by the view.
+- Respect the existing private-metadata display and export behavior. Never write into a JXL original; ratings and labels use sidecars.
+
+**Scope**
+- Integrate JXL decode with the frame loader, cache keys, cancellation, prefetch, and memory budget.
+- Feed decoded pixels into zoom, histogram, clipping, and focus-peaking paths.
+- Read camera metadata through the system APIs and maker-note parser where supported.
+- Read embedded ratings and labels when no sidecar exists, following G-8 and the existing sidecar precedence.
+- Keep lossy and lossless still images in the same workflow. Animated JXL remains unsupported.
+
+**Acceptance criteria**
+- [ ] JXL thumbnails use the existing cache and prefetch paths without stale frames after navigation.
+- [ ] Full-resolution zoom reaches native image pixels and respects orientation and color profile.
+- [ ] Histogram, clipping, and focus peaking use the decoded JXL pixels and follow existing image behavior.
+- [ ] Camera metadata appears in the inspector when present and supported. Missing fields remain empty without misleading defaults.
+- [ ] Ratings and labels write to XMP sidecars. The JXL source file is never modified.
+- [ ] Memory, cancellation, and decode failures follow existing image-pipeline behavior.
+- [ ] Representative lossy, lossless, high-bit-depth, wide-gamut, alpha, and large images are checked.
+
+**Open questions**
+1. If maker notes exist but macOS cannot expose or preserve them, should Oxys report the missing data or leave the field unavailable? **Proposed:** show only values the system can read; document unsupported maker-note fields in the spike report.
+2. Are embedded XMP ratings and labels authoritative when no sidecar exists? **Proposed:** yes, following the existing embedded-metadata fallback rules for supported formats.
+
+### B-24 · Export RAWs as JXL
+
+**Status:** Parked (blocked by the no-bundled-codec decision; macOS 27.2.1 provides no system JXL encoder, see [jpeg-xl.md](../spikes/jpeg-xl.md)).
+
+**Depends on:** B-21, B-23, V-21, V-22, V-30, V-39
+
+> As a photographer, I want to export a developed RAW as JXL, so that I can keep a high-bit-depth image in a compact format.
+
+**Decisions**
+- JXL is an additional format in the existing export panel. Export from RAW files only.
+- Develop at the decoder's defaults, as for developed JPEG and HEIC.
+- Start with 10-bit Display P3 SDR. Keep future HDR support possible, but do not add HDR export in this story.
+- Use the same quality control, maximum file-size control, progress, cancellation, collision naming, and destination-folder guard as other developed formats.
+- Copy useful camera and capture metadata from the RAW: EXIF, GPS, IPTC/XMP, maker notes, camera and lens details, and file attributes when supported by the destination and system APIs.
+- Preserve the existing private-metadata removal option. When enabled, apply its current rules.
+- Preserve Oxys ratings and labels. Remove RAW develop settings and source-layout tags that would be wrong on the developed image, following V-21.
+- Do not silently drop useful camera metadata. Report any field category that cannot be copied. Define fail-versus-warn behavior after B-21 measures system support.
+
+**Scope**
+- Add a developed JXL format to the existing export path, sizing estimator, panel, job summary, and remembered format settings.
+- Render the developed RAW at 10-bit Display P3 SDR and encode JXL using only macOS-provided frameworks.
+- Preserve orientation 1, developed pixel dimensions, the embedded color profile, camera metadata, XMP, and file attributes.
+- Reuse atomic writes, no-overwrite suffixes, cancellation cleanup, and the folder guard.
+- Do not implement HDR, animation, or exports from non-RAW images.
+
+**Acceptance criteria**
+- [ ] JXL appears in the existing export panel only when system encoding is available.
+- [ ] Output is verified as 10-bit Display P3 SDR and opens on macOS 26 and 27.
+- [ ] Output keeps useful camera and capture metadata, including maker notes when system encoding allows it.
+- [ ] Output keeps XMP ratings and labels, dates, permissions, and extended attributes where supported.
+- [ ] The private-metadata option removes the same fields as other developed formats.
+- [ ] Quality and max-file-size modes work with a JXL-specific estimator and preserve full resolution.
+- [ ] Cancel, name collisions, metadata loss, and encode failures produce accurate summaries and leave no partial files.
+- [ ] The output never overwrites a file and never writes into a folder containing a selected source.
+
+**Open questions**
+1. What JXL quality scale and default match the existing 50–100 quality slider? **Proposed:** choose a default from visual and size comparisons in B-21; persist a JXL-specific value.
+2. If the system encoder cannot preserve maker notes or another useful camera field, should the export fail or proceed with a warning? **Proposed:** decide after the B-21 capability report; never silently lose fields.
+3. Does the system encoder produce alpha for developed RAWs? **Proposed:** preserve alpha if present; otherwise export opaque pixels.

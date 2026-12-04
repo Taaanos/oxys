@@ -27,7 +27,7 @@ Derived from [PRD](../../PRD.md) (Sep 30, 2026). "Oxys" is a working name taken 
 
 ## Story index
 
-Use this table to choose a story. Read only its phase file for scope and acceptance criteria.
+Use this table to choose a story. Read its phase or backlog file for scope and acceptance criteria.
 
 
 | ID | Story | Depends on | Status |
@@ -138,6 +138,12 @@ Use this table to choose a story. Read only its phase file for scope and accepta
 | V-37 | HIG Settings tabs, grouped forms, and native default-editor picker | M-22, V-06, V-07, V-12 | done |
 | V-38 | HIG inline search fields, transient clipping popover, and glass Select-By overlay | M-19, M-20, M-22, D-03, V-07 | done |
 | V-39 | Export file size estimation and max-file-size cap (JPEG/HEIC) | V-21, V-30 | done |
+
+| **Phase 3** | **Backlog: JPEG XL** | | |
+| B-21 | Spike: native JXL decode, metadata, and encode capabilities | M-02, V-21 | done |
+| B-22 | Basic JXL viewing | B-21, M-01, M-02 | todo |
+| B-23 | Complete JXL photo workflow | B-22, M-04, M-16, M-17, V-01, V-07 | todo |
+| B-24 | Export RAWs as JXL | B-21, B-23, V-21, V-22, V-30, V-39 | parked |
 
 
 
