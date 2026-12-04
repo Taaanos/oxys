@@ -1,15 +1,38 @@
-# Oxys
+# Oxys Agent Instructions
 
-Keyboard-first RAW culler for macOS. Swift 6, arm64 only, macOS 27+, no sandbox.
-[PRD.md](PRD.md) is the product; [STORIES.md](STORIES.md) has the workflow, DoD, and decisions.
+**Context:** Oxys is a keyboard-first RAW culler for macOS.
+**Tech Stack:** Swift 6, arm64 only, macOS 27+, no sandbox.
+**References:**`PRD.md` holds the product description and `STORIES.md` (workflow, DoD, decisions). Read them only when needed (large files).
 
-- **Architecture:** Put testable logic in `Packages/<Module>/`; keep `App/Oxys/` thin (SwiftUI + `NSViewRepresentable`). Make every state machine explicit (explicit states and transitions, no implicit flag combinations).
-- **UI & HIG:** Always follow Apple's macOS Human Interface Guidelines (native controls, menu/shortcut conventions, Liquid Glass restraint, accessibility, and a neutral photo canvas).
-- **Build & test:** `make build-debug` (fast loop), `make build` (Release, before commit), `make test`. See `Makefile` for bench/stress/contrast targets.
-- **Tests:** Every test must prove something and provide value. For new package logic, write 2–3 sharp unit tests plus a seeded property/differential/simulation test (printing the failing seed).
-- **Git:** One story per commit on `main`.
-- **Invariants:**
-  - Never modify originals or write into photo folders except XMP sidecars (and atomic temp files).
-  - Read `OXYS_*` env vars only via `DevHooks.environment` (`App/Oxys/DevHooks.swift`), never in `Packages/`.
-  - `App/Oxys/` auto-syncs new Swift files; edit `project.pbxproj` only with Xcode closed (`plutil -lint` + build).
-  - GPL-3.0-or-later: log any third-party code in `docs/license-audit.md`; no GPL-only/AGPL/LGPL deps without approval.
+- Never modify original photo files; write photo metadata to XMP sidecars and use atomic temporary files when needed.
+
+## Architecture and Code
+- Put testable logic in `Packages/<Module>/`.
+- Build app UI with SwiftUI. Use `NSViewRepresentable` to host AppKit views when needed. Keep `App/Oxys/` thin.
+- Make every state machine explicit. Define valid states and transitions in code. Do not use implicit boolean flags.
+- Read `OXYS_*` environment variables only through `DevHooks.environment` (`App/Oxys/DevHooks.swift`). Do not read them in `Packages/`.
+- Auto-sync new Swift files in `App/Oxys/`. Only edit `project.pbxproj` when Xcode is closed. Run `plutil -lint` and build after you edit it.
+
+## Testing and Build
+- Run `make build-debug` for the fast loop. Run `make build` (Release) before a commit. Run `make test` to verify. Refer to `Makefile` for other targets.
+- Make every test prove a behavior. Do not assert trivial defaults.
+- Write 2 to 3 sharp unit tests for new package logic.
+- For new package logic with varied inputs, add a seeded property, differential, or simulation test. Print the failing seed.
+
+## UI Design
+- Follow the Apple macOS Human Interface Guidelines (HIG).
+- Use native macOS controls, window patterns, and menu conventions. Do not use iOS patterns.
+- Apply Liquid Glass restraint, ensure accessibility, and keep a neutral photo canvas.
+
+## Git Workflow
+- Make one commit per ticket or logical change on `main`. Stage only changed files.
+- Use conventional commit prefixes (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`) with scope and intent.
+- Do not add `Co-Authored-By` or other attribution lines.
+
+## Documentation and Comments
+- Write all new or edited documentation and chat replies in ASD-STE100 style.
+- Keep step sentences to 20 words or less. Keep description sentences to 25 words or less.
+- Put one idea in each sentence. Use active voice and imperative verbs.
+- Use one word for one meaning. Do not use idioms.
+- Explain why code exists, not what it does.
+- Comment only on: invariant guards (`I-1` to `I-10`), hardware or OS workarounds (e.g., `F_NOCACHE`, `fsync`, sandboxing, API bugs), binary layout rules (byte offsets, box types, endianness), and non-obvious edge cases.
