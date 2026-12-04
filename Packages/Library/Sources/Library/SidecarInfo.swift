@@ -19,10 +19,26 @@ public struct SidecarInfo: Sendable, Hashable {
         case malformed(file: URL, alsoPresent: URL? = nil, reason: String)
     }
 
+    /// Whether the sidecar's `xmp:Label` (or absence of one) stays untouched on rating-only writes.
+    public enum LabelPreservation: Sendable, Hashable {
+        /// Normal Oxys-managed label: writes `decision.label` (set or remove).
+        case managed
+        /// An unmapped `xmp:Label` (such as Lightroom's "Select" or Photo Mechanic class 6–8): `decision.label`
+        /// stays empty, and `xmp:Label` is kept untouched until the user sets a label.
+        case unknown(String)
+        /// `decision.label` was interpreted from `photomechanic:ColorClass` (1–5) while `xmp:Label` was absent
+        /// or unmapped: `xmp:Label` is kept untouched until the user changes the label.
+        case photoMechanicColorClass(originalLabel: String?)
+    }
+
     public var source: Source = .unread
-    /// A label that is not one of the five names, such as Lightroom's custom "Select" (M-07/Q2). Kept as read;
-    /// M-08 leaves it alone until the user sets a new label.
-    public var unknownLabel: String?
+    /// Controls whether rating-only writes preserve an external `xmp:Label` or write `decision.label`.
+    public var labelPreservation: LabelPreservation = .managed
+    /// A label that is not one of the five names and could not be mapped, such as Lightroom's custom "Select" (M-07/Q2).
+    public var unknownLabel: String? {
+        if case .unknown(let label) = labelPreservation { return label }
+        return nil
+    }
     /// Set when another program changed the sidecar while a decision of ours was still waiting to be written,
     /// and ours replaced it (M-10/Q2). The inspector shows it; cleared by the next outside change.
     public var overwrittenOutsideChange: String?
@@ -117,7 +133,17 @@ public struct SidecarInfo: Sendable, Hashable {
 
     private func withLabel(of props: XMPProperties) -> SidecarInfo {
         var info = self
-        if let label = props.label, ColorLabel(xmpName: label) == nil { info.unknownLabel = label }
+        if let label = props.label {
+            if ColorLabel(xmpName: label) == nil {
+                if props.colorClass.flatMap(ColorLabel.init(photoMechanicColorClass:)) != nil {
+                    info.labelPreservation = .photoMechanicColorClass(originalLabel: label)
+                } else {
+                    info.labelPreservation = .unknown(label)
+                }
+            }
+        } else if props.colorClass.flatMap(ColorLabel.init(photoMechanicColorClass:)) != nil {
+            info.labelPreservation = .photoMechanicColorClass(originalLabel: nil)
+        }
         return info
     }
 }
@@ -128,11 +154,26 @@ extension ColorLabel {
         guard let match = ColorLabel.allCases.first(where: { $0.name == xmpName }) else { return nil }
         self = match
     }
+
+    /// Photo Mechanic's Adobe Lightroom color class order: 1 = Red, 2 = Yellow, 3 = Green, 4 = Blue, 5 = Purple.
+    init?(photoMechanicColorClass value: Int) {
+        switch value {
+        case 1: self = .red
+        case 2: self = .yellow
+        case 3: self = .green
+        case 4: self = .blue
+        case 5: self = .purple
+        default: return nil
+        }
+    }
 }
 
 extension Decision {
-    /// No rating means 0 stars; a label that is not one of ours leaves the label empty.
+    /// No rating means 0 stars. Uses `xmp:Label` when it is one of ours, else falls back to
+    /// `photomechanic:ColorClass` (1–5) when present.
     init(_ props: XMPProperties) {
-        self.init(rating: props.rating ?? 0, label: props.label.flatMap(ColorLabel.init(xmpName:)))
+        let label = props.label.flatMap(ColorLabel.init(xmpName:))
+            ?? props.colorClass.flatMap(ColorLabel.init(photoMechanicColorClass:))
+        self.init(rating: props.rating ?? 0, label: label)
     }
 }

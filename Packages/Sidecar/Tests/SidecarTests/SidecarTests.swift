@@ -44,6 +44,45 @@ func fixtureParses(path: String, expected: XMPProperties) throws {
     #expect(try XMPReader.parse(Data(bad.utf8)).rating == nil)
 }
 
+@Test func photoMechanicColorClassParsesAttributeElementAndCustomPrefix() throws {
+    let attrXML = """
+    <x:xmpmeta xmlns:x="adobe:ns:meta/">
+     <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+      <rdf:Description rdf:about=""
+        xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+        xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/"
+        xmp:Label="Winner" xmp:Rating="0" photomechanic:ColorClass="1"/>
+     </rdf:RDF>
+    </x:xmpmeta>
+    """
+    #expect(try XMPReader.parse(Data(attrXML.utf8)) == XMPProperties(rating: 0, label: "Winner", colorClass: 1))
+
+    let elementXML = """
+    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+     <rdf:Description xmlns:pm="http://ns.camerabits.com/photomechanic/1.0/">
+      <pm:ColorClass>5</pm:ColorClass>
+     </rdf:Description>
+    </rdf:RDF>
+    """
+    #expect(try XMPReader.parse(Data(elementXML.utf8)) == XMPProperties(colorClass: 5))
+
+    for ignored in ["0", "9", "-1", "Red"] {
+        let xml = """
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+         <rdf:Description xmlns:photomechanic="http://ns.camerabits.com/photomechanic/1.0/" photomechanic:ColorClass="\(ignored)"/>
+        </rdf:RDF>
+        """
+        #expect(try XMPReader.parse(Data(xml.utf8)).colorClass == nil)
+    }
+
+    let wrongNamespace = """
+    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+     <rdf:Description xmlns:photomechanic="http://example.com/other/" photomechanic:ColorClass="2"/>
+    </rdf:RDF>
+    """
+    #expect(try XMPReader.parse(Data(wrongNamespace.utf8)).colorClass == nil)
+}
+
 @Test func namingStyles() {
     #expect(SidecarNaming.stem.fileName(for: "IMG_1.ARW") == "IMG_1.xmp")
     #expect(SidecarNaming.fullName.fileName(for: "IMG_1.ARW") == "IMG_1.ARW.xmp")

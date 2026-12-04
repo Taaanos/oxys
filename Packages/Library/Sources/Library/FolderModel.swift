@@ -430,8 +430,8 @@ public final class FolderModel {
             if let decision, photos[i].decision.isUndecided {
                 photos[i].decision = decision
             } else if !photos[i].decision.isUndecided {
-                // The photographer already decided: their label, not the file's custom one, is what we keep.
-                info.unknownLabel = nil
+                // The photographer already decided: their label, not the file's custom or Photo Mechanic one, is what we keep.
+                info.labelPreservation = .managed
             }
             info.unsaved = photos[i].sidecar.unsaved
             photos[i].sidecar = info
@@ -537,7 +537,7 @@ public final class FolderModel {
                 if fresh != photos[i].decision {
                     info.overwrittenOutsideChange = "Replaced a change made outside Oxys (\(fresh.summary))"
                 }
-                info.unknownLabel = photos[i].sidecar.unknownLabel
+                info.labelPreservation = photos[i].sidecar.labelPreservation
                 photos[i].sidecar = info
                 continue
             }
@@ -781,10 +781,11 @@ public final class FolderModel {
             let before = photos[index].decision
             let after = Decision(rating: .rejected, label: before.label)
             guard after != before else { continue }
-            let unknown = photos[index].sidecar.unknownLabel
+            let preservation = photos[index].sidecar.labelPreservation
             photos[index].decision = after
             changes.append(DecisionChange(url: target, before: before, after: after,
-                                          unknownLabelBefore: unknown, unknownLabelAfter: unknown))
+                                          labelPreservationBefore: preservation,
+                                          labelPreservationAfter: preservation))
             persist(at: index)
         }
         undoStack.record(UndoStep(name: "Reject Rest of Burst", changes: changes))
@@ -944,11 +945,12 @@ public final class FolderModel {
             let decision = action.applied(to: before)
             first = first ?? decision
             guard decision != before else { continue }
-            let unknownBefore = photos[index].sidecar.unknownLabel
-            if decision.label != before.label { photos[index].sidecar.unknownLabel = nil }
+            let preservationBefore = photos[index].sidecar.labelPreservation
+            if decision.label != before.label { photos[index].sidecar.labelPreservation = .managed }
             photos[index].decision = decision
             changes.append(DecisionChange(url: url, before: before, after: decision,
-                                          unknownLabelBefore: unknownBefore, unknownLabelAfter: photos[index].sidecar.unknownLabel))
+                                          labelPreservationBefore: preservationBefore,
+                                          labelPreservationAfter: photos[index].sidecar.labelPreservation))
             if name.isEmpty { name = action.undoName(from: before, to: decision) }
             persist(at: index)
         }
@@ -981,7 +983,7 @@ public final class FolderModel {
             guard let index = photos.firstIndex(where: { $0.url == change.url }) else { continue }
             let decision = forward ? change.after : change.before
             photos[index].decision = decision
-            photos[index].sidecar.unknownLabel = forward ? change.unknownLabelAfter : change.unknownLabelBefore
+            photos[index].sidecar.labelPreservation = forward ? change.labelPreservationAfter : change.labelPreservationBefore
             persist(at: index, restoring: true)
             shown = shown ?? change.url
         }
@@ -997,8 +999,12 @@ public final class FolderModel {
     }
 
     private func sidecarEdit(for photo: Photo) -> SidecarEdit {
-        let label: SidecarEdit.LabelChange = photo.decision.label.map { .set($0.name) }
-            ?? (photo.sidecar.unknownLabel != nil ? .keep : .remove)
+        let label: SidecarEdit.LabelChange = switch photo.sidecar.labelPreservation {
+        case .managed:
+            photo.decision.label.map { .set($0.name) } ?? .remove
+        case .unknown, .photoMechanicColorClass:
+            .keep
+        }
         return SidecarEdit(rating: photo.decision.rating, label: label)
     }
 
@@ -1014,13 +1020,13 @@ public final class FolderModel {
         writer.submit(sidecarEdit(for: photo),
                       to: SidecarTarget(primary: primary, fallback: fallback),
                       // Back to "nothing decided": a sidecar we created for this photo goes away again (M-09/Q1).
-                      removeIfCreatedByUs: restoring && photo.decision.isUndecided && photo.sidecar.unknownLabel == nil)
+                      removeIfCreatedByUs: restoring && photo.decision.isUndecided && photo.sidecar.labelPreservation == .managed)
         // With `name.ext.xmp` naming the JPEG of a pair has a sidecar of its own, and Lightroom reads that one (V-10/Q1).
         // With `name.xmp` both files share the RAW's sidecar, so there is nothing more to write.
         if let companion = photo.companion, sidecarNaming == .fullName {
             let target = folder.appendingPathComponent(SidecarNaming.fullName.fileName(for: companion.url.lastPathComponent))
             writer.submit(sidecarEdit(for: photo), to: SidecarTarget(primary: target),
-                          removeIfCreatedByUs: restoring && photo.decision.isUndecided && photo.sidecar.unknownLabel == nil)
+                          removeIfCreatedByUs: restoring && photo.decision.isUndecided && photo.sidecar.labelPreservation == .managed)
         }
         if photo.sidecar.file == nil, photo.sidecar.isRead { photos[index].sidecar.markWritten(file: primary) }
     }

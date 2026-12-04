@@ -1,20 +1,23 @@
 import Foundation
 
-/// One photo's change within an undo step: what it was, what it became, and the sidecar label we did not
-/// understand (Lightroom's "Select"), which a label change drops and an undo must bring back.
+/// One photo's change within an undo step: what it was, what it became, and the label preservation state
+/// (for custom labels like Lightroom's "Select" or Photo Mechanic color classes), which a label change drops
+/// and an undo must bring back.
 public struct DecisionChange: Sendable, Hashable {
     public var url: URL
     public var before: Decision
     public var after: Decision
-    public var unknownLabelBefore: String?
-    public var unknownLabelAfter: String?
+    public var labelPreservationBefore: SidecarInfo.LabelPreservation
+    public var labelPreservationAfter: SidecarInfo.LabelPreservation
 
-    public init(url: URL, before: Decision, after: Decision, unknownLabelBefore: String? = nil, unknownLabelAfter: String? = nil) {
+    public init(url: URL, before: Decision, after: Decision,
+                labelPreservationBefore: SidecarInfo.LabelPreservation = .managed,
+                labelPreservationAfter: SidecarInfo.LabelPreservation = .managed) {
         self.url = url
         self.before = before
         self.after = after
-        self.unknownLabelBefore = unknownLabelBefore
-        self.unknownLabelAfter = unknownLabelAfter
+        self.labelPreservationBefore = labelPreservationBefore
+        self.labelPreservationAfter = labelPreservationAfter
     }
 }
 
