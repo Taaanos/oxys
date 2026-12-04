@@ -50,12 +50,6 @@ private struct GeneralPane: View {
     @AppStorage("pairRawJpeg") private var pairRawJpeg = true
     @AppStorage("reopenLastFolder") private var reopenLastFolder = true
     @AppStorage("sidecarNaming") private var naming = SidecarNaming.stem.rawValue
-    @AppStorage(BurstSettings.gapKey) private var burstGapRaw = BurstGap.defaultGap.rawValue
-
-    private var burstGap: Binding<BurstGap> {
-        Binding(get: { BurstGap(rawValue: burstGapRaw) ?? .defaultGap },
-                set: { BurstSettings.setGap($0) })
-    }
 
     var body: some View {
         Form {
@@ -72,12 +66,10 @@ private struct GeneralPane: View {
                     Text("Show a RAW and its JPEG as one photo")
                     Text("A rating goes to both files. Switching this changes the open folder at once.")
                 }
-                Picker(selection: burstGap) {
-                    ForEach(BurstGap.allCases, id: \.self) { Text($0.title).tag($0) }
-                } label: {
-                    Text("Burst grouping")
-                    Text("Groups consecutive photos taken within this gap. Use \(center.keyPhrase("cull.rejectBurstRest", menu: "Reject Rest of Burst in the Photo menu")) to reject unstarred frames in a burst.")
-                }
+                StackingControls(
+                    label: "Stacking",
+                    subtitle: "Groups photos by capture time. Use \(center.keyPhrase("cull.rejectBurstRest", menu: "Reject Rest of Stack in the Photo menu")) to reject unstarred frames in a stack."
+                )
             }
             Section {
                 Picker("Sidecar name", selection: $naming) {

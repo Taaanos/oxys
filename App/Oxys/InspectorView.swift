@@ -37,7 +37,7 @@ struct InspectorView: View {
                         Text("RAW+JPEG with \(companion.url.lastPathComponent)").font(.callout).foregroundStyle(.secondary)
                     }
                     if let burst = folder.burstMember(for: photo.url) {
-                        Text("Burst \(burst.position + 1) of \(burst.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                        Text("Stack \(burst.position + 1) of \(burst.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     histogramSection(photo)
                     if let lens = lensRow { section("RAW") { row(lens) } }

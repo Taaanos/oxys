@@ -272,7 +272,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             _ = folder.visible
             _ = folder.currentURL
             _ = folder.selection
-            _ = folder.burstGap
+            _ = folder.stackRule
             _ = folder.burstExpansion
             _ = folder.filter
         } onChange: { [weak self] in
@@ -458,7 +458,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private func label(for entry: BurstGridEntry) -> String {
         let base = entry.photo.cellLabel(burst: folder.burstMember(for: entry.photo.url))
         if case .collapsed(_, let count, _) = entry.burst {
-            return "\(base), collapsed burst of \(count) photos"
+            return "\(base), collapsed stack of \(count) photos"
         }
         return base
     }
@@ -466,7 +466,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     fileprivate func toggleBurst(_ burstID: Int) {
         let wasCollapsed = folder.burstExpansion.isCollapsed(burstID)
         folder.toggleBurst(burstID)
-        announce(wasCollapsed ? "Expanded burst" : "Collapsed burst")
+        announce(wasCollapsed ? "Expanded stack" : "Collapsed stack")
     }
 
     func cachedThumbnail(for photo: Photo) -> CGImage? {
@@ -1058,10 +1058,10 @@ private final class BurstStackBadgeView: NSView {
         guard count != self.count || collapsed != self.collapsed else { return }
         self.count = count
         self.collapsed = collapsed
-        toolTip = collapsed ? "Expand burst (\(count) photos)" : "Collapse burst (\(count) photos)"
+        toolTip = collapsed ? "Expand stack (\(count) photos)" : "Collapse stack (\(count) photos)"
         setAccessibilityRole(.button)
         setAccessibilityElement(true)
-        setAccessibilityLabel(collapsed ? "Expand burst of \(count) photos" : "Collapse burst of \(count) photos")
+        setAccessibilityLabel(collapsed ? "Expand stack of \(count) photos" : "Collapse stack of \(count) photos")
         invalidateIntrinsicContentSize()
         needsDisplay = true
     }

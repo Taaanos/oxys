@@ -48,6 +48,15 @@ struct FolderView: View {
             }
         }
         .overlay(alignment: .top) {
+            if !model.toolbarVisible && model.showStackingPopover {
+                GlassEffectContainer {
+                    StackingPopover { model.showStackingPopover = false }
+                        .glassPlate(in: .rect(cornerRadius: 14), transition: reduceMotion ? .identity : .materialize)
+                }
+                .padding(.top, 12)
+            }
+        }
+        .overlay(alignment: .top) {
             if let banner = folder.banner {
                 WriteBanner(banner: banner, unsaved: folder.unsavedCount, model: model)
             }
@@ -153,6 +162,20 @@ private struct ToolbarItems: CustomizableToolbarContent {
                 .toggleStyle(.button)
                 .help("Filter bar\(model.commands.hint("filter.bar"))")
                 .disabled(model.folder.content != .photos)
+        }
+        ToolbarItem(id: "stacking") {
+            Button {
+                model.commands.perform("view.stackingOptions")
+            } label: {
+                Label("Stacking", systemImage: model.folder.isBurstGroupingEnabled ? "square.stack.fill" : "square.stack")
+            }
+            .help("Stacking (\(model.folder.stackRule.title))\(model.commands.hint("view.stackingOptions"))")
+            .disabled(model.folder.content != .photos)
+            .popover(isPresented: Binding(
+                get: { model.toolbarVisible && model.showStackingPopover },
+                set: { model.showStackingPopover = $0 }), arrowEdge: .bottom) {
+                StackingPopover { model.showStackingPopover = false }
+            }
         }
         ToolbarSpacer(.flexible)
         ToolbarItem(id: "inspector", placement: .primaryAction) {

@@ -54,7 +54,7 @@ struct BurstMiniFilmstrip: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Burst frames")
+        .accessibilityLabel("Stack frames")
     }
 
     private func cachedImage(for photo: Photo) -> CGImage? {

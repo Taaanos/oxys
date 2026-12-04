@@ -35,8 +35,8 @@ public final class FolderModel {
     /// Whether a RAW and its camera JPEG or HEIC are one frame (V-10). Takes effect when the folder is read again.
     public var pairsRawAndJpeg = true
 
-    /// Capture-time gap for grouping consecutive frames into bursts (`.off` disables burst grouping).
-    public var burstGap: BurstGap = .defaultGap
+    /// Grouping rule for stacking photos by capture time (`.off` disables stacking).
+    public var stackRule: StackRule = .defaultRule
 
     /// Collapsed/expanded state for bursts in Grid.
     public var burstExpansion = BurstExpansionState()
@@ -46,7 +46,7 @@ public final class FolderModel {
 
     @ObservationIgnored private var visibleVersion = 0
     @ObservationIgnored private var visibleCache: (version: Int, keeping: URL?, photos: [Photo])?
-    @ObservationIgnored private var burstCache: (epoch: Int, gap: BurstGap, members: [URL: BurstMember])?
+    @ObservationIgnored private var burstCache: (epoch: Int, rule: StackRule, members: [URL: BurstMember])?
 
     /// The photos that pass the filter, in the chosen order: what Grid shows and what the arrow keys walk. The
     /// current photo stays in the list after a decision takes it out of the filter, until it stops being
@@ -575,18 +575,18 @@ public final class FolderModel {
 
     // MARK: bursts
 
-    /// True when burst grouping is turned on.
-    public var isBurstGroupingEnabled: Bool { burstGap.isEnabled }
+    /// True when photo stacking is turned on.
+    public var isBurstGroupingEnabled: Bool { stackRule.isEnabled }
 
-    /// Multi-frame burst membership keyed by photo URL, computed over the full folder in capture-time order.
-    /// Cached across decision edits; recomputed only when the folder's photo list/capture times or `burstGap` change.
+    /// Multi-frame stack membership keyed by photo URL, computed over the full folder in capture-time order.
+    /// Cached across decision edits; recomputed only when the folder's photo list/capture times or `stackRule` change.
     public var burstMembers: [URL: BurstMember] {
         let all = photos
-        let gap = burstGap
-        guard let seconds = gap.seconds else { return [:] }
-        if let cache = burstCache, cache.epoch == listEpoch, cache.gap == gap { return cache.members }
-        let computed = BurstGrouping.members(in: all, gapSeconds: seconds)
-        burstCache = (listEpoch, gap, computed)
+        let rule = stackRule
+        guard rule.isEnabled else { return [:] }
+        if let cache = burstCache, cache.epoch == listEpoch, cache.rule == rule { return cache.members }
+        let computed = BurstGrouping.members(in: all, rule: rule)
+        burstCache = (listEpoch, rule, computed)
         return computed
     }
 
@@ -598,12 +598,12 @@ public final class FolderModel {
 
     /// Visual burst connection marks for `displayed`. Empty (all nil) when burst grouping is off or not sorted by capture time.
     public func burstMarks(for displayed: [Photo]) -> [BurstMark?] {
-        guard burstGap.isEnabled, filter.sortKey == .captureTime else { return Array(repeating: nil, count: displayed.count) }
+        guard stackRule.isEnabled, filter.sortKey == .captureTime else { return Array(repeating: nil, count: displayed.count) }
         return BurstGrouping.marks(for: displayed, members: burstMembers)
     }
 
     /// True when bursts can be grouped and collapsed in Grid.
-    public var canCollapseBursts: Bool { burstGap.isEnabled && filter.sortKey == .captureTime }
+    public var canCollapseBursts: Bool { stackRule.isEnabled && filter.sortKey == .captureTime }
 
     /// Grid cells after folding collapsed multi-frame bursts into their cover photo.
     public var gridEntries: [BurstGridEntry] {
@@ -749,7 +749,7 @@ public final class FolderModel {
     /// Returns whether the current photo changed.
     @discardableResult
     public func moveBurst(direction: Int) -> Bool {
-        guard burstGap.isEnabled, filter.sortKey == .captureTime else { return false }
+        guard stackRule.isEnabled, filter.sortKey == .captureTime else { return false }
         let shown = visible
         guard !shown.isEmpty else { return false }
         let from = currentIndex ?? 0
@@ -767,11 +767,17 @@ public final class FolderModel {
         return rejectRestOfBurst(keeping: [keeper])
     }
 
-    /// Rejects every other unstarred, unrejected frame in the burst(s) touched by `keepers` as one atomic undo step.
+    /// Computes what `rejectRestOfBurst(keeping:)` would reject without mutating decisions.
+    public func planRejectRestOfBurst(keeping keepers: Set<URL>) -> RejectRestResult {
+        guard stackRule.isEnabled, !keepers.isEmpty else { return .empty }
+        return BurstGrouping.rejectRest(keeping: keepers, in: photos, members: burstMembers)
+    }
+
+    /// Rejects every other unstarred, unrejected frame in the stack(s) touched by `keepers` as one atomic undo step.
     /// Every photo in `keepers` and every sibling with a star rating (1–5) is preserved.
     @discardableResult
     public func rejectRestOfBurst(keeping keepers: Set<URL>) -> RejectRestResult {
-        guard burstGap.isEnabled, !keepers.isEmpty else { return .empty }
+        guard stackRule.isEnabled, !keepers.isEmpty else { return .empty }
         let result = BurstGrouping.rejectRest(keeping: keepers, in: photos, members: burstMembers)
         guard !result.rejected.isEmpty else { return result }
         var changes: [DecisionChange] = []
@@ -788,7 +794,7 @@ public final class FolderModel {
                                           labelPreservationAfter: preservation))
             persist(at: index)
         }
-        undoStack.record(UndoStep(name: "Reject Rest of Burst", changes: changes))
+        undoStack.record(UndoStep(name: "Reject Rest of Stack", changes: changes))
         return result
     }
 

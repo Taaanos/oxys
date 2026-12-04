@@ -635,6 +635,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
         #expect(press(.leftArrow, mode, [.command, .option]) == [.perform("nav.burstPrevious")])
         #expect(press(.x, mode, [.option]) == [.perform("cull.rejectBurstRest")])
         #expect(press(.b, mode, [.command, .option]) == [.perform("view.burstGrouping")])
+        #expect(press(.b, mode, [.option]) == [.perform("view.stackingOptions")])
     }
     #expect(CommandTable.standard["view.burstGrouping"]?.kind == .toggle)
     #expect(CommandTable.standard["cull.rejectBurstRest"]?.shiftAdvances == false)

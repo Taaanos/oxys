@@ -152,7 +152,7 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         #expect(result.rejected == [photos[2].url, photos[3].url])
         #expect(result.keptStarredCount == 1)
         #expect(result.alreadyRejectedCount == 1)
-        #expect(result.summary == "Rejected 2 frames in burst (1 starred kept)")
+        #expect(result.summary == "Rejected 2 frames in stack (1 starred kept)")
     }
 
     @Test func rejectRestMultiKeeperPreservesEverySelectedKeeperAcrossBursts() {
@@ -270,7 +270,7 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         _ = try writeJPEG(named: "04.jpg", dateTimeOriginal: "2026:10:01 12:00:05", subsec: "000", in: folder)
 
         let model = FolderModel()
-        model.burstGap = .oneSecond
+        model.stackRule = .gap(value: 1, unit: .seconds)
         model.open(folder.url)
         for _ in 0..<500 where model.content != .photos || model.isReadingSidecars || model.isReadingCaptureTimes {
             try? await Task.sleep(for: .milliseconds(10))
@@ -300,7 +300,7 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         #expect(model.decision(for: u1)?.stars == 4)
         #expect(model.decision(for: u2)?.isReject == true)
         #expect(model.decision(for: u3) == Decision.none)
-        #expect(model.undoName == "Reject Rest of Burst")
+        #expect(model.undoName == "Reject Rest of Stack")
         #expect(try XMPReader.parse(Data(contentsOf: folder.url.appendingPathComponent("03.xmp"))).rating == -1)
 
         // Single undo reverts Reject Rest completely and removes the newly created sidecar.
@@ -310,8 +310,8 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         #expect(model.decision(for: u1)?.stars == 4)
         #expect(!FileManager.default.fileExists(atPath: folder.url.appendingPathComponent("03.xmp").path))
 
-        // Turning burst grouping off disables membership, marks, and burst stepping.
-        model.burstGap = .off
+        // Turning stacking off disables membership, marks, and stack stepping.
+        model.stackRule = .off
         #expect(model.burstMember(for: u0) == nil)
         #expect(model.burstMarks(for: model.visible).allSatisfy { $0 == nil })
         #expect(!model.moveBurst(direction: 1))
@@ -553,6 +553,134 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
                 }
             }
             #expect(accounted == photos.count, "seed=\(seed) trial=\(trial) accounted=\(accounted) != count=\(photos.count)")
+        }
+    }
+
+    @Test func stackRuleStorageMigratesLegacyValuesAndRoundTripsCustomRules() {
+        #expect(StackRule(storageValue: "off") == .off)
+        #expect(StackRule(storageValue: "0.5") == .gap(value: 0.5, unit: .seconds))
+        #expect(StackRule(storageValue: "1") == .gap(value: 1, unit: .seconds))
+        #expect(StackRule(storageValue: "2") == .gap(value: 2, unit: .seconds))
+        #expect(StackRule(storageValue: "invalid") == nil)
+        #expect(StackRule(storageValue: "gap:-5:ms") == nil)
+
+        let rules: [StackRule] = [
+            .off,
+            .calendarDay,
+            .gap(value: 100, unit: .milliseconds),
+            .gap(value: 5, unit: .seconds),
+            .gap(value: 15, unit: .minutes),
+            .gap(value: 2, unit: .hours),
+            .gap(value: 1, unit: .days),
+            .gap(value: 3, unit: .days),
+        ]
+        for rule in rules {
+            #expect(StackRule(storageValue: rule.storageValue) == rule)
+        }
+        #expect(StackRule.gap(value: 100, unit: .milliseconds).title == "100 ms")
+        #expect(StackRule.gap(value: 1, unit: .days).title == "1 day")
+        #expect(StackRule.gap(value: 2, unit: .days).title == "2 days")
+        #expect(StackRule.calendarDay.title == "Calendar Day")
+        #expect(StackTimeUnit.milliseconds.clampedValue(0) == 1)
+        #expect(StackTimeUnit.milliseconds.clampedValue(.nan) == 1)
+        #expect(StackTimeUnit.days.clampedValue(5000) == 365)
+    }
+
+    @Test func customMillisecondGapAndLargeStackConfirmationThreshold() {
+        let photos = [
+            makePhoto("a0.ARW", at: 0.000),
+            makePhoto("a1.ARW", at: 0.080),
+            makePhoto("a2.ARW", at: 0.210),
+            makePhoto("a3.ARW", at: 0.300),
+        ]
+        let members = BurstGrouping.members(in: photos, rule: .gap(value: 100, unit: .milliseconds))
+        #expect(members[photos[0].url] == BurstMember(burstID: 0, position: 0, count: 2))
+        #expect(members[photos[1].url] == BurstMember(burstID: 0, position: 1, count: 2))
+        #expect(members[photos[2].url] == BurstMember(burstID: 1, position: 0, count: 2))
+        #expect(members[photos[3].url] == BurstMember(burstID: 1, position: 1, count: 2))
+        #expect(members[photos[0].url]?.badgeText == "Stack 1/2")
+        #expect(members[photos[0].url]?.spokenSummary == "stack 1 of 2")
+
+        let below = RejectRestResult(rejected: Array(repeating: photos[0].url, count: 24), keptStarredCount: 0, alreadyRejectedCount: 0)
+        let atLimit = RejectRestResult(rejected: Array(repeating: photos[0].url, count: 25), keptStarredCount: 0, alreadyRejectedCount: 0)
+        #expect(!below.requiresConfirmation)
+        #expect(atLimit.requiresConfirmation)
+    }
+
+    @Test func calendarDayRuleSeparatesAcrossMidnightUnlikeRolling24Hours() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        func photo(_ name: String, year: Int, month: Int, day: Int, hour: Int, minute: Int) -> Photo {
+            let date = calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+            return Photo(url: URL(fileURLWithPath: "/tmp/\(name)"), format: .arw, fileSize: 100,
+                         modificationDate: date, captureTime: date)
+        }
+        let d1Late = photo("d1_late.ARW", year: 2026, month: 6, day: 10, hour: 22, minute: 0)
+        let d2Early = photo("d2_early.ARW", year: 2026, month: 6, day: 11, hour: 8, minute: 0)
+        let d2Late = photo("d2_late.ARW", year: 2026, month: 6, day: 11, hour: 23, minute: 55)
+        let unstamped = Photo(url: URL(fileURLWithPath: "/tmp/no_exif.ARW"), format: .arw, fileSize: 100,
+                              modificationDate: d2Early.captureTime!, captureTime: nil)
+
+        // 22:00 Day 1 to 08:00 Day 2 is 10 hours: calendarDay keeps Day 1 separate as a singleton, stacks Day 2's pair.
+        let byDay = BurstGrouping.members(in: [d1Late, d2Early, d2Late, unstamped], rule: .calendarDay, calendar: calendar)
+        #expect(byDay[d1Late.url] == nil)
+        #expect(byDay[d2Early.url] == BurstMember(burstID: 0, position: 0, count: 2))
+        #expect(byDay[d2Late.url] == BurstMember(burstID: 0, position: 1, count: 2))
+        #expect(byDay[unstamped.url] == nil)
+
+        // Contrast: a 1-day rolling gap merges all three stamped photos into one stack.
+        let byRollingDay = BurstGrouping.members(in: [d1Late, d2Early, d2Late, unstamped], rule: .gap(value: 1, unit: .days), calendar: calendar)
+        #expect(byRollingDay[d1Late.url] == BurstMember(burstID: 0, position: 0, count: 3))
+        #expect(byRollingDay[d2Late.url] == BurstMember(burstID: 0, position: 2, count: 3))
+    }
+
+    @Test func seededCalendarDayAndCustomUnitGroupingInvariants() {
+        let seed: UInt64 = 0x57AC_2026_1204
+        var rng = SeededRNG(seed: seed)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let epoch = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+        for trial in 0..<80 {
+            let count = rng.int(in: 2..<35)
+            var photos: [Photo] = []
+            for i in 0..<count {
+                let captureTime: Date? = rng.int(in: 0..<10) == 0 ? nil : epoch.addingTimeInterval(Double(rng.int(in: 0..<(5 * 86_400))))
+                photos.append(Photo(url: URL(fileURLWithPath: "/tmp/s\(trial)_\(i).ARW"),
+                                    format: .arw, fileSize: 100, modificationDate: epoch, captureTime: captureTime))
+            }
+
+            let byDay = BurstGrouping.members(in: photos, rule: .calendarDay, calendar: calendar)
+            let sortedStamped = photos.filter { $0.captureTime != nil }.sorted(by: Photo.isOrderedBefore)
+            for photo in photos where photo.captureTime == nil {
+                #expect(byDay[photo.url] == nil, "seed=\(seed) trial=\(trial) unstamped photo grouped")
+            }
+            for i in 0..<sortedStamped.count {
+                let p = sortedStamped[i]
+                let day = calendar.dateComponents([.era, .year, .month, .day], from: p.captureTime!)
+                if let m = byDay[p.url] {
+                    #expect(m.count >= 2, "seed=\(seed) trial=\(trial) singleton in calendarDay stack")
+                }
+                if i + 1 < sortedStamped.count {
+                    let next = sortedStamped[i + 1]
+                    let nextDay = calendar.dateComponents([.era, .year, .month, .day], from: next.captureTime!)
+                    if day == nextDay {
+                        #expect(byDay[p.url]?.burstID != nil && byDay[p.url]?.burstID == byDay[next.url]?.burstID,
+                                "seed=\(seed) trial=\(trial) same-day photos split")
+                    } else if let a = byDay[p.url], let b = byDay[next.url] {
+                        #expect(a.burstID != b.burstID, "seed=\(seed) trial=\(trial) different days merged")
+                    }
+                }
+            }
+
+            let unit = StackTimeUnit.allCases[rng.int(in: 0..<StackTimeUnit.allCases.count)]
+            let rawValue = unit.clampedValue(Double(rng.int(in: 1..<500)))
+            let rule = StackRule.gap(value: rawValue, unit: unit)
+            #expect(StackRule(storageValue: rule.storageValue) == rule, "seed=\(seed) trial=\(trial) storage round-trip failed")
+            let byGap = BurstGrouping.members(in: photos, rule: rule, calendar: calendar)
+            for (_, member) in byGap {
+                #expect(member.count >= 2, "seed=\(seed) trial=\(trial) singleton in custom gap stack")
+            }
         }
     }
 }

@@ -282,7 +282,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         withObservationTracking {
             _ = folder.visible
             _ = folder.currentURL
-            _ = folder.burstGap
+            _ = folder.stackRule
             _ = folder.filter
         } onChange: { [weak self] in
             // Runs before the change lands; look at the folder once it has.

@@ -494,12 +494,29 @@ final class AppModel {
         announce("\(rows[next].label), \(rows[next].value)")
     }
 
+    private func confirmRejectRestOfStack(count: Int, keptStarred: Int) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Reject \(count.formatted()) unstarred frames in this stack?"
+        if keptStarred > 0 {
+            let keptLabel = keptStarred == 1 ? "1 starred frame" : "\(keptStarred.formatted()) starred frames"
+            alert.informativeText = "\(keptLabel) will be kept. You can undo this with ⌘Z."
+        } else {
+            alert.informativeText = "You can undo this with ⌘Z."
+        }
+        alert.addButton(withTitle: "Reject \(count.formatted()) Frames")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     private func announce(_ phrase: String) {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
-    /// Whether Loupe auto-shows the compact burst mini-filmstrip when the full Film Strip is hidden.
+    /// Whether Loupe auto-shows the compact stack mini-filmstrip when the full Film Strip is hidden.
     private(set) var showBurstStrip = BurstSettings.showBurstStrip
+    /// Live stacking popover (`⌥B`), shared across Grid, Loupe, and Compare.
+    var showStackingPopover = false
 
     /// The filter and sort bar (`\`, M-20). Hiding it keeps the filter; the subtitle still says what is shown.
     private(set) var showFilterBar = false
@@ -542,7 +559,7 @@ final class AppModel {
         // Settings (M-22): the sidecar naming style applies at once. Existing sidecars are never renamed (M-22/Q1).
         folder.sidecarNaming = Self.configuredNaming
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
-        folder.burstGap = BurstSettings.configuredGap
+        folder.stackRule = BurstSettings.configuredRule
         folder.burstExpansion = BurstExpansionState(defaultMode: BurstSettings.defaultExpansionMode)
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [unowned self, folder] _ in
             MainActor.assumeIsolated {
@@ -553,8 +570,8 @@ final class AppModel {
                 // Pairing changes what the list is made of, so the open folder is read again (V-10/Q4).
                 let pairing = AppModel.pairsRawAndJpeg
                 if folder.pairsRawAndJpeg != pairing { folder.pairsRawAndJpeg = pairing; folder.flushSidecarWrites(); folder.reload() }
-                let burst = BurstSettings.configuredGap
-                if folder.burstGap != burst { folder.burstGap = burst }
+                let rule = BurstSettings.configuredRule
+                if folder.stackRule != rule { folder.stackRule = rule }
             }
         }
         // A card that was reseated or a share that came back: try the failed writes again when the app returns.
@@ -587,24 +604,32 @@ final class AppModel {
         }
         commands.register("view.burstGrouping", isOn: { [unowned self] in folder.isBurstGroupingEnabled }) { [unowned self] _ in
             let next = BurstSettings.toggle()
-            folder.burstGap = next
-            let phrase = next.isEnabled ? "Burst grouping on (\(next.title))" : "Burst grouping off"
+            folder.stackRule = next
+            let phrase = next.isEnabled ? "Stacking on (\(next.title))" : "Stacking off"
             HUD.shared.show(phrase)
             announce(phrase)
         }
+        commands.register("view.stackingOptions") { [unowned self] _ in
+            showStackingPopover.toggle()
+        }
         commands.register("view.burstCollapseAll",
                           isAvailable: { [unowned self] in folder.canCollapseBursts && !folder.visibleBurstIDs.isEmpty },
-                          title: { [unowned self] in folder.areAllBurstsCollapsed ? "Expand All Bursts" : "Collapse All Bursts" }) { [unowned self] _ in
+                          title: { [unowned self] in folder.areAllBurstsCollapsed ? "Expand All Stacks" : "Collapse All Stacks" }) { [unowned self] _ in
             let next = folder.toggleAllBursts()
             BurstSettings.setDefaultExpansionMode(next)
-            let phrase = next == .collapsed ? "Collapsed all bursts" : "Expanded all bursts"
+            let phrase = next == .collapsed ? "Collapsed all stacks" : "Expanded all stacks"
             HUD.shared.show(phrase)
             announce(phrase)
         }
         commands.register("cull.rejectBurstRest", isAvailable: { [unowned self] in
             burstKeepTargets.contains { folder.burstMember(for: $0) != nil }
         }) { [unowned self] _ in
-            let result = folder.rejectRestOfBurst(keeping: burstKeepTargets)
+            let keepers = burstKeepTargets
+            let plan = folder.planRejectRestOfBurst(keeping: keepers)
+            if plan.requiresConfirmation {
+                guard confirmRejectRestOfStack(count: plan.rejected.count, keptStarred: plan.keptStarredCount) else { return }
+            }
+            let result = folder.rejectRestOfBurst(keeping: keepers)
             if commands.mode == .compare { compare.listChanged() }
             HUD.shared.show(result.summary)
             announce(result.summary)
@@ -662,7 +687,7 @@ final class AppModel {
         commands.register("view.burstStrip", isOn: { [unowned self] in showBurstStrip }) { [unowned self] _ in
             showBurstStrip.toggle()
             BurstSettings.setShowBurstStrip(showBurstStrip)
-            let phrase = showBurstStrip ? "Burst strip on" : "Burst strip off"
+            let phrase = showBurstStrip ? "Stack strip on" : "Stack strip off"
             HUD.shared.show(phrase)
             announce(phrase)
         }
@@ -824,7 +849,7 @@ final class AppModel {
                     let collapsed = folder.collapsedBurstIDs(for: targets)
                     if !collapsed.isEmpty {
                         folder.expandBursts(collapsed)
-                        let phrase = collapsed.count == 1 ? "Expanded burst" : "Expanded \(collapsed.count) bursts"
+                        let phrase = collapsed.count == 1 ? "Expanded stack" : "Expanded \(collapsed.count) stacks"
                         HUD.shared.show(phrase)
                         announce(phrase)
                         return

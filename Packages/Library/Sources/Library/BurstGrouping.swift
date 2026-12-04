@@ -1,35 +1,178 @@
 import Foundation
 
-/// How close in capture time consecutive frames must be to form a burst.
-///
-/// The default is 1 second because cameras that omit EXIF sub-seconds (for example Leica) write whole-second
-/// timestamps only; any shorter default splits every burst from those bodies.
-public enum BurstGap: String, Sendable, Hashable, CaseIterable, Codable {
-    case off
-    case halfSecond = "0.5"
-    case oneSecond = "1"
-    case twoSeconds = "2"
+/// Time units for rolling consecutive-gap stacking.
+public enum StackTimeUnit: String, Sendable, Hashable, CaseIterable, Codable {
+    case milliseconds = "ms"
+    case seconds = "s"
+    case minutes = "min"
+    case hours = "hr"
+    case days = "days"
 
-    public static let defaultGap: BurstGap = .oneSecond
+    public static let minimumSeconds: TimeInterval = 0.001
+    public static let maximumSeconds: TimeInterval = 365 * 86_400
 
-    /// Threshold in seconds, or nil when burst grouping is off.
-    public var seconds: TimeInterval? {
+    public var secondsMultiplier: TimeInterval {
         switch self {
-        case .off: nil
-        case .halfSecond: 0.5
-        case .oneSecond: 1.0
-        case .twoSeconds: 2.0
+        case .milliseconds: 0.001
+        case .seconds: 1
+        case .minutes: 60
+        case .hours: 3_600
+        case .days: 86_400
         }
     }
 
-    public var isEnabled: Bool { seconds != nil }
+    public var pickerTitle: String {
+        switch self {
+        case .milliseconds: "ms"
+        case .seconds: "s"
+        case .minutes: "min"
+        case .hours: "hr"
+        case .days: "days"
+        }
+    }
+
+    public var minimumValue: Double { Self.minimumSeconds / secondsMultiplier }
+    public var maximumValue: Double { Self.maximumSeconds / secondsMultiplier }
+
+    /// Clamps a user-entered value to a finite positive duration in `[1 ms, 365 days]`.
+    public func clampedValue(_ value: Double) -> Double {
+        guard value.isFinite, value > 0 else { return 1 }
+        return min(max(value, minimumValue), maximumValue)
+    }
+
+    public func clampedSeconds(for value: Double) -> TimeInterval {
+        clampedValue(value) * secondsMultiplier
+    }
+
+    public func formattedTitle(for value: Double) -> String {
+        let clamped = clampedValue(value)
+        let number = Self.formatNumber(clamped)
+        let unitLabel = (self == .days && clamped == 1) ? "day" : pickerTitle
+        return "\(number) \(unitLabel)"
+    }
+
+    private static func formatNumber(_ value: Double) -> String {
+        let rounded = (value * 1000).rounded() / 1000
+        if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+            return String(Int(rounded))
+        }
+        var text = String(format: "%.3f", rounded)
+        while text.last == "0" { text.removeLast() }
+        if text.last == "." { text.removeLast() }
+        return text
+    }
+}
+
+/// Explicit state machine for how photos are grouped into stacks.
+///
+/// The default is 1 second because cameras that omit EXIF sub-seconds (for example Leica) write whole-second
+/// timestamps only; any shorter default splits every burst from those bodies.
+public enum StackRule: Sendable, Hashable, Codable {
+    case off
+    case gap(value: Double, unit: StackTimeUnit)
+    case calendarDay
+
+    public static let defaultRule: StackRule = .gap(value: 1, unit: .seconds)
+
+    public enum Preset: String, Sendable, Hashable, CaseIterable {
+        case off
+        case halfSecond
+        case oneSecond
+        case twoSeconds
+        case fiveSeconds
+        case calendarDay
+        case custom
+
+        public var title: String {
+            switch self {
+            case .off: "Off"
+            case .halfSecond: "0.5 s"
+            case .oneSecond: "1 s"
+            case .twoSeconds: "2 s"
+            case .fiveSeconds: "5 s"
+            case .calendarDay: "Calendar Day"
+            case .custom: "Custom…"
+            }
+        }
+    }
+
+    public var isEnabled: Bool {
+        if case .off = self { false } else { true }
+    }
+
+    /// Rolling gap threshold in seconds, or nil for `.off` and `.calendarDay`.
+    public var gapSeconds: TimeInterval? {
+        switch self {
+        case .off, .calendarDay: nil
+        case .gap(let value, let unit): unit.clampedSeconds(for: value)
+        }
+    }
+
+    public var preset: Preset {
+        switch self {
+        case .off: return .off
+        case .calendarDay: return .calendarDay
+        case .gap(let value, let unit):
+            if unit == .seconds {
+                switch value {
+                case 0.5: return .halfSecond
+                case 1: return .oneSecond
+                case 2: return .twoSeconds
+                case 5: return .fiveSeconds
+                default: return .custom
+                }
+            }
+            return .custom
+        }
+    }
+
+    public static func from(preset: Preset, customValue: Double, customUnit: StackTimeUnit) -> StackRule {
+        switch preset {
+        case .off: .off
+        case .halfSecond: .gap(value: 0.5, unit: .seconds)
+        case .oneSecond: .gap(value: 1, unit: .seconds)
+        case .twoSeconds: .gap(value: 2, unit: .seconds)
+        case .fiveSeconds: .gap(value: 5, unit: .seconds)
+        case .calendarDay: .calendarDay
+        case .custom: .gap(value: customUnit.clampedValue(customValue), unit: customUnit)
+        }
+    }
 
     public var title: String {
         switch self {
         case .off: "Off"
-        case .halfSecond: "0.5 s"
-        case .oneSecond: "1 s"
-        case .twoSeconds: "2 s"
+        case .calendarDay: "Calendar Day"
+        case .gap(let value, let unit): unit.formattedTitle(for: value)
+        }
+    }
+
+    /// Compact string encoding for UserDefaults. Decodes both the current format and legacy `BurstGap` values.
+    public var storageValue: String {
+        switch self {
+        case .off: "off"
+        case .calendarDay: "calendarDay"
+        case .gap(let value, let unit): "gap:\(unit.clampedValue(value)):\(unit.rawValue)"
+        }
+    }
+
+    public init?(storageValue: String) {
+        switch storageValue {
+        case "off":
+            self = .off
+        case "calendarDay":
+            self = .calendarDay
+        case "0.5":
+            self = .gap(value: 0.5, unit: .seconds)
+        case "1":
+            self = .gap(value: 1, unit: .seconds)
+        case "2":
+            self = .gap(value: 2, unit: .seconds)
+        default:
+            let parts = storageValue.split(separator: ":")
+            guard parts.count == 3, parts[0] == "gap",
+                  let rawValue = Double(parts[1]), rawValue.isFinite, rawValue > 0,
+                  let unit = StackTimeUnit(rawValue: String(parts[2])) else { return nil }
+            self = .gap(value: unit.clampedValue(rawValue), unit: unit)
         }
     }
 }
@@ -49,11 +192,11 @@ public struct BurstMember: Sendable, Hashable {
         self.count = count
     }
 
-    /// Compact label for the info strip: "Burst 3/7".
-    public var badgeText: String { "Burst \(position + 1)/\(count)" }
+    /// Compact label for the info strip: "Stack 3/7".
+    public var badgeText: String { "Stack \(position + 1)/\(count)" }
 
-    /// VoiceOver phrasing: "burst 3 of 7".
-    public var spokenSummary: String { "burst \(position + 1) of \(count)" }
+    /// VoiceOver phrasing: "stack 3 of 7".
+    public var spokenSummary: String { "stack \(position + 1) of \(count)" }
 }
 
 /// Visual connection information for one displayed cell in a chronological list (Film Strip or Grid).
@@ -222,15 +365,20 @@ public struct RejectRestResult: Sendable, Equatable {
         self.alreadyRejectedCount = alreadyRejectedCount
     }
 
+    /// Unstarred sibling count at or above which the UI asks for confirmation before rejecting.
+    public static let confirmationThreshold = 25
+
+    public var requiresConfirmation: Bool { rejected.count >= Self.confirmationThreshold }
+
     /// Human-readable confirmation phrase for the HUD and VoiceOver.
     public var summary: String {
         if rejected.isEmpty {
             if keptStarredCount > 0 {
-                return "No unstarred frames left in burst (\(keptStarredCount) starred kept)"
+                return "No unstarred frames left in stack (\(keptStarredCount) starred kept)"
             }
-            return "All other frames in burst already rejected"
+            return "All other frames in stack already rejected"
         }
-        let base = rejected.count == 1 ? "Rejected 1 frame in burst" : "Rejected \(rejected.count) frames in burst"
+        let base = rejected.count == 1 ? "Rejected 1 frame in stack" : "Rejected \(rejected.count) frames in stack"
         return keptStarredCount > 0 ? "\(base) (\(keptStarredCount) starred kept)" : base
     }
 }
@@ -240,6 +388,56 @@ public enum BurstGrouping {
     /// Sub-millisecond tolerance for `Date.timeIntervalSince`: IEEE 754 `Double` ULP at modern epoch (~8e8 s) is
     /// ~1.2e-7 s, so exact 1.000 s or 0.500 s gaps could otherwise measure slightly above the threshold.
     private static let timeEpsilon: TimeInterval = 1e-4
+
+    /// Groups photos according to `rule`. Only stacks of two or more frames are returned.
+    ///
+    /// Photos without an EXIF `captureTime` are never grouped (file modification times are never used, because
+    /// bulk copies share timestamps).
+    public static func members(in photos: [Photo], rule: StackRule, calendar: Calendar = .current) -> [URL: BurstMember] {
+        switch rule {
+        case .off:
+            return [:]
+        case .gap(let value, let unit):
+            return members(in: photos, gapSeconds: unit.clampedSeconds(for: value))
+        case .calendarDay:
+            return calendarDayMembers(in: photos, calendar: calendar)
+        }
+    }
+
+    /// Groups photos that share the same calendar day in `calendar`, ordered by EXIF capture time.
+    private static func calendarDayMembers(in photos: [Photo], calendar: Calendar) -> [URL: BurstMember] {
+        guard photos.count >= 2 else { return [:] }
+        let stamped = photos.filter { $0.captureTime != nil }.sorted(by: Photo.isOrderedBefore)
+        guard stamped.count >= 2 else { return [:] }
+
+        func dayKey(_ date: Date) -> DateComponents {
+            calendar.dateComponents([.era, .year, .month, .day], from: date)
+        }
+
+        var groups: [[URL]] = []
+        var current: [URL] = [stamped[0].url]
+        var currentDay = dayKey(stamped[0].captureTime!)
+
+        for photo in stamped.dropFirst() {
+            let day = dayKey(photo.captureTime!)
+            if day == currentDay {
+                current.append(photo.url)
+            } else {
+                if current.count >= 2 { groups.append(current) }
+                current = [photo.url]
+                currentDay = day
+            }
+        }
+        if current.count >= 2 { groups.append(current) }
+
+        var result: [URL: BurstMember] = [:]
+        for (burstID, urls) in groups.enumerated() {
+            for (position, url) in urls.enumerated() {
+                result[url] = BurstMember(burstID: burstID, position: position, count: urls.count)
+            }
+        }
+        return result
+    }
 
     /// Groups consecutive photos whose EXIF `captureTime` values are at most `gapSeconds` apart.
     ///
