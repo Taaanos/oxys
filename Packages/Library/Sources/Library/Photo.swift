@@ -14,7 +14,7 @@ public enum PhotoFormat: String, Sendable, CaseIterable {
     /// Formats whose files can carry XMP inside (Lightroom writes there instead of a sidecar, G-8).
     public var hasEmbeddedXMP: Bool {
         switch self {
-        case .jpeg, .heic, .tiff, .dng: true
+        case .jpeg, .heic, .tiff, .dng, .jxl: true
         default: false
         }
     }

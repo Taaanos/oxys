@@ -1,3 +1,4 @@
+import Containers
 import Foundation
 import ImageIO
 
@@ -74,9 +75,18 @@ public enum SidecarReader {
         return .none
     }
 
-    /// Rating and label stored inside the image (Lightroom writes there for JPEG, DNG, TIFF). ImageIO reads only
-    /// the metadata block, not the pixels.
+    /// Rating and label stored inside the image (Lightroom writes there for JPEG, DNG, TIFF, HEIC, and JXL).
+    /// ImageIO reads only the metadata block, not the pixels.
     static func embeddedProperties(of url: URL) -> XMPProperties? {
+        // JXL containers store XMP in an `xml ` or `brob`/`xml ` box that Image I/O does not expose.
+        if let data = try? Data(contentsOf: url, options: .alwaysMapped),
+           JXLMetadata.isContainer(data) {
+            guard let xmpData = JXLMetadata.xmpData(from: data),
+                  let props = try? XMPReader.parse(xmpData),
+                  props != XMPProperties()
+            else { return nil }
+            return props
+        }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else { return nil }
         var props = XMPProperties()

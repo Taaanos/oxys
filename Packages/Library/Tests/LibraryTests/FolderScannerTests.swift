@@ -55,6 +55,7 @@ struct TempFolder {
         let jxl = try #require(result.photos.first { $0.name == "p.JXL" })
         #expect(jxl.format == .jxl)
         #expect(!jxl.format.isRaw)
+        #expect(jxl.format.hasEmbeddedXMP)
     }
 
     @Test func skipsHiddenAppleDoubleSidecarsAndUnsupported() throws {

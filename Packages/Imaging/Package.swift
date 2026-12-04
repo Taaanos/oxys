@@ -17,6 +17,8 @@ let package = Package(
         .executableTarget(name: "PreviewCheck", dependencies: ["Imaging"]),
         // F-06 spike tool: CIRAWFilter neutrality flags, sharpness, geometry and decode time per corpus file.
         .executableTarget(name: "RawSpike", dependencies: ["Imaging"]),
+        // B-21 spike tool: native macOS JXL decode, thumbnail, metadata, and encode capability probe.
+        .executableTarget(name: "JxlSpike", dependencies: ["Imaging"]),
         .testTarget(name: "ImagingTests", dependencies: ["Imaging", "Containers"]),
     ]
 )

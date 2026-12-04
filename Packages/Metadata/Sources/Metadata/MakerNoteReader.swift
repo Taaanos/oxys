@@ -31,6 +31,10 @@ public enum MakerNoteReader {
         let reader = ByteReader(data: data)
         if reader.bytes(0, 16) == Data("FUJIFILMCCD-RAW ".utf8) { return readRAF(reader, data: data) }
         if reader.bytes(4, 4) == Data("ftyp".utf8), reader.bytes(8, 4) == Data("crx ".utf8) { return readCR3(reader, data: data) }
+        if let tiff = JXLMetadata.exifTIFFData(from: data),
+           let ifd0 = TIFFDirectory.firstDirectory(in: tiff, at: 0) {
+            return decode(ifd0: ifd0)
+        }
         return nil
     }
 

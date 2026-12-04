@@ -197,7 +197,9 @@ public struct PreviewSource: Sendable {
         case .raw(let located, let preview):
             decoded = try decodeEmbedded(preview, info: located.info, maxPixelSize: nil, deferred: false, subsample: factor)
         case .original(_, let jxl):
-            decoded = try decodeOriginal(gridEdge: nil, maxPixelSize: nil, deferred: false, subsample: factor, jxl: jxl)
+            // Image I/O ignores kCGImageSourceSubsampleFactor for JXL; return nil to avoid a discarded full decode.
+            if jxl != nil { return nil }
+            decoded = try decodeOriginal(gridEdge: nil, maxPixelSize: nil, deferred: false, subsample: factor, jxl: nil)
         }
         // A file that cannot be subsampled comes back at full size.
         let expected = (max(decoded.sourceWidth, decoded.sourceHeight) + factor - 1) / factor
