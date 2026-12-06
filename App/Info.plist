@@ -53,6 +53,8 @@
 			<string>openFolderFromService</string>
 			<key>NSPortName</key>
 			<string>Oxys</string>
+			<key>NSRequiredContext</key>
+			<dict/>
 			<key>NSSendFileTypes</key>
 			<array>
 				<string>public.folder</string>
