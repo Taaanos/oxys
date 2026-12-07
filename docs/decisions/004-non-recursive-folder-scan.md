@@ -1,7 +1,7 @@
 # ADR-004: Non-recursive folder scan
 
 - **Date:** 2026-09-30
-- **Status:** Accepted
+- **Status:** Superseded by ADR-015
 - **Legacy ID:** G-4
 - **Area:** library
 - **Affects:** M-01

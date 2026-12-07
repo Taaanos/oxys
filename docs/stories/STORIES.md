@@ -145,6 +145,13 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-23 | Complete JXL photo workflow | B-22, M-04, M-16, M-17, V-01, V-07 | todo |
 | B-24 | Export RAWs as JXL | B-21, B-23, V-21, V-22, V-30, V-39 | parked |
 
+| **Phase 3** | **Multi-directory, tabs, and merged views** | | |
+| B-25 | Core multi-folder model, shared live source, and diff-token labels | M-01, M-08, M-10, M-20 | todo |
+| B-26 | Multi-window architecture, native macOS tabs, and memory management | B-25, M-05, M-13, P-04 | todo |
+| B-27 | Merge, separate, and merged-view UI | B-26, M-12, M-18, M-20 | todo |
+| B-28 | Safe nested-directory selector | B-26, B-27 | todo |
+| B-29 | Merged-view export options and multi-session restore prompt | B-27, V-15, V-21 | todo |
+
 
 
 ## References
@@ -158,3 +165,4 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 - [Phase 2c: Design](phase-2c-design.md)
 - [Phase 2d: Usage fixes and polish](phase-2d-polish.md)
 - [Backlog: v1.x and later](backlog.md)
+- [Multi-directory, tabs, and merged views](multi-directory.md)
