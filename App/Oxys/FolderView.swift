@@ -20,7 +20,10 @@ struct FolderView: View {
                 EmptyStateView(kind: .opening, openFolder: {})
             case .empty(let hasSubfolderPhotos):
                 EmptyStateView(kind: .empty(hasSubfolderPhotos: hasSubfolderPhotos),
-                               openFolder: { model.commands.perform("file.open") })
+                               openFolder: { model.commands.perform("file.open") },
+                               chooseSubfolders: folder.folder.map { url in
+                                   { model.presentSubfolderSelector(for: url, mode: .replaceOrTabs) }
+                               })
             case .failed(let reason):
                 EmptyStateView(kind: .failed(reason: reason),
                                openFolder: { model.commands.perform("file.open") })
@@ -97,6 +100,12 @@ struct FolderView: View {
         .navigationSubtitle(Self.subtitle(folder, reloadKey: model.commands.keyText("file.reload")))
         .focusedSceneValue(\.activeSession, model)
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in model.handleDrop(urls) }
+        .sheet(item: Binding(
+            get: { model.subfolderSelector },
+            set: { if $0 == nil { model.dismissSubfolderSelector() } }
+        )) { request in
+            SubfolderSelectorSheet(model: model, request: request)
+        }
     }
 
     static func subtitle(_ folder: FolderModel, reloadKey: String) -> String {

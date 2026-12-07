@@ -174,6 +174,7 @@ public final class FolderModel {
         for source in sources { source.retryAndFlush() }
     }
 
+    @ObservationIgnored public var onEmptyWithSubfolders: ((URL) -> Void)?
     @ObservationIgnored private var injectedWriter: SidecarWriteQueue?
     @ObservationIgnored private var observerTokens: [(source: FolderSource, id: UUID)] = []
     @ObservationIgnored private var sourcesByFolder: [URL: FolderSource] = [:]
@@ -262,6 +263,8 @@ public final class FolderModel {
             isReadingSidecars = false
             return
         }
+
+        content = .opening(uniqueURLs[0])
 
         let nextSources = uniqueURLs.map { url in
             registry.source(
@@ -441,13 +444,21 @@ public final class FolderModel {
     }
 
     private func syncStatus() {
+        let previousContent = content
         isReadingCaptureTimes = sources.contains(where: \.isReadingCaptureTimes)
         isReadingSidecars = sources.contains(where: \.isReadingSidecars)
         isReadOnly = sources.contains(where: \.isReadOnly)
         unsavedCount = sources.reduce(0) { $0 + $1.unsavedCount }
         lastWriteFailure = sources.compactMap(\.lastWriteFailure).last
         newFileCount = sources.reduce(0) { $0 + $1.newFileCount }
-        content = resolvedContent(hasPhotos: !photos.isEmpty)
+        let nextContent = resolvedContent(hasPhotos: !photos.isEmpty)
+        content = nextContent
+        if previousContent != nextContent,
+           nextContent == .empty(hasSubfolderPhotos: true),
+           sources.count == 1,
+           let url = sources.first?.url {
+            onEmptyWithSubfolders?(url)
+        }
     }
 
     private func source(for photoURL: URL) -> FolderSource? {

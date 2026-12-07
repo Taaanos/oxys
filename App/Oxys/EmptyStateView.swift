@@ -13,6 +13,7 @@ struct EmptyStateView: View {
 
     let kind: Kind
     let openFolder: () -> Void
+    var chooseSubfolders: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
@@ -59,8 +60,15 @@ struct EmptyStateView: View {
                              : "Choose a folder containing supported RAW, JPEG, HEIC, or TIFF files.")
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    Button("Open Another Folder…", action: openFolder)
-                        .controlSize(.large)
+                    HStack(spacing: 12) {
+                        if hasSubfolderPhotos, let chooseSubfolders {
+                            Button("Choose Subfolders…", action: chooseSubfolders)
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
+                        }
+                        Button("Open Another Folder…", action: openFolder)
+                            .controlSize(.large)
+                    }
                 }
                 .padding(24)
 

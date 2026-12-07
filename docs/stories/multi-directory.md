@@ -103,11 +103,11 @@ This feature adds multi-folder support across two clear layers:
 - Add unit tests in `LibraryTests` verifying `FolderTreeScanner` safety (symbolic link loops, hidden files, empty/video-only folders, deep nesting, cancellation).
 
 **Acceptance criteria**
-- [ ] Opening a leaf photo folder opens directly with no selector sheet.
-- [ ] Opening a parent directory with zero direct photos (such as `2026/` or `02026/`) automatically opens the tree selector without hanging the UI.
-- [ ] Folders with zero supported photos (such as `video/`) are excluded automatically; symbolic links cannot cause infinite recursion.
-- [ ] Toggling `RAW only` or filtering by folder name excludes `non-raw/` folders before Oxys loads EXIF or sidecars.
-- [ ] `Open as Tabs` opens one tab per checked folder; `Open Merged` opens all checked folders in one merged view.
+- [x] Opening a leaf photo folder opens directly with no selector sheet.
+- [x] Opening a parent directory with zero direct photos (such as `2026/` or `02026/`) automatically opens the tree selector without hanging the UI.
+- [x] Folders with zero supported photos (such as `video/`) are excluded automatically; symbolic links cannot cause infinite recursion.
+- [x] Toggling `RAW only` or filtering by folder name excludes `non-raw/` folders before Oxys loads EXIF or sidecars.
+- [x] `Open as Tabs` opens one tab per checked folder; `Open Merged` opens all checked folders in one merged view.
 
 **Decisions**
 - **Decided:** Trigger the selector automatically only when a folder has zero direct photos and photo-bearing subfolders; do not add a separate `Open Subfolders…` menu item.

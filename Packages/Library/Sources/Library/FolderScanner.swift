@@ -6,11 +6,9 @@ import Metadata
 public enum FolderScanner {
     public struct Result: Sendable {
         public var photos: [Photo]
-        /// Set when `photos` is empty but a subfolder (up to `hintDepth` levels down, as on a card's `DCIM/100XXXXX`) holds some (G-4).
+        /// Set when `photos` is empty but a non-symlink subfolder holds supported photos (ADR-015, B-28).
         public var subfolderHasPhotos: Bool
     }
-
-    static let hintDepth = 3
 
     /// With `pairing`, a RAW and its camera JPEG or HEIC come back as one photo (V-10).
     public static func scan(_ folder: URL, pairing: Bool = true) throws -> Result {
@@ -19,7 +17,7 @@ public enum FolderScanner {
         var photos = try list(folder)
         if pairing { photos = RawJpegPairing.pair(photos) }
         photos.sort(by: Photo.isOrderedBefore)   // modification date for now; capture times re-sort later
-        return Result(photos: photos, subfolderHasPhotos: photos.isEmpty && hasPhotos(inSubfoldersOf: folder, depth: hintDepth))
+        return Result(photos: photos, subfolderHasPhotos: photos.isEmpty && FolderTreeScanner.hasPhotoBearingSubfolder(in: folder))
     }
 
     static func list(_ folder: URL) throws -> [Photo] {
@@ -41,18 +39,6 @@ public enum FolderScanner {
                                 modificationDate: values.contentModificationDate ?? .distantPast))
         }
         return photos
-    }
-
-    static func hasPhotos(inSubfoldersOf folder: URL, depth: Int) -> Bool {
-        guard depth > 0,
-              let entries = try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
-        else { return false }
-        for url in entries where (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-            if let photos = try? list(url), !photos.isEmpty { return true }
-            if hasPhotos(inSubfoldersOf: url, depth: depth - 1) { return true }
-        }
-        return false
     }
 
     /// Reads capture times for `photos` with at most `width` files in flight and returns them in the order of `photos`.

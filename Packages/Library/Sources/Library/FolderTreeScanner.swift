@@ -1,0 +1,287 @@
+import Diagnostics
+import Foundation
+
+/// A directory node discovered by `FolderTreeScanner`, holding direct and subtree photo counts.
+public struct FolderTreeNode: Sendable, Identifiable, Equatable, Hashable {
+    public let id: URL
+    public let url: URL
+    public let name: String
+    public let directRawCount: Int
+    public let directNonRawCount: Int
+    public let totalRawCount: Int
+    public let totalNonRawCount: Int
+    /// Photo-bearing child folders, or `nil` when leaf-only (required by SwiftUI `OutlineGroup`).
+    public let children: [FolderTreeNode]?
+
+    public init(
+        url: URL,
+        name: String? = nil,
+        directRawCount: Int,
+        directNonRawCount: Int,
+        totalRawCount: Int? = nil,
+        totalNonRawCount: Int? = nil,
+        children: [FolderTreeNode]? = nil
+    ) {
+        let standardized = url.standardizedFileURL
+        self.id = standardized
+        self.url = standardized
+        self.name = name ?? standardized.lastPathComponent
+        self.directRawCount = directRawCount
+        self.directNonRawCount = directNonRawCount
+        let childRaw = children?.reduce(0) { $0 + $1.totalRawCount } ?? 0
+        let childNonRaw = children?.reduce(0) { $0 + $1.totalNonRawCount } ?? 0
+        self.totalRawCount = totalRawCount ?? (directRawCount + childRaw)
+        self.totalNonRawCount = totalNonRawCount ?? (directNonRawCount + childNonRaw)
+        self.children = (children?.isEmpty == false) ? children : nil
+    }
+
+    public var directPhotoCount: Int { directRawCount + directNonRawCount }
+    public var totalPhotoCount: Int { totalRawCount + totalNonRawCount }
+    public var hasDirectPhotos: Bool { directPhotoCount > 0 }
+    public var hasDirectRawPhotos: Bool { directRawCount > 0 }
+
+    public func directCount(rawOnly: Bool) -> Int {
+        rawOnly ? directRawCount : directPhotoCount
+    }
+
+    public func totalCount(rawOnly: Bool) -> Int {
+        rawOnly ? totalRawCount : totalPhotoCount
+    }
+}
+
+/// Summary and pruned tree returned by `FolderTreeScanner`.
+public struct FolderTreeScanResult: Sendable, Equatable {
+    public let rootURL: URL
+    public let children: [FolderTreeNode]
+    public let totalRawCount: Int
+    public let totalNonRawCount: Int
+    public let scannedDirectoryCount: Int
+
+    public init(
+        rootURL: URL,
+        children: [FolderTreeNode],
+        totalRawCount: Int,
+        totalNonRawCount: Int,
+        scannedDirectoryCount: Int
+    ) {
+        self.rootURL = rootURL.standardizedFileURL
+        self.children = children
+        self.totalRawCount = totalRawCount
+        self.totalNonRawCount = totalNonRawCount
+        self.scannedDirectoryCount = scannedDirectoryCount
+    }
+
+    public var totalPhotoCount: Int { totalRawCount + totalNonRawCount }
+    public var isEmpty: Bool { children.isEmpty }
+}
+
+/// Safe, off-main-thread, cancelable directory tree scanner for photo-bearing subfolders (B-28).
+/// Skips hidden files, AppleDouble `._*` files, symbolic links, packages, and zero-photo folders.
+public enum FolderTreeScanner {
+    public static let defaultMaxDepth = 16
+
+    private static let resourceKeys: [URLResourceKey] = [
+        .isRegularFileKey,
+        .isDirectoryKey,
+        .isSymbolicLinkKey,
+        .isPackageKey
+    ]
+    private static let resourceKeySet = Set(resourceKeys)
+
+    /// Scans `root` off the main thread and returns only photo-bearing subtrees.
+    public static func scan(root: URL, maxDepth: Int = defaultMaxDepth) async throws -> FolderTreeScanResult {
+        try Task.checkCancellation()
+        let worker = Task.detached(priority: .userInitiated) {
+            try scanSync(root: root, maxDepth: maxDepth)
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    /// Returns true if `folder` directly contains at least one supported photo file (ignoring symlinks and hidden files).
+    public static func hasDirectPhotos(in folder: URL) -> Bool {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) else { return false }
+
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        for url in entries {
+            let name = url.lastPathComponent
+            guard !name.hasPrefix("."),
+                  PhotoFormat(pathExtension: url.pathExtension) != nil,
+                  let values = try? url.resourceValues(forKeys: keys),
+                  values.isSymbolicLink != true,
+                  values.isRegularFile == true
+            else { continue }
+            return true
+        }
+        return false
+    }
+
+    /// Returns true if any non-symlink subfolder within `maxDepth` levels contains at least one supported photo.
+    public static func hasPhotoBearingSubfolder(in folder: URL, maxDepth: Int = defaultMaxDepth) -> Bool {
+        guard maxDepth > 0 else { return false }
+        var visited: Set<URL> = [FolderSourceRegistry.canonicalURL(for: folder)]
+        return containsSubfolderPhoto(in: folder, depth: 0, maxDepth: maxDepth, visited: &visited)
+    }
+
+    // MARK: - Private synchronous implementation
+
+    private static func scanSync(root: URL, maxDepth: Int) throws -> FolderTreeScanResult {
+        let token = Perf.begin(.folderScan)
+        defer { Perf.end(token) }
+
+        var visited: Set<URL> = [FolderSourceRegistry.canonicalURL(for: root)]
+        var scannedDirectoryCount = 0
+        let rootCounts = try scanDirectory(
+            root,
+            depth: 0,
+            maxDepth: maxDepth,
+            visited: &visited,
+            scannedDirectoryCount: &scannedDirectoryCount
+        )
+        return FolderTreeScanResult(
+            rootURL: root,
+            children: rootCounts.children,
+            totalRawCount: rootCounts.directRaw + rootCounts.children.reduce(0) { $0 + $1.totalRawCount },
+            totalNonRawCount: rootCounts.directNonRaw + rootCounts.children.reduce(0) { $0 + $1.totalNonRawCount },
+            scannedDirectoryCount: scannedDirectoryCount
+        )
+    }
+
+    private struct DirectoryScan {
+        let directRaw: Int
+        let directNonRaw: Int
+        let children: [FolderTreeNode]
+    }
+
+    private static func scanDirectory(
+        _ directory: URL,
+        depth: Int,
+        maxDepth: Int,
+        visited: inout Set<URL>,
+        scannedDirectoryCount: inout Int
+    ) throws -> DirectoryScan {
+        try Task.checkCancellation()
+        scannedDirectoryCount += 1
+
+        let entries: [URL]
+        do {
+            entries = try FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: resourceKeys,
+                options: [.skipsHiddenFiles]
+            )
+        } catch {
+            if depth == 0 { throw error }
+            return DirectoryScan(directRaw: 0, directNonRaw: 0, children: [])
+        }
+
+        var directRaw = 0
+        var directNonRaw = 0
+        var subdirs: [URL] = []
+
+        for url in entries {
+            let name = url.lastPathComponent
+            // Skip dot-files and AppleDouble `._*` entries explicitly.
+            guard !name.hasPrefix("."),
+                  let values = try? url.resourceValues(forKeys: resourceKeySet),
+                  values.isSymbolicLink != true,
+                  values.isPackage != true
+            else { continue }
+
+            if values.isRegularFile == true {
+                if let format = PhotoFormat(pathExtension: url.pathExtension) {
+                    if format.isRaw {
+                        directRaw += 1
+                    } else {
+                        directNonRaw += 1
+                    }
+                }
+            } else if values.isDirectory == true, depth < maxDepth {
+                subdirs.append(url)
+            }
+        }
+
+        var childNodes: [FolderTreeNode] = []
+        for subdir in subdirs {
+            try Task.checkCancellation()
+            let canonical = FolderSourceRegistry.canonicalURL(for: subdir)
+            guard visited.insert(canonical).inserted else { continue }
+
+            let sub = try scanDirectory(
+                subdir,
+                depth: depth + 1,
+                maxDepth: maxDepth,
+                visited: &visited,
+                scannedDirectoryCount: &scannedDirectoryCount
+            )
+            let childTotalRaw = sub.directRaw + sub.children.reduce(0) { $0 + $1.totalRawCount }
+            let childTotalNonRaw = sub.directNonRaw + sub.children.reduce(0) { $0 + $1.totalNonRawCount }
+            guard childTotalRaw + childTotalNonRaw > 0 else { continue }
+
+            childNodes.append(
+                FolderTreeNode(
+                    url: subdir,
+                    name: subdir.lastPathComponent,
+                    directRawCount: sub.directRaw,
+                    directNonRawCount: sub.directNonRaw,
+                    totalRawCount: childTotalRaw,
+                    totalNonRawCount: childTotalNonRaw,
+                    children: sub.children
+                )
+            )
+        }
+
+        childNodes.sort {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        return DirectoryScan(directRaw: directRaw, directNonRaw: directNonRaw, children: childNodes)
+    }
+
+    private static func containsSubfolderPhoto(
+        in directory: URL,
+        depth: Int,
+        maxDepth: Int,
+        visited: inout Set<URL>
+    ) -> Bool {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: resourceKeys,
+            options: [.skipsHiddenFiles]
+        ) else { return false }
+
+        var subdirs: [URL] = []
+        for url in entries {
+            let name = url.lastPathComponent
+            guard !name.hasPrefix("."),
+                  let values = try? url.resourceValues(forKeys: resourceKeySet),
+                  values.isSymbolicLink != true,
+                  values.isPackage != true
+            else { continue }
+
+            if depth > 0,
+               values.isRegularFile == true,
+               PhotoFormat(pathExtension: url.pathExtension) != nil {
+                return true
+            }
+            if values.isDirectory == true, depth < maxDepth {
+                subdirs.append(url)
+            }
+        }
+
+        for subdir in subdirs {
+            let canonical = FolderSourceRegistry.canonicalURL(for: subdir)
+            guard visited.insert(canonical).inserted else { continue }
+            if containsSubfolderPhoto(in: subdir, depth: depth + 1, maxDepth: maxDepth, visited: &visited) {
+                return true
+            }
+        }
+        return false
+    }
+}

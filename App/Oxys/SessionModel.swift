@@ -21,6 +21,16 @@ final class SessionModel: Identifiable {
         case openChoice(target: OpenTarget, selectedIndex: Int = 0)
     }
 
+    struct SubfolderSelectorRequest: Identifiable, Equatable {
+        enum Mode: Equatable {
+            case replaceOrTabs
+            case addToCurrentView
+        }
+        let id = UUID()
+        let rootURL: URL
+        let mode: Mode
+    }
+
     /// Keyboard focus inside the inspector sidebar.
     enum InspectorFocus: Equatable {
         case inactive(lastID: String? = nil)
@@ -61,6 +71,7 @@ final class SessionModel: Identifiable {
     private(set) var memoryLifecycle = SessionMemoryLifecycle()
 
     private(set) var modalOverlay: ModalOverlay = .none
+    private(set) var subfolderSelector: SubfolderSelectorRequest?
     var showCheatSheet: Bool { if case .cheatSheet = modalOverlay { true } else { false } }
     var cheatSearch: String {
         get { if case .cheatSheet(let search, _) = modalOverlay { search } else { "" } }
@@ -124,6 +135,7 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private var defaultsObserver: Any?
     @ObservationIgnored private var lastSavedSession: SessionState?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
+    @ObservationIgnored private var addFolderTask: Task<Void, Never>?
     @ObservationIgnored private var isClosed = false
 
     /// The sidecar naming style chosen in Settings (`name.xmp` until changed).
@@ -158,6 +170,9 @@ final class SessionModel: Identifiable {
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
         folder.stackRule = BurstSettings.configuredRule
         folder.burstExpansion = BurstExpansionState(defaultMode: BurstSettings.defaultExpansionMode)
+        folder.onEmptyWithSubfolders = { [weak self] url in
+            self?.presentSubfolderSelector(for: url, mode: .replaceOrTabs)
+        }
         grid.showFolderHeaders = showFolderHeaders
 
         registerCommands()
@@ -344,6 +359,8 @@ final class SessionModel: Identifiable {
         isClosed = true
         watchTask?.cancel()
         watchTask = nil
+        addFolderTask?.cancel()
+        addFolderTask = nil
         if let defaultsObserver {
             NotificationCenter.default.removeObserver(defaultsObserver)
             self.defaultsObserver = nil
@@ -357,6 +374,7 @@ final class SessionModel: Identifiable {
         commands.mainWindowOpen = false
         commands.cancelHeldKeys()
         modalOverlay = .none
+        subfolderSelector = nil
         if commands.mode == .compare {
             compare.end()
             commands.mode = .loupe
@@ -389,6 +407,7 @@ final class SessionModel: Identifiable {
     }
 
     private func openFolder(_ url: URL, forcedMode: ViewMode?, focusing focusedNames: [String]) {
+        subfolderSelector = nil
         saveSession()
         let session = store.sessions?.load(for: url)
         commands.mode = forcedMode ?? session.flatMap { ViewMode(rawValue: $0.mode) }.flatMap { $0 == .compare ? nil : $0 } ?? .grid
@@ -404,13 +423,26 @@ final class SessionModel: Identifiable {
     }
 
     func addFolder(_ url: URL) {
-        saveSession()
-        grid.noteOpening()
-        folder.open(folder.folders + [url])
-        store.noteRecent(url)
+        addFolderTask?.cancel()
+        addFolderTask = Task { @MainActor [weak self] in
+            let (hasDirect, hasSubfolders) = await Task.detached(priority: .userInitiated) {
+                (FolderTreeScanner.hasDirectPhotos(in: url),
+                 FolderTreeScanner.hasPhotoBearingSubfolder(in: url))
+            }.value
+            guard let self, !Task.isCancelled, !self.isClosed else { return }
+            if !hasDirect && hasSubfolders {
+                self.presentSubfolderSelector(for: url, mode: .addToCurrentView)
+            } else {
+                self.saveSession()
+                self.grid.noteOpening()
+                self.folder.open(self.folder.folders + [url])
+                self.store.noteRecent(url)
+            }
+        }
     }
 
     func openMerged(_ urls: [URL]) {
+        subfolderSelector = nil
         saveSession()
         commands.mode = .grid
         grid.noteOpening()
@@ -547,6 +579,47 @@ final class SessionModel: Identifiable {
     func closeOpenChoice() {
         guard case .openChoice = modalOverlay else { return }
         modalOverlay = .none
+    }
+
+    func presentSubfolderSelector(for url: URL, mode: SubfolderSelectorRequest.Mode) {
+        modalOverlay = .none
+        subfolderSelector = SubfolderSelectorRequest(rootURL: url, mode: mode)
+    }
+
+    func dismissSubfolderSelector() {
+        subfolderSelector = nil
+    }
+
+    func openSubfoldersAsTabs(_ urls: [URL], mode: SubfolderSelectorRequest.Mode) {
+        dismissSubfolderSelector()
+        guard !urls.isEmpty else { return }
+        if mode == .replaceOrTabs, folder.content != .photos {
+            open(urls[0])
+            for url in urls.dropFirst() {
+                store.openInNewTab(OpenTarget(folder: url), relativeTo: attachedWindow)
+            }
+        } else {
+            for url in urls {
+                store.openInNewTab(OpenTarget(folder: url), relativeTo: attachedWindow)
+            }
+        }
+    }
+
+    func openSubfoldersMerged(_ urls: [URL], mode: SubfolderSelectorRequest.Mode) {
+        dismissSubfolderSelector()
+        guard !urls.isEmpty else { return }
+        if mode == .addToCurrentView {
+            let combined = folder.folders + urls
+            if combined.count == 1 {
+                open(combined[0])
+            } else {
+                openMerged(combined)
+            }
+        } else if urls.count == 1 {
+            open(urls[0])
+        } else {
+            openMerged(urls)
+        }
     }
 
     func performOpenChoice(_ choice: FolderOpenChoice, target: OpenTarget) {
