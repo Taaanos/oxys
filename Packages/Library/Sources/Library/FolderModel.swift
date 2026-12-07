@@ -45,6 +45,26 @@ public final class FolderModel {
         folderLabels[photo.folderURL] ?? photo.folderURL.lastPathComponent
     }
 
+    /// Window and tab title derived from open folders and their diff-token labels.
+    public var displayTitle: String {
+        switch folders.count {
+        case 0:
+            return "Oxys"
+        case 1:
+            return folders[0].lastPathComponent
+        case 2:
+            let labels = folderLabels
+            let first = labels[folders[0]] ?? folders[0].lastPathComponent
+            let second = labels[folders[1]] ?? folders[1].lastPathComponent
+            return "\(first) + \(second)"
+        default:
+            let labels = folderLabels
+            let first = labels[folders[0]] ?? folders[0].lastPathComponent
+            let second = labels[folders[1]] ?? folders[1].lastPathComponent
+            return "\(first), \(second) +\(folders.count - 2)"
+        }
+    }
+
     /// Every photo across all open sources, in capture-time order. Decisions and sidecars are kept here;
     /// what the photographer sees and moves through is `visible`.
     public private(set) var photos: [Photo] = [] { didSet { visibleVersion &+= 1 } }
@@ -275,6 +295,52 @@ public final class FolderModel {
         rebuildPhotos(removed: [])
         syncStatus()
         applyPendingRestoreAndFocusIfNeeded()
+    }
+
+    /// Drops one folder from a merged view without reloading surviving folders.
+    @discardableResult
+    public func removeFolder(_ url: URL) -> Bool {
+        guard sources.count >= 2 else { return false }
+        let targetCanonical = FolderSourceRegistry.canonicalURL(for: url)
+        guard let sourceIndex = sources.firstIndex(where: { $0.canonicalURL == targetCanonical }) else {
+            return false
+        }
+        let removedSource = sources.remove(at: sourceIndex)
+
+        var keptTokens: [(source: FolderSource, id: UUID)] = []
+        for entry in observerTokens {
+            if entry.source === removedSource {
+                entry.source.removeObserver(entry.id)
+            } else {
+                keptTokens.append(entry)
+            }
+        }
+        observerTokens = keptTokens
+
+        var map: [URL: FolderSource] = [:]
+        for source in sources {
+            map[source.url] = source
+            map[source.url.standardizedFileURL] = source
+            map[source.canonicalURL] = source
+            map[source.canonicalURL.standardizedFileURL] = source
+        }
+        sourcesByFolder = map
+
+        let removedURLs = Set(removedSource.photos.map(\.url))
+        var nextFilter = filter
+        nextFilter.folders = Set(nextFilter.folders.filter {
+            FolderSourceRegistry.canonicalURL(for: $0) != targetCanonical
+        })
+        if sources.count == 1, nextFilter.sortKey == .folder || nextFilter.sortKey == .folderThenCaptureTime {
+            nextFilter.sortKey = .captureTime
+        }
+        if nextFilter != filter {
+            filter = nextFilter
+        }
+
+        rebuildPhotos(removed: removedURLs)
+        syncStatus()
+        return true
     }
 
     /// Re-reads the open folder(s) from disk (the "reload" of the new-files banner).

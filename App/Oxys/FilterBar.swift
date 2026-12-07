@@ -18,34 +18,39 @@ struct FilterBar: View {
 
     var body: some View {
         let filter = model.folder.filter
-        HStack(spacing: 14) {
-            Toggle("Filter", isOn: Binding(get: { filter.isOn }, set: { _ in model.commands.perform("filter.enabled") }))
-                .toggleStyle(.switch).controlSize(.mini)
-                .help("Filtering on or off\(model.commands.hint("filter.enabled"))")
-            stars(filter)
-            labels(filter)
-            Picker("Rejects", selection: Binding(
-                get: { filter.rejects }, set: { new in model.setFilter { $0.rejects = new } })) {
-                ForEach(RejectFilter.allCases, id: \.self) { Text($0.title).tag($0) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                Toggle("Filter", isOn: Binding(get: { filter.isOn }, set: { _ in model.commands.perform("filter.enabled") }))
+                    .toggleStyle(.switch).controlSize(.mini)
+                    .help("Filtering on or off\(model.commands.hint("filter.enabled"))")
+                stars(filter)
+                labels(filter)
+                Picker("Rejects", selection: Binding(
+                    get: { filter.rejects }, set: { new in model.setFilter { $0.rejects = new } })) {
+                    ForEach(RejectFilter.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden().fixedSize()
+                .help("Rejected photos\(model.commands.keyText("filter.rejects.cycle").isEmpty ? "" : " (\(model.commands.keyText("filter.rejects.cycle")) cycles)")")
+                .accessibilityLabel("Rejected photos")
+                Button("Reset") { model.commands.perform("filter.clear") }
+                    .disabled(!filter.hasCriteria)
+                    .help("Clear all filter criteria\(model.commands.hint("filter.clear"))")
+                Spacer(minLength: 8)
+                sort(filter)
+                InlineSearchField(
+                    prompt: "Find by filename",
+                    text: Binding(
+                        get: { filter.search },
+                        set: { new in model.folder.updateFilter { $0.search = new; $0.isOn = true } }),
+                    focused: $searchFocused,
+                    onSubmit: { NSApp.keyWindow?.makeFirstResponder(nil) },
+                    onBackslash: { model.commands.perform("filter.bar") }
+                )
+                .frame(width: 180)
             }
-            .labelsHidden().fixedSize()
-            .help("Rejected photos\(model.commands.keyText("filter.rejects.cycle").isEmpty ? "" : " (\(model.commands.keyText("filter.rejects.cycle")) cycles)")")
-            .accessibilityLabel("Rejected photos")
-            Button("Reset") { model.commands.perform("filter.clear") }
-                .disabled(!filter.hasCriteria)
-                .help("Clear all filter criteria\(model.commands.hint("filter.clear"))")
-            Spacer(minLength: 8)
-            sort(filter)
-            InlineSearchField(
-                prompt: "Find by filename",
-                text: Binding(
-                    get: { filter.search },
-                    set: { new in model.folder.updateFilter { $0.search = new; $0.isOn = true } }),
-                focused: $searchFocused,
-                onSubmit: { NSApp.keyWindow?.makeFirstResponder(nil) },
-                onBackslash: { model.commands.perform("filter.bar") }
-            )
-            .frame(width: 180)
+            if model.folder.folders.count >= 2 {
+                foldersRow(filter)
+            }
         }
         .controlSize(.small)
         .padding(.horizontal, 12)
@@ -126,6 +131,59 @@ struct FilterBar: View {
             .accessibilityLabel("No label")
             .accessibilityAddTraits(filter.noLabel ? .isSelected : [])
         }
+    }
+
+    @ViewBuilder private func foldersRow(_ filter: PhotoFilter) -> some View {
+        let folders = model.folder.folders
+        let labels = model.folder.folderLabels
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Text("Folders")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                folderPill(title: "All", isSelected: filter.folders.isEmpty, help: "Show photos from all open folders") {
+                    model.setFilter { $0.folders = [] }
+                }
+                ForEach(folders, id: \.self) { url in
+                    let label = labels[url] ?? url.lastPathComponent
+                    let selected = filter.folders.contains {
+                        FolderSourceRegistry.canonicalURL(for: $0) == FolderSourceRegistry.canonicalURL(for: url)
+                    }
+                    folderPill(title: label, isSelected: selected, help: url.path) {
+                        let canonical = FolderSourceRegistry.canonicalURL(for: url)
+                        model.setFilter { next in
+                            if let existing = next.folders.first(where: { FolderSourceRegistry.canonicalURL(for: $0) == canonical }) {
+                                next.folders.remove(existing)
+                            } else {
+                                next.folders.insert(url)
+                            }
+                        }
+                    }
+                    .contextMenu {
+                        Button("Remove “\(label)” from View") {
+                            model.removeFolder(url)
+                        }
+                        Button("Reveal Folder in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func folderPill(title: String, isSelected: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(.caption.weight(isSelected ? .semibold : .regular))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(isSelected ? Color.accentColor.opacity(0.25) : Color.primary.opacity(0.08),
+                        in: Capsule())
+            .overlay(Capsule().strokeBorder(isSelected ? Color.accentColor.opacity(0.8) : .clear, lineWidth: 1))
+            .help(help)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func sort(_ filter: PhotoFilter) -> some View {

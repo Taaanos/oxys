@@ -92,9 +92,12 @@ private struct ComparePaneView: View {
                     if model.autoAdvance { AutoAdvanceBadge() }
                 }
                 if model.infoVisible {
+                    let multi = folder.folders.count >= 2
                     InfoStrip(photo: pane.shown, decision: pane.shown.flatMap { folder.decision(for: $0.url) }, zoom: pane.zoomInfo,
                               truth: loupe.showTruthBadge ? pane.truthBadge : nil,
                               burst: pane.shown.flatMap { folder.burstMember(for: $0.url) },
+                              folderLabel: multi ? pane.shown.map { folder.folderLabel(for: $0) } : nil,
+                              folderPath: multi ? pane.shown?.folderURL.path : nil,
                               exifFields: model.exifVisible ? pane.exif?.compareFields(against: compare.pane(pane.side.other).exif) ?? [] : [],
                               showsDecision: loupe.showDecision, pulse: compare.cullPulse[pane.side])
                 }

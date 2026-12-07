@@ -34,7 +34,10 @@ struct TableCommands: Commands {
         if center.table.hasItems(in: .filter) {
             CommandMenu("Filter") { TableItems(center: center, menu: .filter) }
         }
-        CommandGroup(after: .windowArrangement) { TableItems(center: center, menu: .window) }
+        CommandGroup(after: .windowArrangement) {
+            TableItems(center: center, menu: .window)
+            RemoveFolderMenu(session: session)
+        }
         CommandGroup(after: .help) { TableItems(center: center, menu: .help) }
     }
 }
@@ -123,5 +126,23 @@ private struct EditInMenu: View {
                     .disabled((session?.folder.cullTargets.isEmpty ?? true) || !store.editors.isInstalled(editor))
             }
         }
+    }
+}
+
+/// "Remove Folder from View" (B-27): disabled until two or more folders are open in the active view.
+private struct RemoveFolderMenu: View {
+    let session: SessionModel?
+
+    var body: some View {
+        let folders = session?.folder.folders ?? []
+        let labels = session?.folder.folderLabels ?? [:]
+        Menu("Remove Folder from View") {
+            ForEach(folders, id: \.self) { url in
+                Button(labels[url] ?? url.lastPathComponent) {
+                    session?.removeFolder(url)
+                }
+            }
+        }
+        .disabled(folders.count < 2)
     }
 }

@@ -33,6 +33,14 @@ struct InspectorView: View {
                 if let photo {
                     Text(photo.name).font(.headline.monospaced()).textSelection(.enabled)
                         .accessibilityAddTraits(.isHeader)
+                    if folder.folders.count >= 2 {
+                        Label(folder.folderLabel(for: photo), systemImage: "folder")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(photo.folderURL.path)
+                    }
                     if let companion = photo.companion {
                         Text("RAW+JPEG with \(companion.url.lastPathComponent)").font(.callout).foregroundStyle(.secondary)
                     }
@@ -40,6 +48,7 @@ struct InspectorView: View {
                         Text("Stack \(burst.position + 1) of \(burst.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     histogramSection(photo)
+                    if !folderRows.isEmpty { section("Folder") { ForEach(folderRows) { row($0) } } }
                     if let lens = lensRow { section("RAW") { row(lens) } }
                     exifSection
                     sidecarSection(photo, folder: folder)
@@ -133,7 +142,15 @@ struct InspectorView: View {
         }
     }
 
-    private var rows: [Row] { (lensRow.map { [$0] } ?? []) + exifRows + sidecarRows }
+    private var folderRows: [Row] {
+        guard let photo, model.folder.folders.count >= 2 else { return [] }
+        return [
+            Row(id: "folder.label", label: "Folder", value: model.folder.folderLabel(for: photo)),
+            Row(id: "folder.path", label: "Path", value: photo.folderURL.path),
+        ]
+    }
+
+    private var rows: [Row] { folderRows + (lensRow.map { [$0] } ?? []) + exifRows + sidecarRows }
 
     // MARK: sections
 

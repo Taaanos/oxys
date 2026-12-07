@@ -86,7 +86,12 @@ final class AppStore {
     }
 
     struct PendingOpen {
-        let target: OpenTarget?
+        enum Destination {
+            case target(OpenTarget)
+            case folders([URL])
+        }
+
+        let destination: Destination?
         let placement: WindowPlacement
     }
 
@@ -205,15 +210,68 @@ final class AppStore {
 
     func openInNewTab(_ target: OpenTarget?, relativeTo parent: NSWindow? = nil) {
         let anchor = parent ?? activeSession?.attachedWindow ?? openSessions.first?.attachedWindow
-        pendingOpens.append(PendingOpen(target: target, placement: .newTab(parent: anchor)))
+        pendingOpens.append(PendingOpen(destination: target.map(PendingOpen.Destination.target), placement: .newTab(parent: anchor)))
         openSwiftUIWindow?()
         NSApp.activate()
     }
 
     func openInNewWindow(_ target: OpenTarget?) {
-        pendingOpens.append(PendingOpen(target: target, placement: .newWindow))
+        pendingOpens.append(PendingOpen(destination: target.map(PendingOpen.Destination.target), placement: .newWindow))
         openSwiftUIWindow?()
         NSApp.activate()
+    }
+
+    func openFoldersInNewTab(_ urls: [URL], relativeTo parent: NSWindow? = nil) {
+        let anchor = parent ?? activeSession?.attachedWindow ?? openSessions.first?.attachedWindow
+        pendingOpens.append(PendingOpen(destination: .folders(urls), placement: .newTab(parent: anchor)))
+        openSwiftUIWindow?()
+        NSApp.activate()
+    }
+
+    func mergeCandidateSessions(for active: SessionModel) -> [SessionModel] {
+        if let windows = active.attachedWindow?.tabGroup?.windows {
+            let tabSessions = windows.compactMap { win in openSessions.first { $0.attachedWindow === win } }
+                .filter { !$0.folder.folders.isEmpty }
+            if tabSessions.count >= 2 {
+                return tabSessions
+            }
+        }
+        return openSessions.filter { !$0.folder.folders.isEmpty }
+    }
+
+    func canMergeTabs(for active: SessionModel) -> Bool {
+        let candidates = mergeCandidateSessions(for: active)
+        let snapshots = candidates.map { TabMergePlanner.SessionSnapshot(id: $0.id, folders: $0.folder.folders) }
+        return TabMergePlanner.planMerge(sessions: snapshots, activeID: active.id) != nil
+    }
+
+    func mergeTabs(into active: SessionModel) {
+        let candidates = mergeCandidateSessions(for: active)
+        let snapshots = candidates.map { TabMergePlanner.SessionSnapshot(id: $0.id, folders: $0.folder.folders) }
+        guard let plan = TabMergePlanner.planMerge(sessions: snapshots, activeID: active.id) else { return }
+
+        // Open merged view first so FolderSourceRegistry retains live sources while source tabs close.
+        active.openMerged(plan.mergedFolders)
+        for id in plan.closeSessionIDs {
+            if let victim = openSessions.first(where: { $0.id == id }) {
+                victim.attachedWindow?.close()
+            }
+        }
+    }
+
+    func openMergedView(from active: SessionModel) {
+        let candidates = mergeCandidateSessions(for: active)
+        let snapshots = candidates.map { TabMergePlanner.SessionSnapshot(id: $0.id, folders: $0.folder.folders) }
+        guard let plan = TabMergePlanner.planMerge(sessions: snapshots, activeID: active.id) else { return }
+        openFoldersInNewTab(plan.mergedFolders, relativeTo: active.attachedWindow)
+    }
+
+    func separateTabs(from active: SessionModel) {
+        guard let plan = TabMergePlanner.planSeparate(folders: active.folder.folders) else { return }
+        active.open(plan.keep)
+        for url in plan.openInNewTabs {
+            openInNewTab(OpenTarget(folder: url), relativeTo: active.attachedWindow)
+        }
     }
 
     func openFromCommand(_ url: URL, in session: SessionModel?) {
@@ -394,7 +452,7 @@ final class AppStore {
     private func openExternalTarget(_ target: OpenTarget) {
         if let session = activeSession ?? openSessions.first {
             session.presentWindow(activateApp: true)
-            session.open(target)
+            session.receiveIncoming(target)
         } else {
             openInNewWindow(target)
         }

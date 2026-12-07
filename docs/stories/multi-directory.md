@@ -77,11 +77,11 @@ This feature adds multi-folder support across two clear layers:
 - Present a compact native choice popover (`Open in New Tab`, `Open in New Window`, `Add to Current View`, `Replace Current Tab`) when dropping a folder onto an open window or opening from Finder while a folder is already open.
 
 **Acceptance criteria**
-- [ ] Merging two tabs creates a non-destructive merged session without moving files or sidecars on disk.
-- [ ] Default Merge closes the source tabs into the merged tab; the alternative action keeps original tabs open and synced.
-- [ ] Separating a merged tab restores one tab per folder; removing one folder drops only its photos from the view.
-- [ ] Filter Bar filters by diff-token folder pills, Loupe and Inspector show the source folder label/path, and Grid thumbnails stay badge-free.
-- [ ] Dropping a folder onto an open window or opening from Finder shows the 4-action choice popover.
+- [x] Merging two tabs creates a non-destructive merged session without moving files or sidecars on disk.
+- [x] Default Merge closes the source tabs into the merged tab; the alternative action keeps original tabs open and synced.
+- [x] Separating a merged tab restores one tab per folder; removing one folder drops only its photos from the view.
+- [x] Filter Bar filters by diff-token folder pills, Loupe and Inspector show the source folder label/path, and Grid thumbnails stay badge-free.
+- [x] Dropping a folder onto an open window or opening from Finder shows the 4-action choice popover.
 
 **Decisions**
 - **Decided:** Keep Grid thumbnails clean with no folder badges; show folder identity in Filter Bar, Loupe info strip, Inspector, and optional Folder-sort headers.

@@ -18,7 +18,7 @@ public final class FolderSourceRegistry {
 
     public init() {}
 
-    public static func canonicalURL(for url: URL) -> URL {
+    nonisolated public static func canonicalURL(for url: URL) -> URL {
         if let real = realpath(url.path, nil) {
             defer { free(real) }
             return URL(fileURLWithPath: String(cString: real)).standardizedFileURL

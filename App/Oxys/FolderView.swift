@@ -78,6 +78,7 @@ struct FolderView: View {
             case .cheatSheet: CheatSheetView(model: model)
             case .editorChooser: EditorChooserView(model: model)
             case .selectBy: SelectByView(model: model)
+            case .openChoice(let target, _): OpenChoiceView(model: model, target: target)
             }
         }
         .overlay(alignment: .bottomLeading) { if model.extract.isShowing { ExtractPlate(job: model.extract) } }
@@ -85,13 +86,14 @@ struct FolderView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showCheatSheet)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showEditorChooser)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showSelectBy)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showOpenChoice)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.extract.isShowing)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: folder.banner != nil)
         .toolbar(id: "oxys.main") { ToolbarItems(model: model) }
         .toolbarVisibility(model.toolbarVisible ? .visible : .hidden, for: .windowToolbar)
-        .background(WindowToolbarCollapser(hidden: !model.toolbarVisible, folderURL: folder.folder,
+        .background(WindowToolbarCollapser(hidden: !model.toolbarVisible, folderURL: folder.folders.count == 1 ? folder.folder : nil,
                                            onWindow: { model.attachWindow($0) }))
-        .navigationTitle(folder.folder?.lastPathComponent ?? "Oxys")
+        .navigationTitle(folder.displayTitle)
         .navigationSubtitle(Self.subtitle(folder, reloadKey: model.commands.keyText("file.reload")))
         .focusedSceneValue(\.activeSession, model)
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in model.handleDrop(urls) }

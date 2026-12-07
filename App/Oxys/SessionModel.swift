@@ -12,12 +12,13 @@ import SwiftUI
 /// Focus Mode, modal overlays, and occlusion-driven pixel buffer lifecycle.
 @MainActor @Observable
 final class SessionModel: Identifiable {
-    /// At most one modal overlay (Command Bar, Editor Chooser, or Select By) may be open at a time.
+    /// At most one modal overlay (Command Bar, Editor Chooser, Select By, or Open Choice) may be open at a time.
     enum ModalOverlay: Equatable {
         case none
         case cheatSheet(search: String = "", selectedID: CommandID? = nil)
         case editorChooser(index: Int)
         case selectBy(criteria: SelectionCriteria = SelectionCriteria())
+        case openChoice(target: OpenTarget, selectedIndex: Int = 0)
     }
 
     /// Keyboard focus inside the inspector sidebar.
@@ -81,6 +82,9 @@ final class SessionModel: Identifiable {
     var editorChooserIndex: Int { if case .editorChooser(let index) = modalOverlay { index } else { 0 } }
     var showSelectBy: Bool { if case .selectBy = modalOverlay { true } else { false } }
     var selectByCriteria: SelectionCriteria { if case .selectBy(let criteria) = modalOverlay { criteria } else { SelectionCriteria() } }
+    var showOpenChoice: Bool { if case .openChoice = modalOverlay { true } else { false } }
+    var openChoiceTarget: OpenTarget? { if case .openChoice(let target, _) = modalOverlay { target } else { nil } }
+    var openChoiceIndex: Int { if case .openChoice(_, let index) = modalOverlay { index } else { 0 } }
 
     /// Auto-advance (V-11): rating, label and reject keys move to the next photo, and `⇧` turns that around.
     var autoAdvance = UserDefaults.standard.bool(forKey: "autoAdvance") {
@@ -105,6 +109,8 @@ final class SessionModel: Identifiable {
     private(set) var showBurstStrip = BurstSettings.showBurstStrip
     /// Live stacking popover (`⌥B`), shared across Grid, Loupe, and Compare.
     var showStackingPopover = false
+    /// Optional folder section headers in Grid when sorted by Folder.
+    private(set) var showFolderHeaders = UserDefaults.standard.object(forKey: "showFolderHeaders") as? Bool ?? true
 
     /// The filter and sort bar (`\`, M-20).
     private(set) var showFilterBar = false
@@ -152,6 +158,7 @@ final class SessionModel: Identifiable {
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
         folder.stackRule = BurstSettings.configuredRule
         folder.burstExpansion = BurstExpansionState(defaultMode: BurstSettings.defaultExpansionMode)
+        grid.showFolderHeaders = showFolderHeaders
 
         registerCommands()
         commands.start(installKeyMonitor: false)
@@ -235,8 +242,11 @@ final class SessionModel: Identifiable {
                 }
                 window.makeKeyAndOrderFront(nil)
             }
-            if let target = pending.target {
-                open(target)
+            if let destination = pending.destination {
+                switch destination {
+                case .target(let target): open(target)
+                case .folders(let urls): openMerged(urls)
+                }
             }
         }
 
@@ -400,6 +410,36 @@ final class SessionModel: Identifiable {
         store.noteRecent(url)
     }
 
+    func openMerged(_ urls: [URL]) {
+        saveSession()
+        commands.mode = .grid
+        grid.noteOpening()
+        folder.open(urls)
+        for url in urls {
+            store.noteRecent(url)
+        }
+    }
+
+    func removeFolder(_ url: URL) {
+        let label = folder.folderLabels[url] ?? url.lastPathComponent
+        guard folder.removeFolder(url) else { return }
+        let phrase = "Removed \(label)"
+        HUD.shared.show(phrase)
+        announce(phrase)
+    }
+
+    func receiveIncoming(_ target: OpenTarget) {
+        if FolderOpenChoice.shouldPrompt(
+            target: target,
+            currentFolders: folder.folders,
+            hasOpenContent: folder.content == .photos
+        ) {
+            modalOverlay = .openChoice(target: target, selectedIndex: 0)
+        } else {
+            open(target)
+        }
+    }
+
     /// Asks for a folder and writes the unsaved decisions' sidecars there (M-11). True when everything was saved.
     @discardableResult
     func saveDecisionsElsewhere() async -> Bool {
@@ -414,7 +454,7 @@ final class SessionModel: Identifiable {
     /// Accepts dropped folders or supported photo files; anything else is ignored.
     func handleDrop(_ urls: [URL]) -> Bool {
         guard let target = OpenTarget.resolve(urls) else { return false }
-        open(target)
+        receiveIncoming(target)
         return true
     }
 
@@ -502,6 +542,26 @@ final class SessionModel: Identifiable {
     func closeSelectBy() {
         guard case .selectBy = modalOverlay else { return }
         modalOverlay = .none
+    }
+
+    func closeOpenChoice() {
+        guard case .openChoice = modalOverlay else { return }
+        modalOverlay = .none
+    }
+
+    func performOpenChoice(_ choice: FolderOpenChoice, target: OpenTarget) {
+        guard choice.isEnabled(for: target, currentFolders: folder.folders) else { return }
+        closeOpenChoice()
+        switch choice {
+        case .openInNewTab:
+            store.openInNewTab(target, relativeTo: attachedWindow)
+        case .openInNewWindow:
+            store.openInNewWindow(target)
+        case .addToCurrentView:
+            addFolder(target.folder)
+        case .replaceCurrentTab:
+            open(target)
+        }
     }
 
     func updateSelectBy(_ transform: (inout SelectionCriteria) -> Void) {
@@ -615,6 +675,40 @@ final class SessionModel: Identifiable {
         case .minus: toggleLabel(.unlabeled)
         default:
             if code == 78 { toggleLabel(.unlabeled) }
+        }
+        return true
+    }
+
+    private func openChoiceKey(_ input: KeyInput, target: OpenTarget, currentIndex: Int) -> Bool {
+        if input.modifiers.contains(.command) { return false }
+        let choices = FolderOpenChoice.allCases
+        func move(_ step: Int) {
+            guard !choices.isEmpty else { return }
+            var i = currentIndex
+            for _ in choices {
+                i = (i + step + choices.count) % choices.count
+                if choices[i].isEnabled(for: target, currentFolders: folder.folders) {
+                    modalOverlay = .openChoice(target: target, selectedIndex: i)
+                    return
+                }
+            }
+        }
+        switch input.keyCode {
+        case PhysicalKey.escape.rawValue:
+            closeOpenChoice()
+        case PhysicalKey.downArrow.rawValue:
+            move(1)
+        case PhysicalKey.upArrow.rawValue:
+            move(-1)
+        case PhysicalKey.return.rawValue, 76:
+            if choices.indices.contains(currentIndex) {
+                performOpenChoice(choices[currentIndex], target: target)
+            }
+        default:
+            let digits: [PhysicalKey] = [.digit1, .digit2, .digit3, .digit4]
+            if let idx = digits.firstIndex(where: { $0.rawValue == input.keyCode }) {
+                performOpenChoice(choices[idx], target: target)
+            }
         }
         return true
     }
@@ -844,6 +938,12 @@ final class SessionModel: Identifiable {
         UserDefaults.standard.set(on, forKey: "showFilmStrip")
     }
 
+    private func setFolderHeaders(_ on: Bool) {
+        showFolderHeaders = on
+        UserDefaults.standard.set(on, forKey: "showFolderHeaders")
+        grid.showFolderHeaders = on
+    }
+
     // MARK: command registration
 
     private func registerCommands() {
@@ -944,6 +1044,7 @@ final class SessionModel: Identifiable {
             case .cheatSheet: cheatSheetKey(input)
             case .editorChooser(let index): editorChooserKey(input, currentIndex: index)
             case .selectBy(let criteria): selectByKey(input, criteria: criteria)
+            case .openChoice(let target, let index): openChoiceKey(input, target: target, currentIndex: index)
             }
         }
         commands.register("file.edit", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && store.editors.defaultEditor != nil },
@@ -991,6 +1092,18 @@ final class SessionModel: Identifiable {
         commands.register("view.fullscreen", title: { [unowned self] in
             (attachedWindow ?? NSApp.keyWindow)?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : "Enter Full Screen"
         }) { [unowned self] _ in (attachedWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil) }
+        commands.register("view.folderHeaders", isOn: { [unowned self] in showFolderHeaders }) { [unowned self] _ in
+            setFolderHeaders(!showFolderHeaders)
+        }
+        commands.register("window.mergeTabs", isAvailable: { [unowned self] in store.canMergeTabs(for: self) }) { [unowned self] _ in
+            store.mergeTabs(into: self)
+        }
+        commands.register("window.openMergedView", isAvailable: { [unowned self] in store.canMergeTabs(for: self) }) { [unowned self] _ in
+            store.openMergedView(from: self)
+        }
+        commands.register("window.separateTabs", isAvailable: { [unowned self] in folder.folders.count >= 2 }) { [unowned self] _ in
+            store.separateTabs(from: self)
+        }
         commands.register("compare.enter") { [unowned self] _ in
             if compare.begin(from: commands.mode) { commands.mode = .compare }
         }
@@ -1184,7 +1297,7 @@ final class SessionModel: Identifiable {
             findRequest += 1
         }
         commands.register("filter.clear", isAvailable: { [unowned self] in folder.filter.hasCriteria }) { [unowned self] _ in
-            folder.updateFilter { $0.setMinimumStars(0); $0.labels = []; $0.noLabel = false; $0.rejects = .showAll; $0.search = "" }
+            folder.updateFilter { $0.setMinimumStars(0); $0.labels = []; $0.noLabel = false; $0.rejects = .showAll; $0.search = ""; $0.folders = [] }
             announceFilter("Filter cleared", hud: true)
         }
         for n in 0...5 {
@@ -1226,6 +1339,16 @@ final class SessionModel: Identifiable {
         }
         commands.register("filter.sort.name", isOn: { [unowned self] in folder.filter.sortKey == .filename }) { [unowned self] _ in
             setFilter(hud: true) { $0.sortKey = .filename }
+        }
+        commands.register("filter.sort.folder",
+                          isOn: { [unowned self] in folder.filter.sortKey == .folder },
+                          isAvailable: { [unowned self] in folder.folders.count >= 2 }) { [unowned self] _ in
+            setFilter(hud: true) { $0.sortKey = .folder }
+        }
+        commands.register("filter.sort.folderTime",
+                          isOn: { [unowned self] in folder.filter.sortKey == .folderThenCaptureTime },
+                          isAvailable: { [unowned self] in folder.folders.count >= 2 }) { [unowned self] _ in
+            setFilter(hud: true) { $0.sortKey = .folderThenCaptureTime }
         }
         commands.register("filter.sort.reverse", isOn: { [unowned self] in !folder.filter.ascending }) { [unowned self] _ in
             setFilter(hud: true) { $0.ascending.toggle() }

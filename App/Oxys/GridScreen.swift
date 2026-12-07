@@ -106,6 +106,15 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         return GridGeometry.clampedStep(stored ?? GridGeometry.defaultStep)
     }()
 
+    /// Whether folder section headers appear when sorted by Folder.
+    var showFolderHeaders = true {
+        didSet {
+            if showFolderHeaders != oldValue {
+                syncLayoutSections()
+            }
+        }
+    }
+
     var onOpen: (() -> Void)?
     var onContextMenu: ((URL) -> NSMenu?)?
     var onBeginDrag: (([URL], NSEvent, NSView) -> Bool)?
@@ -133,6 +142,11 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         collection.isSelectable = false
         collection.backgroundView = bands
         collection.register(GridItem.self, forItemWithIdentifier: GridItem.identifier)
+        collection.register(
+            GridFolderHeaderView.self,
+            forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
+            withIdentifier: GridFolderHeaderView.identifier
+        )
         collection.setAccessibilityLabel("Photos")
         collection.onPinchToLoupe = { [weak self, weak collection] point in
             guard let self, let collection else { return }
@@ -161,6 +175,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         photos = entries.map(\.photo)
         burstMarks = folder.burstMarks(for: photos)
         shownRevision = currentRevision
+        syncLayoutSections()
         reindex()
         shownCurrent = folder.currentURL
         shownSelection = folder.selection.urls
@@ -228,19 +243,38 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         .init(frame: FrameLoader.key(for: photo), edge: edge)
     }
 
+    private var effectiveGeometry: GridSectionGeometry {
+        attached?.layout.sectionGeometry ?? GridSectionGeometry(base: geometry, inputs: [])
+    }
+
+    private func syncLayoutSections() {
+        guard let layout = attached?.layout else { return }
+        let sortKey = folder.filter.sortKey
+        let wantsHeaders = showFolderHeaders
+            && folder.folders.count >= 2
+            && (sortKey == .folder || sortKey == .folderThenCaptureTime)
+        let inputs = wantsHeaders
+            ? GridSectionGeometry.buildInputs(photos: photos, folderLabels: folder.folderLabels)
+            : []
+        if layout.sectionInputs != inputs {
+            layout.sectionInputs = inputs
+            attached?.collectionView.reloadData()
+        }
+    }
+
     // MARK: commands
 
     func move(_ move: GridGeometry.Move) {
         guard !photos.isEmpty else { return }
         let from = folder.currentGridIndex ?? 0
-        folder.setCurrentInGrid(index: geometry.moved(from: from, move, count: photos.count))
+        folder.setCurrentInGrid(index: effectiveGeometry.moved(from: from, move, count: photos.count))
     }
 
     /// `⇧`-arrow: moves the active photo like the plain arrow and selects the range to it (M-19).
     func extend(_ move: GridGeometry.Move) {
         guard !photos.isEmpty else { return }
         let from = folder.currentGridIndex ?? 0
-        folder.extendSelectionInGrid(toIndex: geometry.moved(from: from, move, count: photos.count))
+        folder.extendSelectionInGrid(toIndex: effectiveGeometry.moved(from: from, move, count: photos.count))
     }
 
     func resize(by delta: Int) {
@@ -297,6 +331,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let newMarks = folder.burstMarks(for: new)
         let marksChanged = newMarks != burstMarks
         burstMarks = newMarks
+        syncLayoutSections()
         if !sameList {
             // The photographer scrolled away from the active photo and the list came back in another order (the capture
             // times arriving during a scroll): the view stays where it is. Before, it jumped to the active photo's new
@@ -372,8 +407,8 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private func scrollToCurrent() {
         guard let collectionView = attached?.collectionView, let index = folder.currentGridIndex else { return }
         collectionView.layoutSubtreeIfNeeded()
-        let g = geometry
-        let rect = NSRect(x: 0, y: g.rowOrigin(of: index) - g.spacing, width: 1, height: g.itemSize + 2 * g.spacing)
+        let g = effectiveGeometry
+        let rect = NSRect(x: 0, y: g.rowOrigin(of: index) - g.base.spacing, width: 1, height: g.base.itemSize + 2 * g.base.spacing)
         collectionView.scrollToVisible(rect)
     }
 
@@ -383,7 +418,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         updateBurstBands()
         guard isDecodingAllowed, let scrollView = attached?.scrollView, !photos.isEmpty else { return }
         let bounds = scrollView.contentView.bounds
-        let g = geometry
+        let g = effectiveGeometry
         let range = g.visibleRange(offset: bounds.minY, height: bounds.height, count: photos.count)
         let edge = edge
         // The first pass can run before the view has its size or a window and want nothing; a later layout
@@ -394,7 +429,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         lastLowerBound = range.lowerBound
         wantedRange = range
         wantedEdge = edge
-        let order = GridPrefetch.order(visible: range, count: photos.count, columns: g.columns, direction: direction)
+        let order = GridPrefetch.order(visible: range, count: photos.count, columns: g.base.columns, direction: direction)
         loader.want(order.map { key(for: photos[$0], edge: edge) })
         checkFirstScreen()
     }
@@ -531,6 +566,23 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let item = collectionView.makeItem(withIdentifier: GridItem.identifier, for: indexPath)
         (item.view as? GridCellView)?.configure(from: self, index: indexPath.item)
         return item
+    }
+
+    func collectionView(
+        _ collectionView: NSCollectionView,
+        viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
+        at indexPath: IndexPath
+    ) -> NSView {
+        let view = collectionView.makeSupplementaryView(
+            ofKind: kind,
+            withIdentifier: GridFolderHeaderView.identifier,
+            for: indexPath
+        )
+        let sections = effectiveGeometry.sections
+        if let header = view as? GridFolderHeaderView, sections.indices.contains(indexPath.item) {
+            header.configure(section: sections[indexPath.item])
+        }
+        return view
     }
 }
 

@@ -165,6 +165,8 @@ public struct CommandTable: Sendable {
                 keys: [Shortcut(.position(.x), [.command, .option])]),
         Command("filter.sort.time", "Sort by Capture Time", menu: .init(.filter, group: 4), requires: .photos, kind: .toggle),
         Command("filter.sort.name", "Sort by Filename", menu: .init(.filter, group: 4), requires: .photos, kind: .toggle),
+        Command("filter.sort.folder", "Sort by Folder", menu: .init(.filter, group: 4), requires: .photos, kind: .toggle),
+        Command("filter.sort.folderTime", "Sort by Folder, then Capture Time", menu: .init(.filter, group: 4), requires: .photos, kind: .toggle),
         Command("filter.sort.reverse", "Descending Order", menu: .init(.filter, group: 4), requires: .photos, kind: .toggle),
 
         Command("nav.next", "Next Photo", menu: .init(.photo, group: 0), requires: .photos, kind: .action(.repeating),
@@ -326,6 +328,8 @@ public struct CommandTable: Sendable {
         Command("view.burstCollapseAll", "Collapse All Stacks", menu: .init(.view, group: 2),
                 modes: grid, requires: .photos, symbol: "rectangle.compress.vertical",
                 keys: [Shortcut(.position(.b), [.command, .option, .shift])]),
+        Command("view.folderHeaders", "Show Folder Headers", menu: .init(.view, group: 2),
+                modes: grid, requires: .photos, kind: .toggle),
         Command("view.fullscreen", "Enter Full Screen", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.f), [.control, .command])]),
 
@@ -385,6 +389,14 @@ public struct CommandTable: Sendable {
                 symbol: "square.and.arrow.down", keys: [Shortcut(.position(.e), [.command, .shift])]),
         Command("file.extractCancel", "Cancel Export", menu: .init(.photo, group: 5), requiresWindow: false,
                 keys: [Shortcut(.position(.period), [.command])]),
+
+        // Window tabs and merged views (B-27).
+        Command("window.mergeTabs", "Merge Open Tabs", menu: .init(.window, group: 0), requires: .photos,
+                symbol: "rectangle.stack.badge.plus", keys: [Shortcut(.position(.m), [.command, .shift])]),
+        Command("window.openMergedView", "Open Merged View (Keep Tabs)", menu: .init(.window, group: 0), requires: .photos,
+                symbol: "rectangle.on.rectangle.angled"),
+        Command("window.separateTabs", "Separate into Tabs", menu: .init(.window, group: 0), requires: .photos,
+                symbol: "rectangle.split.2x1"),
 
         // The command bar (M-23): `⌘K` (and `?` alias) in every mode. Lists the mode's shortcuts and runs any enabled command.
         Command("help.cheatsheet", "Command Bar…", menu: .init(.help),

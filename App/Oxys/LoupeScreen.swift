@@ -63,9 +63,12 @@ struct LoupeScreen: View {
                     }
                 }
                 if model.infoVisible {
+                    let multi = folder.folders.count >= 2
                     InfoStrip(photo: loupe.shown, decision: loupe.shown.flatMap { folder.decision(for: $0.url) }, zoom: loupe.zoomInfo,
                               truth: loupe.showTruthBadge ? loupe.truthBadge : nil,
                               burst: loupe.shown.flatMap { folder.burstMember(for: $0.url) },
+                              folderLabel: multi ? loupe.shown.map { folder.folderLabel(for: $0) } : nil,
+                              folderPath: multi ? loupe.shown?.folderURL.path : nil,
                               showsDecision: loupe.showDecision, pulse: loupe.cullPulse)
                 }
             }
@@ -149,6 +152,9 @@ struct InfoStrip: View {
     let truth: TruthBadge?
     /// The photo's place in its burst, when burst grouping is on and the burst has at least two frames.
     var burst: BurstMember? = nil
+    /// Source folder label and full path when two or more folders are open in a merged view.
+    var folderLabel: String? = nil
+    var folderPath: String? = nil
     /// Compare (V-08, V-09): shutter, aperture, ISO and focal length, short enough for half a window, and any other
     /// setting that differs from the other pane's photo. A differing value is marked.
     var exifFields: [CompareField] = []
@@ -169,6 +175,13 @@ struct InfoStrip: View {
 
     @ViewBuilder private func state(_ photo: Photo) -> some View {
         Text(photo.name).font(.callout.monospaced())
+        if let folderLabel {
+            Label(folderLabel, systemImage: "folder")
+                .font(.callout)
+                .foregroundStyle(Plate.secondary)
+                .lineLimit(1)
+                .help(folderPath ?? folderLabel)
+        }
         if let companion = photo.companion {
             Text("RAW+JPEG").font(.caption.weight(.semibold)).foregroundStyle(Plate.secondary)
                 .help("\(photo.name) and \(companion.url.lastPathComponent) are one frame; the decision goes to both")
@@ -195,7 +208,7 @@ struct InfoStrip: View {
     }
 
     private func spoken(_ photo: Photo) -> String {
-        ([photo.name, photo.isPair ? "RAW and JPEG" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken
+        ([photo.name, folderLabel, photo.isPair ? "RAW and JPEG" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken
     }
 
     /// Two glass capsules (D-11): the photo's state at the leading edge and the truth badge at the trailing edge, so only
