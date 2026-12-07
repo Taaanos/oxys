@@ -33,7 +33,7 @@ v1 succeeds if a photographer can cull a shoot entirely from the keyboard and ha
 - No image editing or adjustments (RapidRAW covers that space; we are the step before it).
 - No catalog, database or import step: the folder on disk is the source of truth.
 - No AI auto-culling, face or blink detection (candidate for later, see suggested features).
-- No cloud sync, no iOS or iPadOS app, no Intel Macs, no video, no tethered capture.
+- No cloud sync, no iOS or iPadOS app, no Intel Macs, no tethered capture.
 - No keywords, IPTC or caption editing.
 
 ## Core workflow
@@ -287,6 +287,7 @@ Seven small additions belong in v1 because the cull loop feels incomplete withou
 | Finder tags mirror | Optionally mirror colors as macOS Finder tags so decisions show in Finder and Spotlight | v1.x | new (macOS-native) |
 | Group by day and place | A trip reads as chapters: Grid headers by capture day, then by GPS location where present. Matters most for travel curation | v1.x | new |
 | Battery-friendly mode | Culling on a laptop away from power: smaller prefetch window and cheaper overlays while on battery | v1.x | new |
+| Video culling and mixed timeline | View, scrub, rate, label, and reject `.mov`/`.mp4`/`.m4v` clips in Grid and Loupe via XMP sidecars, interleaved by capture time | v1.x | new (ADR-017) |
 | Sharpness score badge | An objective per-image number (edge variance) to rank a burst; no machine learning | Later | new |
 | RAW-level histogram and clipping stats | Per-channel, from sensor data before white balance: the truest exposure check | Later | FRV |
 | Waveform, RGB parade, vectorscope | Extra scopes for color-critical work | Later | RapidRAW |

@@ -155,6 +155,11 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | **Phase 3** | **Command & shortcut search** | | |
 | B-30 | Hybrid intent search for commands and shortcuts | V-14, V-31 | todo |
 
+| **Phase 3** | **Video culling and mixed-media timeline** | | |
+| B-31 | Spike + core media model, video indexing, and capture-time normalization | B-25, M-07, M-08, M-20 | todo |
+| B-32 | Grid video thumbnails, duration badge, and timeline media filter | B-31, M-12, M-20, D-06 | todo |
+| B-33 | Loupe video playback, scrub controls, and photo-only action guards | B-32, M-03, M-05, M-06 | todo |
+
 
 
 ## References
@@ -169,3 +174,4 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 - [Phase 2d: Usage fixes and polish](phase-2d-polish.md)
 - [Backlog: v1.x and later](backlog.md)
 - [Multi-directory, tabs, and merged views](multi-directory.md)
+- [Video culling and mixed-media timeline](video-culling.md)
