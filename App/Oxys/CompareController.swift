@@ -261,6 +261,15 @@ final class ComparePane {
         canvas?.setFocusMarks([], redraw: false)
         canvas?.show(nil)
     }
+
+    func shedBuffers() {
+        loadRequest?.task.cancel()
+        loadRequest = nil
+        stopDeveloping()
+        content = .empty
+        canvas?.show(nil)
+        canvas?.releaseIdleMasks()
+    }
 }
 
 /// Compare (V-08): two panes, a ring on the active one, and the keys that move, swap and cull them. The pair
@@ -288,6 +297,7 @@ final class CompareController {
     }
 
     private(set) var pair: ComparePair?
+    @ObservationIgnored private(set) var isDecodingAllowed = true
     let select = ComparePane(side: .select)
     let candidate = ComparePane(side: .candidate)
 
@@ -354,6 +364,21 @@ final class CompareController {
         developChain = nil
         select.clear()
         candidate.clear()
+    }
+
+    func shedDecodedBuffers() {
+        isDecodingAllowed = false
+        developChain?.cancel()
+        developChain = nil
+        select.shedBuffers()
+        candidate.shedBuffers()
+    }
+
+    func restoreIfNeeded() {
+        isDecodingAllowed = true
+        if pair != nil {
+            refresh(token: nil)
+        }
     }
 
     // MARK: keys
@@ -577,7 +602,14 @@ final class CompareController {
 
     /// Both panes show what the pair says. The active side's load carries the key-to-frame token.
     private func refresh(token: Perf.Token?) {
-        guard let pair else { return }
+        guard let pair else {
+            if let leftover = token { Perf.end(leftover) }
+            return
+        }
+        guard isDecodingAllowed else {
+            if let leftover = token { Perf.end(leftover) }
+            return
+        }
         var token = token
         for side in [pair.active, pair.active.other] {
             guard let photo = folder.photos.first(where: { $0.url == pair.url(of: side) }) else { continue }

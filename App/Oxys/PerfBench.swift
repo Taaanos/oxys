@@ -27,17 +27,17 @@ enum PerfBench {
     private static let environment = DevHooks.environment
     static var scenario: String? { environment["OXYS_BENCH"] }
 
-    static func start(model: AppModel, folder url: URL) {
+    static func start(store: AppStore, session: SessionModel, folder url: URL) {
         guard let scenario else { return }
         Task { @MainActor in
-            await run(scenario, model: model, url: url)
+            await run(scenario, store: store, model: session, url: url)
             Perf.record("done", 1)
             try? await Task.sleep(for: .milliseconds(300))
             NSApp.terminate(nil)
         }
     }
 
-    private static func run(_ scenario: String, model: AppModel, url: URL) async {
+    private static func run(_ scenario: String, store: AppStore, model: SessionModel, url: URL) async {
         let folder = model.folder, loupe = model.loupe, commands = model.commands
         // The monitor's own timers would show up as idle CPU, so the idle run goes without it.
         let monitor = Monitor()
@@ -66,6 +66,7 @@ enum PerfBench {
             // The cache is emptied before each jump to a far photo, so no frame and no prefetch is ready.
             for i in 0..<60 {
                 loupe.reset()
+                store.imageCache.clearAll()
                 await settle(.milliseconds(300))
                 commands.perform(i % 2 == 0 ? "nav.last" : "nav.first")
                 await settle(.milliseconds(700))
@@ -268,7 +269,7 @@ enum PerfBench {
 
     /// V-08: the keys of Compare through the commands they call. First a walk with checks (`check-<name>` is 1 when it
     /// held, 0 when not), then 100 rounds of stepping both sides, swapping and advancing, so key-to-frame covers both panes.
-    private static func compareWalk(_ model: AppModel) async {
+    private static func compareWalk(_ model: SessionModel) async {
         let folder = model.folder, commands = model.commands, compare = model.compare
         let urls = folder.visible.map(\.url)
         guard urls.count >= 8 else { Perf.record("check-folder-too-small", 0); return }
@@ -315,7 +316,7 @@ enum PerfBench {
 
     /// V-09: linked zoom and pan, the overlays and `R` on both panes, through the commands the keys call. Each
     /// `check-<name>` is 1 when it held, 0 when not.
-    private static func compareLinkWalk(_ model: AppModel) async {
+    private static func compareLinkWalk(_ model: SessionModel) async {
         let folder = model.folder, commands = model.commands, compare = model.compare
         let urls = folder.visible.map(\.url)
         guard urls.count >= 4 else { Perf.record("check-folder-too-small", 0); return }
@@ -403,7 +404,7 @@ enum PerfBench {
     /// Goes to a RAW 37 places on (the list wraps), so that 20 calls meet different files (P-10). The bench folders mix in
     /// TIFF scans, and once the capture times have sorted the list the clones of one file sit together, in runs of
     /// hundreds: stepping one by one would meet one file, or no RAW at all. 37 shares no factor with the folder sizes.
-    private static func nextRaw(_ model: AppModel) async {
+    private static func nextRaw(_ model: SessionModel) async {
         let photos = model.folder.visible
         let target = ((model.folder.currentIndex ?? -1) + 37) % max(1, photos.count)
         guard let index = (photos.indices.filter { $0 >= target } + photos.indices.filter { $0 < target }).first(where: { photos[$0].showsRaw }) else { return }
@@ -424,7 +425,7 @@ enum PerfBench {
 
     /// Scrolls Grid from top to bottom at a fast flick twice: the first pass fills the thumbnail cache (its frames
     /// are logged apart), the second is the measurement ("thumbnails from disk cache").
-    private static func scrollGrid(_ model: AppModel) async {
+    private static func scrollGrid(_ model: SessionModel) async {
         for pass in ["grid-warmup-frame", "grid-frame"] {
             model.grid.scrollToTop()
             await settle(.seconds(1))
@@ -456,8 +457,9 @@ enum PerfBench {
     /// through `FrameLoader.load` (no cache, no prefetch); a 1 ms sampler keeps the footprint peak of each load.
     /// `load-working-mb` is that peak less the footprint before the load and less the finished frame, so it is
     /// the memory the load needs on top of its result. `load-working-ratio` divides it by the frame's cost (frames of 20 MB or more).
-    private static func loadMemory(_ model: AppModel) async {
+    private static func loadMemory(_ model: SessionModel) async {
         model.loupe.reset()
+        model.store.imageCache.clearAll()
         await settle(.seconds(2))
         let photos = model.folder.photos
         guard photos.count >= 24 else { Perf.record("load-memory-folder-too-small", 1); return }

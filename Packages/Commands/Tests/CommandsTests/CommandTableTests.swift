@@ -643,7 +643,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
 
 @Test func windowClosedDisablesWindowScopedCommands() {
     let table = CommandTable.standard
-    let expectedWithoutWindow: Set<CommandID> = ["file.open", "file.saveDecisions", "file.extractCancel"]
+    let expectedWithoutWindow: Set<CommandID> = ["file.open", "file.openInNewTab", "file.openInNewWindow", "file.saveDecisions", "file.extractCancel"]
 
     for mode in ViewMode.allCases {
         let withPhotos = CommandContext(mode: mode, hasPhotos: true, hasWindow: false)
@@ -652,7 +652,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
 
         let withoutPhotos = CommandContext(mode: mode, hasPhotos: false, hasWindow: false)
         let enabledWithoutPhotos = Set(table.commands.filter { $0.isEnabled(in: withoutPhotos) }.map(\.id))
-        #expect(enabledWithoutPhotos == ["file.open", "file.extractCancel"], "mode=\(mode)")
+        #expect(enabledWithoutPhotos == ["file.open", "file.openInNewTab", "file.openInNewWindow", "file.extractCancel"], "mode=\(mode)")
     }
 
     // With the window open, window-scoped commands follow mode and photo requirements as usual.
@@ -664,5 +664,11 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(table["view.fullscreen"]!.isEnabled(in: openLoupe))
     #expect(table["help.cheatsheet"]!.isEnabled(in: openLoupe))
     #expect(table["file.reload"]!.isEnabled(in: openLoupe))
+    #expect(table["file.addFolder"]!.isEnabled(in: openLoupe))
     #expect(!table["file.reload"]!.isEnabled(in: CommandContext(mode: .loupe, hasPhotos: false, hasWindow: true)))
+    #expect(!table["file.addFolder"]!.isEnabled(in: CommandContext(mode: .loupe, hasPhotos: false, hasWindow: true)))
+    #expect(table["file.open"]?.title == "Open…")
+    #expect(table["file.openInNewTab"]?.defaultKeys == [Shortcut(.position(.o), [.command, .shift])])
+    #expect(table["file.openInNewWindow"]?.defaultKeys == [Shortcut(.position(.o), [.command, .option])])
+    #expect(table["file.addFolder"]?.defaultKeys.isEmpty == true)
 }

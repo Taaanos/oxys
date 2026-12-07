@@ -187,7 +187,7 @@ extension ContrastProbe {
         }
     }
 
-    static func run(_ model: AppModel) async {
+    static func run(_ model: SessionModel) async {
         guard let directory else { Perf.record("contrast-no-dir", 1); return }
         let probe = shared
         let folder = model.folder, loupe = model.loupe, commands = model.commands, compare = model.compare

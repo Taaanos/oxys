@@ -103,6 +103,17 @@ final class GridThumbnailLoader {
         cache.removeAll()
     }
 
+    /// Background tab or memory pressure: cancel active decodes and drop decoded pixel buffers; disk cache stays warm.
+    func shedMemory() {
+        for entry in inflight.values { entry.task.cancel() }
+        inflight = [:]
+        wanted = []
+        pending = []
+        ticker?.stop()
+        ticker = nil
+        cache.removeAll()
+    }
+
     private func pump() {
         guard !isPaused else { return }
         for key in wanted {

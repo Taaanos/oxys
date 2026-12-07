@@ -1,0 +1,87 @@
+import Canvas
+import Diagnostics
+import Foundation
+import Imaging
+
+/// App-wide memory-budgeted decoded image cache shared across all open tabs and windows.
+@MainActor
+final class SharedImageCache {
+    let memory: MemoryBudget
+    let rawCache: RawFrameCache<LoupeFrame>
+    let pipeline: FramePipeline<LoupeFrame>
+    let screenRequest = ScreenFrameRequest()
+    let thumbnails = FrameLoader.sharedThumbnails
+
+    var onMemoryPressure: ((MemoryPressure) -> Void)?
+
+    private var budgetObserver: Any?
+    private var pressureSource: DispatchSourceMemoryPressure?
+
+    init() {
+        let budget = LoupeController.memoryBudget
+        let memory = MemoryBudget(total: budget)
+        self.memory = memory
+        self.rawCache = RawFrameCache<LoupeFrame>(
+            maxCount: LoupeController.rawCacheCount,
+            maxBytes: budget,
+            budget: memory,
+            transientFactor: 3
+        )
+        let request = screenRequest
+        let thumbnails = thumbnails
+        // One load holds the decoded image and the upload buffer beside the texture: about 1.5 times its cost.
+        self.pipeline = FramePipeline(
+            budget: budget,
+            memory: memory,
+            transientFactor: 1.5,
+            prefetchHold: LoupeController.prefetchHold,
+            reliefAfter: LoupeController.reliefAfter,
+            quick: { key in
+                try await FrameLoader.loadScreenSize(key, request: request, thumbnails: thumbnails)
+            }
+        ) { key in
+            try await FrameLoader.load(key, thumbnails: thumbnails)
+        }
+        OverlayMemory.setOnChange { memory.setUsed(.overlays, $0) }
+        startPressureSource()
+        budgetObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyBudget() }
+        }
+    }
+
+    func applyBudget() {
+        let budget = LoupeController.memoryBudget
+        memory.setTotal(budget)
+        rawCache.setLimits(maxCount: LoupeController.rawCacheCount, maxBytes: budget)
+        let pipeline = pipeline
+        Task { await pipeline.setBudget(budget) }
+    }
+
+    func clearAll() {
+        rawCache.removeAll()
+        let pipeline = pipeline
+        Task { await pipeline.reset() }
+    }
+
+    private func startPressureSource() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical, .normal], queue: .main)
+        source.setEventHandler { [weak self, weak source] in
+            guard let event = source?.data else { return }
+            MainActor.assumeIsolated { self?.handlePressure(event) }
+        }
+        source.resume()
+        pressureSource = source
+    }
+
+    private func handlePressure(_ event: DispatchSource.MemoryPressureEvent) {
+        let level: MemoryPressure = event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal
+        let pipeline = pipeline
+        Task { await pipeline.setPressure(level) }
+        guard level != .normal else { return }
+        onMemoryPressure?(level)
+    }
+}

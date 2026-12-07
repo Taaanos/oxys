@@ -2,25 +2,33 @@ import Commands
 import Library
 import SwiftUI
 
+extension FocusedValues {
+    @Entry var activeSession: SessionModel?
+}
+
 /// The menu bar, generated from the command table: app, File, Edit, View, Photo, Filter, Window, Help.
 /// Items are disabled, never hidden. System menus (Edit, View, Window, Help) get the table's items added
 /// to them; Photo and Filter are ours and appear once they have items.
 struct TableCommands: Commands {
-    let center: CommandCenter
-    let model: AppModel
+    let store: AppStore
+    @FocusedValue(\.activeSession) private var session
+
+    private var center: CommandCenter {
+        session?.commands ?? store.fallbackCommands
+    }
 
     var body: some Commands {
         CommandGroup(after: .appInfo) { TableItems(center: center, menu: .app) }
         CommandGroup(replacing: .newItem) {
             TableItems(center: center, menu: .file)
-            OpenRecentMenu(model: model)
+            OpenRecentMenu(store: store, session: session)
         }
         CommandGroup(replacing: .undoRedo) { TableItems(center: center, menu: .edit) }
         CommandGroup(after: .toolbar) { TableItems(center: center, menu: .view) }
         if center.table.hasItems(in: .photo) {
             CommandMenu("Photo") {
                 TableItems(center: center, menu: .photo)
-                EditInMenu(model: model)
+                EditInMenu(store: store, session: session)
             }
         }
         if center.table.hasItems(in: .filter) {
@@ -88,29 +96,31 @@ private struct MenuTitle: View {
 }
 
 private struct OpenRecentMenu: View {
-    let model: AppModel
+    let store: AppStore
+    let session: SessionModel?
 
     var body: some View {
         Menu("Open Recent") {
-            ForEach(model.recentFolders, id: \.self) { url in
-                Button(url.lastPathComponent) { model.open(url) }
+            ForEach(store.recentFolders, id: \.self) { url in
+                Button(url.lastPathComponent) { store.openFromCommand(url, in: session) }
             }
-            if !model.recentFolders.isEmpty { Divider() }
-            Button("Clear Menu") { model.clearRecents() }
-                .disabled(model.recentFolders.isEmpty)
+            if !store.recentFolders.isEmpty { Divider() }
+            Button("Clear Menu") { store.clearRecents() }
+                .disabled(store.recentFolders.isEmpty)
         }
     }
 }
 
 /// "Edit In" (V-12): one item per editor; the ones whose app is not installed are disabled, not hidden.
 private struct EditInMenu: View {
-    let model: AppModel
+    let store: AppStore
+    let session: SessionModel?
 
     var body: some View {
         Menu("Edit In") {
-            ForEach(model.editors.editors) { editor in
-                Button(editor.name) { model.edit(in: editor) }
-                    .disabled(model.folder.cullTargets.isEmpty || !model.editors.isInstalled(editor))
+            ForEach(store.editors.editors) { editor in
+                Button(editor.name) { session?.edit(in: editor) }
+                    .disabled((session?.folder.cullTargets.isEmpty ?? true) || !store.editors.isInstalled(editor))
             }
         }
     }

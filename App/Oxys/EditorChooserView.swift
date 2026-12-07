@@ -3,13 +3,13 @@ import SwiftUI
 
 /// `⌥⌘E`: a small list of editors on a dimmed backdrop. `↑` `↓` move, `⏎` opens the selection in the highlighted one,
 /// `1` to `9` pick one, `Esc` or a click outside closes it. Missing editors are listed, dimmed, and skipped.
-/// Like the cheat sheet it is not a window; `AppModel.editorChooserKey` gets the keys.
+/// Like the cheat sheet it is not a window; `SessionModel.editorChooserKey` gets the keys.
 struct EditorChooserView: View {
-    let model: AppModel
+    let model: SessionModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let editors = model.editors.editors
+        let editors = model.store.editors.editors
         GlassEffectContainer {
         ZStack {
             Color.black.opacity(0.35)
@@ -19,11 +19,11 @@ struct EditorChooserView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Edit In").font(.headline).accessibilityAddTraits(.isHeader)
                 ForEach(Array(editors.enumerated()), id: \.element.id) { index, editor in
-                    let installed = model.editors.isInstalled(editor)
+                    let installed = model.store.editors.isInstalled(editor)
                     HStack {
                         Text(index < 9 ? "\(index + 1)" : "").foregroundStyle(.secondary).frame(width: 16)
                         Text(editor.name)
-                        if editor.id == model.editors.defaultEditor?.id { Text("Default").foregroundStyle(.secondary) }
+                        if editor.id == model.store.editors.defaultEditor?.id { Text("Default").foregroundStyle(.secondary) }
                         Spacer()
                         if !installed { Text("Not Installed").foregroundStyle(.secondary) }
                     }

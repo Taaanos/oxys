@@ -9,39 +9,42 @@ import SwiftUI
 
 /// The Settings window (`⌘,`, M-22). Values live in user defaults and apply at once; the keymap keeps its own file (M-05).
 struct SettingsView: View {
-    let model: AppModel
+    let store: AppStore
 
     var body: some View {
         TabView {
-            GeneralPane(center: model.commands).tabItem { Label("General", systemImage: "gearshape") }
-            KeysPane(model: model).tabItem { Label("Keys", systemImage: "keyboard") }
-            RawPane(center: model.commands).tabItem { Label("RAW", systemImage: "camera.aperture") }
-            AnalysisPane(center: model.commands).tabItem { Label("Analysis", systemImage: "scope") }
+            GeneralPane(center: store.fallbackCommands).tabItem { Label("General", systemImage: "gearshape") }
+            KeysPane(store: store).tabItem { Label("Keys", systemImage: "keyboard") }
+            RawPane(center: store.fallbackCommands).tabItem { Label("RAW", systemImage: "camera.aperture") }
+            AnalysisPane(center: store.fallbackCommands).tabItem { Label("Analysis", systemImage: "scope") }
             MemoryPane().tabItem { Label("Memory", systemImage: "memorychip") }
-            EditorsPane(store: model.editors, center: model.commands).tabItem { Label("Editors", systemImage: "square.and.pencil") }
+            EditorsPane(store: store.editors, center: store.fallbackCommands).tabItem { Label("Editors", systemImage: "square.and.pencil") }
         }
         .frame(width: 540)
         .scenePadding()
-        .background(SettingsWindowTag(center: model.commands))
+        .background(SettingsWindowTag(store: store))
     }
 }
 
-/// Tells the command center which window is Settings, so the key monitor leaves its keys alone (V-14).
+/// Tells the app store and command center which window is Settings, so the key monitor leaves its keys alone (V-14).
 private struct SettingsWindowTag: NSViewRepresentable {
-    let center: CommandCenter
+    let store: AppStore
 
     final class TagView: NSView {
-        weak var center: CommandCenter?
-        override func viewDidMoveToWindow() { center?.settingsWindow = window }
+        weak var store: AppStore?
+        override func viewDidMoveToWindow() {
+            store?.settingsWindow = window
+            store?.fallbackCommands.settingsWindow = window
+        }
     }
 
     func makeNSView(context: Context) -> TagView {
         let view = TagView()
-        view.center = center
+        view.store = store
         return view
     }
 
-    func updateNSView(_ view: TagView, context: Context) { view.center = center }
+    func updateNSView(_ view: TagView, context: Context) { view.store = store }
 }
 
 private struct GeneralPane: View {

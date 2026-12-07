@@ -29,7 +29,7 @@ struct EmptyStateView: View {
                         Label("Open a Folder of Photos", systemImage: "photo.on.rectangle.angled")
                     } description: {
                         Text(keyHint.isEmpty
-                             ? "Drop a folder here or choose File > Open Folder…"
+                             ? "Drop a folder here or choose File > Open…"
                              : "Drop a folder here or press \(keyHint).")
                     }
                     .fixedSize(horizontal: false, vertical: true)

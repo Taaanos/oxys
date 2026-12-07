@@ -77,8 +77,13 @@ public struct CommandTable: Sendable {
     }
 
     public static let standard = CommandTable([
-        Command("file.open", "Open Folder…", menu: .init(.file), requiresWindow: false, symbol: "folder",
+        Command("file.open", "Open…", menu: .init(.file), requiresWindow: false, symbol: "folder",
                 keys: [Shortcut(.position(.o), [.command])]),
+        Command("file.openInNewTab", "Open in New Tab…", menu: .init(.file), requiresWindow: false, symbol: "plus.rectangle.on.folder",
+                keys: [Shortcut(.position(.o), [.command, .shift])]),
+        Command("file.openInNewWindow", "Open in New Window…", menu: .init(.file), requiresWindow: false, symbol: "macwindow.badge.plus",
+                keys: [Shortcut(.position(.o), [.command, .option])]),
+        Command("file.addFolder", "Add Folder to View…", menu: .init(.file), requires: .photos, symbol: "folder.badge.plus"),
         // The "3 new files, reload" banner's action (M-10).
         Command("file.reload", "Reload Folder", menu: .init(.file), requires: .photos,
                 keys: [Shortcut(.position(.r), [.command, .option])]),
@@ -303,6 +308,8 @@ public struct CommandTable: Sendable {
         // `⌥⌘T` is the toolbar alone.
         Command("view.chrome", "Hide Toolbar", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.t), [.option, .command])]),
+        Command("view.tabBar", "Show Tab Bar", menu: .init(.view, group: 2),
+                keys: [Shortcut(.position(.t), [.shift, .command])]),
         Command("view.focus", "Enter Focus Mode", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.tab))]),
         // The film strip (V-20): a row of thumbnails under the picture in Loupe, off at first launch, hidden by focus mode.

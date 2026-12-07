@@ -56,6 +56,7 @@
 - Make one commit per ticket or logical change on `main`. Stage only changed files.
 - Use conventional commit prefixes (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`) with scope and intent.
 - Do not add `Co-Authored-By` or other attribution lines.
+- When finishing a complete piece of work, suggest a commit message
 
 ## Documentation and Comments
 - Write all new or edited documentation and chat replies in ASD-STE100 style.

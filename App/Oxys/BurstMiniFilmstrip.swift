@@ -7,7 +7,7 @@ import SwiftUI
 struct BurstMiniFilmstrip: View {
     let photos: [Photo]
     let currentURL: URL?
-    let model: AppModel
+    let model: SessionModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var thumbnails = BurstMiniThumbnails()
 

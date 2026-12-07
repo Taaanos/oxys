@@ -427,12 +427,13 @@ final class LoupeController {
     @ObservationIgnored private var lensCorrectionInUse = LoupeController.lensCorrection
     /// Set by the app: Compare develops its panes again when the setting changes.
     @ObservationIgnored var onLensCorrectionChange: () -> Void = {}
-    /// The developed RAWs: the count from Settings (5 by default), within the frame budget, which wins (V-02).
-    /// P-04: the preview frames and the developed RAWs share one byte budget.
-    @ObservationIgnored let memory = MemoryBudget(total: LoupeController.memoryBudget)
-    @ObservationIgnored lazy var rawCache = RawFrameCache<LoupeFrame>(
-        maxCount: LoupeController.rawCacheCount, maxBytes: LoupeController.memoryBudget, budget: memory,
-        transientFactor: 3)
+    /// Developed RAWs, preview frames, and overlays share one app-wide byte budget (P-04, B-26).
+    @ObservationIgnored private let cache: SharedImageCache
+    var memory: MemoryBudget { cache.memory }
+    var rawCache: RawFrameCache<LoupeFrame> { cache.rawCache }
+    var pipeline: FramePipeline<LoupeFrame> { cache.pipeline }
+    private var screenRequest: ScreenFrameRequest { cache.screenRequest }
+    private var thumbnails: DiskThumbnailCache { cache.thumbnails }
 
     /// Counts the cull keys that took effect. The rating glyphs bounce when it changes, so the cue sits where the
     /// rating is already drawn and nothing covers the photo.
@@ -487,17 +488,48 @@ final class LoupeController {
         if isActive, let canvas, canvas.window != nil { canvas } else { fallbackHost }
     }
 
+    @ObservationIgnored private(set) var isDecodingAllowed = true
+    @ObservationIgnored private var restoreTask: Task<Void, Never>?
+
     /// Loupe came to the front or went behind Grid. Going behind blanks the canvas so the next entry never
     /// flashes the photo Loupe last showed.
     func setActive(_ active: Bool) {
         guard active != isActive else { return }
         isActive = active
         if !active {
+            restoreTask?.cancel()
+            restoreTask = nil
             stopDeveloping()
             presented = .empty
             setExif(nil, loaded: false, redrawMarks: false)
             canvas?.show(nil)
         }
+    }
+
+    func shedDecodedBuffers() {
+        isDecodingAllowed = false
+        restoreTask?.cancel()
+        restoreTask = nil
+        earlyQuick?.task.cancel()
+        earlyQuick = nil
+        stopDeveloping()
+        presented = .empty
+        canvas?.show(nil)
+        canvas?.releaseIdleMasks()
+    }
+
+    func restoreIfNeeded(folder: FolderModel) {
+        isDecodingAllowed = true
+        guard isActive, canvas != nil, let photo = lastRequest?.photo ?? folder.currentPhoto else { return }
+        let targetFolder = lastRequest?.folder ?? folder
+        restoreTask?.cancel()
+        restoreTask = Task { [weak self] in
+            await self?.load(photo, in: targetFolder)
+        }
+    }
+
+    func releaseIdleMasks() {
+        canvas?.releaseIdleMasks()
     }
     @ObservationIgnored private var pendingFrameToken: Perf.Token?
 
@@ -522,10 +554,6 @@ final class LoupeController {
     /// What "automatic" means: 2 GB, or a quarter of the RAM when that is less. Settings shows it (M-22).
     static var automaticBudget: Int { min(2 << 30, Int(ProcessInfo.processInfo.physicalMemory / 4)) }
 
-    @ObservationIgnored private let thumbnails = FrameLoader.sharedThumbnails
-    /// Compare (V-08) loads its frames through the same pipeline, so a photo is decoded once and cached once.
-    @ObservationIgnored let pipeline: FramePipeline<LoupeFrame>
-    @ObservationIgnored private let screenRequest = ScreenFrameRequest()
     /// P-03: how long the cursor must stay on a photo with only its screen-size frame up before the full-size frame
     /// loads. A held key moves on before that, so it never pays for a full decode it would throw away.
     static let dwellBeforeFullSize = Duration.milliseconds(100)
@@ -533,28 +561,17 @@ final class LoupeController {
     @ObservationIgnored private var wantsFullSizeNow = false
     @ObservationIgnored private let plan = PrefetchPlan()
     @ObservationIgnored private var lastIndex: Int?
-    @ObservationIgnored private var budgetObserver: Any?
-    @ObservationIgnored private var pressureSource: DispatchSourceMemoryPressure?
+    @ObservationIgnored private var settingsObserver: Any?
     /// P-04: a held key repeats every 33 ms or so, and the prefetch window waits until no key has come for this long.
     static let prefetchHold = Duration.milliseconds(120)
     /// P-04: idle this long after a scrub, the allocator gives its free pages back.
     static let reliefAfter = Duration.milliseconds(500)
 
-    init() {
-        let thumbnails = thumbnails, request = screenRequest
-        // One load holds the decoded image and the upload buffer beside the texture: about 1.5 times its cost.
-        pipeline = FramePipeline(budget: Self.memoryBudget, memory: memory, transientFactor: 1.5,
-                                 prefetchHold: Self.prefetchHold, reliefAfter: Self.reliefAfter, quick: { key in
-            try await FrameLoader.loadScreenSize(key, request: request, thumbnails: thumbnails)
-        }) { key in try await FrameLoader.load(key, thumbnails: thumbnails) }
-        startPressureSource()
-        // P-06: the overlay masks that canvases keep count against the same budget. The handler can run on any thread.
-        let memory = memory
-        OverlayMemory.setOnChange { memory.setUsed(.overlays, $0) }
-        budgetObserver = NotificationCenter.default.addObserver(
+    init(cache: SharedImageCache) {
+        self.cache = cache
+        settingsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.applyBudget()
                 self?.applyRawSetting()
                 self?.applyLensCorrection()
                 self?.applyPeakingSettings()
@@ -602,48 +619,21 @@ final class LoupeController {
         }
     }
 
-    /// P-04: on a warning the caches keep the photo on screen and 2 neighbors, on critical the photo only. The
-    /// developed RAWs keep the photo on screen in both cases. The prefetch window shrinks until the pressure ends.
-    private func startPressureSource() {
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical, .normal], queue: .main)
-        source.setEventHandler { [weak self, weak source] in
-            guard let event = source?.data else { return }
-            MainActor.assumeIsolated { self?.memoryPressure(event) }
-        }
-        source.resume()
-        pressureSource = source
-    }
-
-    private func memoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
-        let level: MemoryPressure = event.contains(.critical) ? .critical : event.contains(.warning) ? .warning : .normal
-        let pipeline = pipeline
-        Task { await pipeline.setPressure(level) }
-        guard level != .normal else { return }
-        rawCache.trim(keeping: shown.map(FrameLoader.key(for:)))
-        // P-06: masks of overlays that are off are kept for the next toggle; pressure takes them back.
-        for view in [canvas].compactMap({ $0 }) + compareCanvases() { view.releaseIdleMasks() }
-    }
-
-    private func applyBudget() {
-        let pipeline = pipeline, budget = Self.memoryBudget
-        memory.setTotal(budget)
-        rawCache.setLimits(maxCount: Self.rawCacheCount, maxBytes: budget)
-        Task { await pipeline.setBudget(budget) }  // sets the shared total too
-    }
-
-    /// A new folder: drop the frames of the old one.
+    /// A new folder: drop per-session Loupe state without clearing shared cache frames for other tabs.
     func reset() {
         lastIndex = nil
         lastPreviewLongSide = nil
+        lastRequest = nil
+        restoreTask?.cancel()
+        restoreTask = nil
+        earlyQuick?.task.cancel()
+        earlyQuick = nil
         stopDeveloping()
         rawWanted = []
         previewHeld = []
         rawNeighbors = []
-        rawCache.removeAll()
         presented.setDeveloping(false)
         canvas?.resetZoom()
-        let pipeline = pipeline
-        Task { await pipeline.reset() }
     }
 
     /// P-03: the screen-size frame of `photo`, started once per photo. A key press starts it before SwiftUI has
@@ -670,7 +660,7 @@ final class LoupeController {
     func load(_ photo: Photo?, in folder: FolderModel) async {
         guard let photo, isActive else { return }
         lastRequest = (photo, folder)
-        guard let canvas else { return }
+        guard isDecodingAllowed, let canvas else { return }
         let target = FrameLoader.key(for: photo)
         let quickLoad = quickFrame(for: photo, key: target)
         // Moving on cancels the decode of the photo left behind (V-02).
@@ -969,7 +959,7 @@ final class LoupeController {
     /// Whether `photo` is still the one the cursor is on and this request has not been superseded. Checked
     /// right before anything is shown, with no suspension in between, so a stale frame can never reach the canvas.
     private func isCurrent(_ photo: Photo, in folder: FolderModel) -> Bool {
-        !Task.isCancelled && folder.currentURL == photo.url
+        !Task.isCancelled && isDecodingAllowed && folder.currentURL == photo.url
     }
 
     private func showFailure(_ error: any Error, photo: Photo, canvas: LoupeView) {

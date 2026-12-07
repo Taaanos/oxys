@@ -50,11 +50,11 @@ This feature adds multi-folder support across two clear layers:
 - Verify Focus Mode (`⇥`) and toolbar collapse behavior alongside the native tab bar.
 
 **Acceptance criteria**
-- [ ] Multiple folders open as native macOS tabs in one window (`Window` menu tab actions and `⌃⇥` work).
-- [ ] Dragging a tab out creates a standalone window that enters full screen independently and can re-dock into a tab bar.
-- [ ] Menu bar actions, shortcuts, and `⌘Z` undo apply strictly to the focused window/tab.
-- [ ] Background or occluded tabs release decoded pixel buffers and stay within the shared `P-04` memory budget with no hard tab limit.
-- [ ] Focus Mode (`⇥`) collapses window chrome cleanly without breaking tab-bar layout.
+- [x] Multiple folders open as native macOS tabs in one window (`Window` menu tab actions and `⌃⇥` work).
+- [x] Dragging a tab out creates a standalone window that enters full screen independently and can re-dock into a tab bar.
+- [x] Menu bar actions, shortcuts, and `⌘Z` undo apply strictly to the focused window/tab.
+- [x] Background or occluded tabs release decoded pixel buffers and stay within the shared `P-04` memory budget with no hard tab limit.
+- [x] Focus Mode (`⇥`) collapses window chrome cleanly without breaking tab-bar layout.
 
 **Decisions**
 - **Decided:** Manage tab memory via a shared budgeted cache, background pixel shedding, and lazy loading instead of capping or warning on tab counts.

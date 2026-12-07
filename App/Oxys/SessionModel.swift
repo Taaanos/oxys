@@ -1,5 +1,5 @@
-import Canvas
 import AppKit
+import Canvas
 import Commands
 import Imaging
 import Library
@@ -8,99 +8,11 @@ import Observation
 import Sidecar
 import SwiftUI
 
-/// Bridges AppKit lifecycle, Finder document opens, macOS Services, and quit confirmation into `AppModel`.
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    @MainActor static var confirmQuit: (() -> NSApplication.TerminateReply)?
-    @MainActor static var onOpenTarget: ((OpenTarget) -> Void)?
-    @MainActor static var onResumeSession: (() -> Void)?
-    @MainActor static var onHandleReopen: ((Bool) -> Bool)?
-
-    @MainActor private static var router = LaunchOpenRouter()
-    @MainActor private static var shouldResumeSession = false
-
-    @MainActor static func attachModel(shouldResumeSession: Bool) {
-        self.shouldResumeSession = shouldResumeSession
-        dispatch(router.attach())
-    }
-
-    @MainActor private static func dispatch(_ action: LaunchOpenRouter.Action) {
-        switch action {
-        case .open(let target): onOpenTarget?(target)
-        case .resumeLastFolder: onResumeSession?()
-        case .none: break
-        }
-    }
-
-    @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.servicesProvider = self
-        NSUpdateDynamicServices()
-        // Yield one run-loop turn so cold-launch `application(_:open:)` or Service deliveries beat session resume.
-        DispatchQueue.main.async {
-            Self.dispatch(Self.router.finishLaunch(shouldResumeSession: Self.shouldResumeSession))
-        }
-    }
-
-    @MainActor func application(_ application: NSApplication, open urls: [URL]) {
-        guard let target = OpenTarget.resolve(urls) else { return }
-        Self.dispatch(Self.router.receiveExternalOpen(target))
-    }
-
-    @MainActor @objc func openFolderFromService(
-        _ pboard: NSPasteboard,
-        userData: String?,
-        error: AutoreleasingUnsafeMutablePointer<NSString>
-    ) {
-        var urls = (pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
-        if urls.isEmpty,
-           let text = pboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !text.isEmpty {
-            urls = [URL(fileURLWithPath: text)]
-        }
-        guard let target = OpenTarget.resolve(urls) else {
-            error.pointee = "Select a folder to open in Oxys." as NSString
-            return
-        }
-        Self.dispatch(Self.router.receiveExternalOpen(target))
-    }
-
-    @MainActor func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        false
-    }
-
-    @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        Self.onHandleReopen?(flag) ?? true
-    }
-
-    @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Self.confirmQuit?() ?? .terminateNow
-    }
-}
-
-/// App-wide state: the open folder and the Open Recent list.
+/// Per-window or per-tab state: folder view, controllers, selection, filter/sort, per-tab undo stack,
+/// Focus Mode, modal overlays, and occlusion-driven pixel buffer lifecycle.
 @MainActor @Observable
-final class AppModel {
-    let folder = FolderModel()
-    let loupe = LoupeController()
-    let grid: GridController
-    let compare: CompareController
-    let filmStrip: FilmStripController
-    let commands: CommandCenter
-    /// The keymap file and its editor (V-14). Settings → Keys edits through it.
-    let keymapStore = KeymapStore()
-    /// What Settings → Keys is doing: the key being recorded, and the note on the row that was edited.
-    let keysModel: KeysModel
-    /// Focus mode (V-24, `⇥`): hides every panel but the RAW badge and the decision, on top of each panel's saved state, so `⇥` again restores the layout. Not remembered across launches. The pointer at the top edge brings nothing back (M-13).
-    private(set) var focus = FocusMode()
-    /// The toolbar's own saved state (`⌥⌘T`), remembered across launches.
-    private(set) var showToolbar = UserDefaults.standard.object(forKey: "showToolbar") as? Bool ?? true
-    var toolbarVisible: Bool { focus.isVisible(.toolbar, saved: showToolbar) }
-    var inspectorVisible: Bool { focus.isVisible(.inspector, saved: showInspector) }
-    var filterBarVisible: Bool { focus.isVisible(.filterBar, saved: showFilterBar) }
-    /// The info strip and, at its deeper levels, the EXIF panel.
-    var infoVisible: Bool { focus.isVisible(.info, saved: loupe.showInfoStrip) }
-    var exifVisible: Bool { infoVisible && loupe.showExif }
-    var histogramVisible: Bool { focus.isVisible(.histogram, saved: loupe.showHistogram) }
-    /// At most one modal overlay (Command Bar, Editor Chooser, or Select By) may be open at a time, carrying only its own state.
+final class SessionModel: Identifiable {
+    /// At most one modal overlay (Command Bar, Editor Chooser, or Select By) may be open at a time.
     enum ModalOverlay: Equatable {
         case none
         case cheatSheet(search: String = "", selectedID: CommandID? = nil)
@@ -108,8 +20,7 @@ final class AppModel {
         case selectBy(criteria: SelectionCriteria = SelectionCriteria())
     }
 
-    /// Keyboard focus inside the inspector sidebar: when active it always names a concrete row ID; when inactive
-    /// it remembers the last focused row for restoration.
+    /// Keyboard focus inside the inspector sidebar.
     enum InspectorFocus: Equatable {
         case inactive(lastID: String? = nil)
         case active(rowID: String)
@@ -122,8 +33,33 @@ final class AppModel {
         }
     }
 
+    let id = UUID()
+    @ObservationIgnored unowned let store: AppStore
+    let folder: FolderModel
+    let loupe: LoupeController
+    let grid: GridController
+    let compare: CompareController
+    let filmStrip: FilmStripController
+    let commands: CommandCenter
+    let extract = ExtractJob()
+
+    /// Focus mode (V-24, `⇥`): hides every panel but the RAW badge and the decision, on top of each panel's saved state.
+    private(set) var focus = FocusMode()
+    /// The toolbar's own saved state (`⌥⌘T`), remembered across launches.
+    private(set) var showToolbar = UserDefaults.standard.object(forKey: "showToolbar") as? Bool ?? true
+    var toolbarVisible: Bool { focus.isVisible(.toolbar, saved: showToolbar) }
+    var inspectorVisible: Bool { focus.isVisible(.inspector, saved: showInspector) }
+    var filterBarVisible: Bool { focus.isVisible(.filterBar, saved: showFilterBar) }
+    /// The info strip and, at its deeper levels, the EXIF panel.
+    var infoVisible: Bool { focus.isVisible(.info, saved: loupe.showInfoStrip) }
+    var exifVisible: Bool { infoVisible && loupe.showExif }
+    var histogramVisible: Bool { focus.isVisible(.histogram, saved: loupe.showHistogram) }
+
+    /// True while this window's native macOS tab bar is visible (prevents Focus Mode from overlapping tabs).
+    private(set) var isTabBarVisible = false
+    private(set) var memoryLifecycle = SessionMemoryLifecycle()
+
     private(set) var modalOverlay: ModalOverlay = .none
-    /// The `⌘K` Command Bar (M-23).
     var showCheatSheet: Bool { if case .cheatSheet = modalOverlay { true } else { false } }
     var cheatSearch: String {
         get { if case .cheatSheet(let search, _) = modalOverlay { search } else { "" } }
@@ -141,38 +77,377 @@ final class AppModel {
             }
         }
     }
-    /// External editors (V-12) and the `⌥⌘E` chooser.
-    let editors = EditorStore()
     var showEditorChooser: Bool { if case .editorChooser = modalOverlay { true } else { false } }
     var editorChooserIndex: Int { if case .editorChooser(let index) = modalOverlay { index } else { 0 } }
-    /// `⌥⌘A` Select by Rating or Label overlay.
     var showSelectBy: Bool { if case .selectBy = modalOverlay { true } else { false } }
     var selectByCriteria: SelectionCriteria { if case .selectBy(let criteria) = modalOverlay { criteria } else { SelectionCriteria() } }
-    /// Extract embedded JPEGs (V-13).
-    let extract = ExtractJob()
+
     /// Auto-advance (V-11): rating, label and reject keys move to the next photo, and `⇧` turns that around.
-    /// Set by `A` and by Settings → General; remembered across launches, off by default.
     var autoAdvance = UserDefaults.standard.bool(forKey: "autoAdvance") {
         didSet { if autoAdvance != UserDefaults.standard.bool(forKey: "autoAdvance") { UserDefaults.standard.set(autoAdvance, forKey: "autoAdvance") } }
     }
-    /// The inspector sidebar (⌥⌘I), remembered across launches. Hidden by focus mode.
+    /// The inspector sidebar (`⌥⌘I`), remembered across launches.
     private(set) var showInspector = UserDefaults.standard.bool(forKey: "showInspector")
-    /// The film strip under the picture in Loupe (V-20, `⌥⌘F`), remembered across launches, off at first launch. Hidden by focus mode.
+    /// The film strip under the picture in Loupe (V-20, `⌥⌘F`), remembered across launches.
     private(set) var showFilmStrip = UserDefaults.standard.bool(forKey: "showFilmStrip")
-    /// Whether the strip is on screen: Loupe only, and not while focus mode hides it.
     var filmStripVisible: Bool { focus.isVisible(.filmStrip, saved: showFilmStrip) && commands.mode == .loupe && folder.content == .photos }
-    /// True after "Move Focus to Inspector" until `Esc`: `⇥`, `⇧⇥`, `↑` and `↓` walk the inspector's rows and
-    /// `⌘C` copies the focused one. Driven by our own key handling, not SwiftUI focus, which cannot take the
-    /// keyboard from the image view.
+
     private(set) var inspectorFocus: InspectorFocus = .inactive()
     var inspectorActive: Bool { if case .active = inspectorFocus { true } else { false } }
     var inspectorFocusID: String? { if case .active(let id) = inspectorFocus { id } else { nil } }
-    /// The inspector's rows in order, kept up to date by the view.
     var inspectorRows: [(id: String, label: String, value: String)] = []
     var inspectorValue: String? {
         guard case .active(let id) = inspectorFocus else { return nil }
         return inspectorRows.first { $0.id == id }?.value
     }
+
+    /// Whether Loupe auto-shows the compact stack mini-filmstrip when the full Film Strip is hidden.
+    private(set) var showBurstStrip = BurstSettings.showBurstStrip
+    /// Live stacking popover (`⌥B`), shared across Grid, Loupe, and Compare.
+    var showStackingPopover = false
+
+    /// The filter and sort bar (`\`, M-20).
+    private(set) var showFilterBar = false
+    /// Bumped by `⌘F`; the bar focuses its search field when it changes.
+    private(set) var findRequest = 0
+
+    @ObservationIgnored private var contextMenu: PhotoContextMenu?
+    @ObservationIgnored private let dragSource = PhotoDragSource()
+    @ObservationIgnored weak var attachedWindow: NSWindow?
+    @ObservationIgnored private var windowObservers: [Any] = []
+    @ObservationIgnored private var defaultsObserver: Any?
+    @ObservationIgnored private var lastSavedSession: SessionState?
+    @ObservationIgnored private var watchTask: Task<Void, Never>?
+    @ObservationIgnored private var isClosed = false
+
+    /// The sidecar naming style chosen in Settings (`name.xmp` until changed).
+    static var configuredNaming: SidecarNaming {
+        SidecarNaming(rawValue: UserDefaults.standard.string(forKey: "sidecarNaming") ?? "") ?? .stem
+    }
+
+    /// Settings -> General: a RAW and its camera JPEG are one frame (on until switched off).
+    static var pairsRawAndJpeg: Bool {
+        UserDefaults.standard.object(forKey: "pairRawJpeg") as? Bool ?? true
+    }
+
+    init(store: AppStore) {
+        self.store = store
+        self.folder = FolderModel(registry: store.folderRegistry)
+        self.loupe = LoupeController(cache: store.imageCache)
+        self.commands = CommandCenter(folder: folder, keymap: store.keymapStore.resolved)
+        self.grid = GridController(folder: folder, loupe: loupe)
+        self.compare = CompareController(folder: folder, loupe: loupe)
+        self.filmStrip = FilmStripController(folder: folder)
+
+        loupe.compareCanvases = { [compare] in compare.canvases }
+        loupe.compareExifLoaded = { [compare] in compare.anyExifLoaded }
+        loupe.onLensCorrectionChange = { [compare] in compare.lensCorrectionChanged() }
+        grid.onOpen = { [unowned self] in commands.mode = .loupe }
+        grid.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: true) }
+        grid.onBeginDrag = { [unowned self] urls, event, view in beginPhotoDrag(targets: urls, event: event, in: view) }
+        filmStrip.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: false) }
+        filmStrip.onBeginDrag = { [unowned self] url, event, view in beginPhotoDrag(targets: [url], event: event, in: view) }
+
+        folder.sidecarNaming = Self.configuredNaming
+        folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
+        folder.stackRule = BurstSettings.configuredRule
+        folder.burstExpansion = BurstExpansionState(defaultMode: BurstSettings.defaultExpansionMode)
+
+        registerCommands()
+        commands.start(installKeyMonitor: false)
+
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let auto = UserDefaults.standard.bool(forKey: "autoAdvance")
+                if self.autoAdvance != auto { self.autoAdvance = auto }
+                let naming = Self.configuredNaming
+                if self.folder.sidecarNaming != naming { self.folder.sidecarNaming = naming }
+                let pairing = Self.pairsRawAndJpeg
+                if self.folder.pairsRawAndJpeg != pairing {
+                    self.folder.pairsRawAndJpeg = pairing
+                    self.folder.flushSidecarWrites()
+                    self.folder.reload()
+                }
+                let rule = BurstSettings.configuredRule
+                if self.folder.stackRule != rule { self.folder.stackRule = rule }
+            }
+        }
+
+        if store.sessions != nil {
+            watchSession()
+        }
+    }
+
+    // MARK: window & tab lifecycle
+
+    func updateTabBarVisibility() {
+        let visible = attachedWindow?.tabGroup?.isTabBarVisible ?? false
+        if isTabBarVisible != visible {
+            isTabBarVisible = visible
+        }
+    }
+
+    func presentWindow(activateApp: Bool) {
+        guard let window = attachedWindow else {
+            if activateApp { NSApp.activate() }
+            return
+        }
+        if activateApp {
+            if NSApp.isHidden { NSApp.unhide(nil) }
+            NSApp.activate()
+        }
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func attachWindow(_ window: NSWindow) {
+        if attachedWindow === window {
+            updateTabBarVisibility()
+            return
+        }
+        let center = NotificationCenter.default
+        for observer in windowObservers {
+            center.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+
+        attachedWindow = window
+        window.tabbingMode = .preferred
+        commands.mainWindowOpen = true
+
+        if let pending = store.consumePendingOpen() {
+            switch pending.placement {
+            case .newTab(let parent):
+                if let parent, parent !== window, window.tabGroup !== parent.tabGroup {
+                    parent.addTabbedWindow(window, ordered: .above)
+                }
+                window.makeKeyAndOrderFront(nil)
+            case .newWindow:
+                if (window.tabGroup?.windows.count ?? 0) > 1 {
+                    window.moveTabToNewWindow(nil)
+                }
+                window.makeKeyAndOrderFront(nil)
+            }
+            if let target = pending.target {
+                open(target)
+            }
+        }
+
+        windowObservers.append(
+            center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.windowWillClose() }
+            }
+        )
+        windowObservers.append(
+            center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window else { return }
+                    self.store.syncTabBarVisibility()
+                    guard !window.isMiniaturized else { return }
+                    let visible = window.occlusionState.contains(.visible)
+                    self.handleMemoryEvent(visible ? .becameVisible : .becameOccluded)
+                }
+            }
+        )
+        windowObservers.append(
+            center.addObserver(forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleMemoryEvent(.didMiniaturize)
+                }
+            }
+        )
+        windowObservers.append(
+            center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window else { return }
+                    self.handleMemoryEvent(.didDeminiaturize(isVisible: window.occlusionState.contains(.visible)))
+                }
+            }
+        )
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+            windowObservers.append(
+                center.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let window else { return }
+                        self.store.activeSession = self
+                        self.store.syncTabBarVisibility()
+                        if !window.isMiniaturized,
+                           window.tabGroup == nil || window.tabGroup?.selectedWindow === window {
+                            self.handleMemoryEvent(.becameVisible)
+                        }
+                    }
+                }
+            )
+        }
+
+        let isInitiallyVisible = !window.isMiniaturized
+            && (window.tabGroup == nil || window.tabGroup?.selectedWindow === window)
+        if isInitiallyVisible {
+            handleMemoryEvent(.becameVisible)
+        } else {
+            syncDecodingPermissions(allowed: memoryLifecycle.allowsDecoding)
+        }
+
+        store.sessionDidAttach(self)
+    }
+
+    private func handleMemoryEvent(_ event: SessionMemoryLifecycle.Event) {
+        let effect = memoryLifecycle.handle(event)
+        switch effect {
+        case .none:
+            break
+        case .shedBuffers:
+            shedDecodedBuffers()
+        case .loadOrRestore:
+            restoreIfNeeded()
+        }
+    }
+
+    private func syncDecodingPermissions(allowed: Bool) {
+        if !allowed {
+            shedDecodedBuffers()
+        }
+    }
+
+    private func shedDecodedBuffers() {
+        loupe.shedDecodedBuffers()
+        compare.shedDecodedBuffers()
+        grid.shedDecodedBuffers()
+        filmStrip.shedDecodedBuffers()
+    }
+
+    private func restoreIfNeeded() {
+        loupe.restoreIfNeeded(folder: folder)
+        compare.restoreIfNeeded()
+        grid.restoreIfNeeded()
+        filmStrip.restoreIfNeeded()
+    }
+
+    private func windowWillClose() {
+        isClosed = true
+        watchTask?.cancel()
+        watchTask = nil
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+            self.defaultsObserver = nil
+        }
+        let center = NotificationCenter.default
+        for observer in windowObservers {
+            center.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+        attachedWindow = nil
+        commands.mainWindowOpen = false
+        commands.cancelHeldKeys()
+        modalOverlay = .none
+        if commands.mode == .compare {
+            compare.end()
+            commands.mode = .loupe
+        }
+        shedDecodedBuffers()
+        folder.flushSidecarWrites()
+        saveSession()
+        store.unregisterSession(self)
+    }
+
+    // MARK: opening & adding folders
+
+    func open(_ url: URL) {
+        openFolder(url, forcedMode: nil, focusing: [])
+    }
+
+    /// Opens a folder or photo target received from Finder, Services, or drag-and-drop.
+    func open(_ target: OpenTarget) {
+        if target.isPhotoLaunch {
+            if folder.content == .photos,
+               folder.folder?.resolvingSymlinksInPath().standardizedFileURL == target.folder.resolvingSymlinksInPath().standardizedFileURL,
+               folder.focus(names: target.focusedNames) {
+                commands.mode = .grid
+                return
+            }
+            openFolder(target.folder, forcedMode: .grid, focusing: target.focusedNames)
+        } else {
+            openFolder(target.folder, forcedMode: nil, focusing: [])
+        }
+    }
+
+    private func openFolder(_ url: URL, forcedMode: ViewMode?, focusing focusedNames: [String]) {
+        saveSession()
+        let session = store.sessions?.load(for: url)
+        commands.mode = forcedMode ?? session.flatMap { ViewMode(rawValue: $0.mode) }.flatMap { $0 == .compare ? nil : $0 } ?? .grid
+        grid.noteOpening()
+        folder.open(url, restoring: session, focusing: focusedNames)
+        store.sessions?.setLastFolder(FolderIdentity(url))
+        store.noteRecent(url)
+    }
+
+    func chooseFolder() {
+        guard let url = store.chooseFolderURL() else { return }
+        open(url)
+    }
+
+    func addFolder(_ url: URL) {
+        saveSession()
+        grid.noteOpening()
+        folder.open(folder.folders + [url])
+        store.noteRecent(url)
+    }
+
+    /// Asks for a folder and writes the unsaved decisions' sidecars there (M-11). True when everything was saved.
+    @discardableResult
+    func saveDecisionsElsewhere() async -> Bool {
+        guard let url = store.chooseFolderURL(
+            prompt: "Save Here",
+            message: "Choose where to save the sidecars. Move them next to the photos later."
+        ) else { return false }
+        _ = await folder.saveUnsaved(to: url)
+        return !folder.hasUnsavedDecisions
+    }
+
+    /// Accepts dropped folders or supported photo files; anything else is ignored.
+    func handleDrop(_ urls: [URL]) -> Bool {
+        guard let target = OpenTarget.resolve(urls) else { return false }
+        open(target)
+        return true
+    }
+
+    // MARK: session resume (V-15)
+
+    func saveSession() {
+        guard let sessions = store.sessions,
+              let state = folder.sessionState(mode: commands.mode == .grid ? "grid" : "loupe")
+        else { return }
+        if let lastSavedSession, lastSavedSession.sameContent(as: state) { return }
+        if sessions.save(state) { lastSavedSession = state }
+    }
+
+    private func watchSession() {
+        guard !isClosed else { return }
+        withObservationTracking {
+            _ = commands.mode
+            _ = folder.sessionState(mode: "grid")
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isClosed else { return }
+                self.watchTask?.cancel()
+                self.watchTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(15))
+                    guard let self, !Task.isCancelled, !self.isClosed else { return }
+                    self.saveSession()
+                    self.watchSession()
+                }
+            }
+        }
+    }
+
+    // MARK: inspector & modal overlays
 
     func activateInspector(at id: String? = nil) {
         releaseKeyboardFromFilterBar()
@@ -212,7 +487,7 @@ final class AppModel {
     func closeCheatSheet() {
         guard case .cheatSheet = modalOverlay else { return }
         modalOverlay = .none
-        NSApp.keyWindow?.makeFirstResponder(nil)
+        (attachedWindow ?? NSApp.keyWindow)?.makeFirstResponder(nil)
     }
 
     func closeEditorChooser() {
@@ -247,11 +522,8 @@ final class AppModel {
         commands.perform(id, phase: .perform)
     }
 
-    /// Keys while the Command Bar is up: `Esc` or the key of "Command Bar" (`⌘K`) closes it;
-    /// `↑`/`↓` step across enabled commands; `↵` runs the selected command; typing goes to the search field.
     private func cheatSheetKey(_ input: KeyInput) -> Bool {
         if commands.keymap.command(for: input, mode: commands.mode) == "help.cheatsheet" {
-            // `⌘K` always toggles closed; bare `?` closes when the search field is empty, otherwise types into it.
             if !input.modifiers.isDisjoint(with: [.command, .control, .option]) || cheatSearch.isEmpty {
                 closeCheatSheet()
                 return true
@@ -274,22 +546,22 @@ final class AppModel {
             return true
         default:
             if input.modifiers.contains(.command) { return false }
-            let isEditing = (NSApp.keyWindow?.firstResponder as? NSTextView).map { $0.isEditable || $0.isFieldEditor } ?? false
+            let window = attachedWindow ?? NSApp.keyWindow
+            let isEditing = (window?.firstResponder as? NSTextView).map { $0.isEditable || $0.isFieldEditor } ?? false
             return !isEditing
         }
     }
 
-    /// Keys while the editor chooser is up.
     private func editorChooserKey(_ input: KeyInput, currentIndex: Int) -> Bool {
         if input.modifiers.contains(.command) { return false }
         let code = input.keyCode
-        let list = editors.editors
+        let list = store.editors.editors
         func move(_ step: Int) {
             guard !list.isEmpty else { return }
             var i = currentIndex
             for _ in list {
                 i = (i + step + list.count) % list.count
-                if editors.isInstalled(list[i]) { modalOverlay = .editorChooser(index: i); return }
+                if store.editors.isInstalled(list[i]) { modalOverlay = .editorChooser(index: i); return }
             }
         }
         switch code {
@@ -304,7 +576,6 @@ final class AppModel {
         return true
     }
 
-    /// Keys while the `⌥⌘A` Select By overlay is up. Uses physical key codes so it works under non-Latin layouts.
     private func selectByKey(_ input: KeyInput, criteria: SelectionCriteria) -> Bool {
         if commands.keymap.command(for: input, mode: commands.mode) == "select.by" {
             closeSelectBy()
@@ -343,39 +614,34 @@ final class AppModel {
         case .digit9, .keypad9: toggleLabel(.color(.blue))
         case .minus: toggleLabel(.unlabeled)
         default:
-            if code == 78 { toggleLabel(.unlabeled) } // Keypad minus
+            if code == 78 { toggleLabel(.unlabeled) }
         }
         return true
     }
 
-    /// Opens the selection in the chooser's `index`th editor, then closes the chooser. A missing editor does nothing.
+    // MARK: editors, export, transfer
+
     func chooseEditor(at index: Int) {
-        let list = editors.editors
-        guard list.indices.contains(index), editors.isInstalled(list[index]) else { return }
+        let list = store.editors.editors
+        guard list.indices.contains(index), store.editors.isInstalled(list[index]) else { return }
         closeEditorChooser()
         edit(in: list[index])
     }
 
-    /// Flushes the sidecar writes, so the editor reads the newest values, then opens the selection (or the active
-    /// photo) in one call. A RAW+JPEG pair opens its RAW: the frame's own URL (V-10).
     func edit(in editor: ExternalEditor) {
         let urls = folder.cullTargets
         guard !urls.isEmpty else { return }
         folder.flushSidecarWrites()
         let count = urls.count
-        editors.open(urls, in: editor) { [unowned self] error in
-            announce(error ?? (count == 1 ? "Opened 1 file in \(editor.name)" : "Opened \(count.formatted()) files in \(editor.name)"))
+        store.editors.open(urls, in: editor) { [weak self] error in
+            self?.announce(error ?? (count == 1 ? "Opened 1 file in \(editor.name)" : "Opened \(count.formatted()) files in \(editor.name)"))
         }
     }
 
-    /// `⇧⌘E`: asks for a folder and a format, then writes each selected RAW there in the background: its largest
-    /// embedded JPEG, or the RAW developed to a JPEG or a HEIC (V-21). A RAW+JPEG pair uses its RAW. JPEG and HEIC
-    /// originals are skipped and listed in the summary. The folder cannot be one that holds the photos.
     func exportPhotos() {
         let sources = folder.cullTargets
         guard !sources.isEmpty, !extract.isRunning else { return }
         let defaults = UserDefaults.standard
-        // The sidecar's rating and label go into the file's XMP. A DNG's own XMP is used when it has no sidecar.
         let wanted = Set(sources)
         let sidecars = Dictionary(folder.photos.compactMap { p in wanted.contains(p.url) ? p.sidecar.file.map { (p.url, $0) } : nil },
                                   uniquingKeysWith: { first, _ in first })
@@ -387,18 +653,13 @@ final class AppModel {
         defaults.set(selection.removePrivate, forKey: "exportRemovePrivate")
         let noun = ExtractJob.noun(selection.format, plural: sources.count != 1)
         announce(sources.count == 1 ? "Exporting 1 \(noun)" : "Exporting \(sources.count.formatted()) \(noun)")
-        // A queued rating must be in its sidecar before the sidecar is read.
         folder.flushSidecarWrites()
         extract.start(sources, into: selection.destination, format: selection.format, exactBytes: defaults.bool(forKey: "extractExactBytes"),
-                      sizing: selection.sizing, sidecars: sidecars, removePrivate: selection.removePrivate) { [unowned self] summary in
-            announce(summary)
+                      sizing: selection.sizing, sidecars: sidecars, removePrivate: selection.removePrivate) { [weak self] summary in
+            self?.announce(summary)
         }
     }
 
-    @ObservationIgnored private var contextMenu: PhotoContextMenu?
-    @ObservationIgnored private let dragSource = PhotoDragSource()
-
-    /// Photo URLs targeted by Copy Originals (`⌘C` / context menu): selection in Grid, active photo in Loupe/Compare.
     var copyTargetPhotos: [URL] {
         switch commands.mode {
         case .grid: folder.cullTargets
@@ -449,8 +710,6 @@ final class AppModel {
         return menuBuilder.menu(clicking: url, inGrid: inGrid)
     }
 
-    /// The photo(s) preserved by "Reject Rest of Burst": the selection in Grid (so selected keepers are never rejected),
-    /// the active side in Compare, and the current photo in Loupe.
     private var burstKeepTargets: Set<URL> {
         switch commands.mode {
         case .grid: Set(folder.cullTargets)
@@ -463,14 +722,10 @@ final class AppModel {
         if case .active(let id) = inspectorFocus { inspectorFocus = .inactive(lastID: id) }
     }
 
-    /// Keys while the inspector is active; true when consumed.
     func inspectorKey(code: UInt16, shift: Bool, option: Bool) -> Bool {
-        // `⌥↑` and `⌥↓` walk the rows whenever the inspector is open, like chat apps' message navigation.
-        // They take over Loupe's pan keys then; `⌥⇧` still pans a whole view.
         if option, !shift, inspectorVisible, commands.mode != .compare,
            code == PhysicalKey.upArrow.rawValue || code == PhysicalKey.downArrow.rawValue {
             let step = code == PhysicalKey.downArrow.rawValue ? 1 : -1
-            // A first press lands on the first or last row, as `moveInspectorFocus` does with no row focused.
             moveInspectorFocus(step, wraps: false, startingFresh: !inspectorActive)
             return true
         }
@@ -513,75 +768,105 @@ final class AppModel {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
-    /// Whether Loupe auto-shows the compact stack mini-filmstrip when the full Film Strip is hidden.
-    private(set) var showBurstStrip = BurstSettings.showBurstStrip
-    /// Live stacking popover (`⌥B`), shared across Grid, Loupe, and Compare.
-    var showStackingPopover = false
 
-    /// The filter and sort bar (`\`, M-20). Hiding it keeps the filter; the subtitle still says what is shown.
-    private(set) var showFilterBar = false
-    /// Bumped by ⌘F; the bar focuses its search field when it changes.
-    private(set) var findRequest = 0
-    private(set) var recentFolders: [URL] = NSDocumentController.shared.recentDocumentURLs
+    // MARK: filter and sort (M-20)
 
-    /// The sidecar naming style chosen in Settings (`name.xmp` until changed).
-    static var configuredNaming: SidecarNaming {
-        SidecarNaming(rawValue: UserDefaults.standard.string(forKey: "sidecarNaming") ?? "") ?? .stem
+    func setFilterBar(_ on: Bool) { showFilterBar = on }
+
+    func setFilter(hud: Bool = false, _ change: (inout PhotoFilter) -> Void) {
+        folder.updateFilter { change(&$0); $0.isOn = true }
+        announceFilter(nil, hud: hud)
+        releaseKeyboardFromFilterBar()
     }
 
-    /// Settings → General: a RAW and its camera JPEG are one frame (on until switched off).
-    static var pairsRawAndJpeg: Bool {
-        UserDefaults.standard.object(forKey: "pairRawJpeg") as? Bool ?? true
+    func releaseKeyboardFromFilterBar() {
+        let window = attachedWindow
+        DispatchQueue.main.async {
+            guard let window = window ?? NSApp.keyWindow,
+                  let editor = window.firstResponder as? NSTextView,
+                  editor.isFieldEditor
+            else { return }
+            window.makeFirstResponder(nil)
+        }
     }
 
-    init() {
-        commands = CommandCenter(folder: folder, keymap: keymapStore.resolved)
-        keymapStore.onChange = { [commands] in commands.applyKeymap($0) }
-        keysModel = KeysModel(store: keymapStore, center: commands)
-        grid = GridController(folder: folder, loupe: loupe)
-        compare = CompareController(folder: folder, loupe: loupe)
-        filmStrip = FilmStripController(folder: folder)
-        loupe.compareCanvases = { [compare] in compare.canvases }
-        loupe.compareExifLoaded = { [compare] in compare.anyExifLoaded }
-        loupe.onLensCorrectionChange = { [compare] in compare.lensCorrectionChanged() }
-        grid.onOpen = { [unowned self] in commands.mode = .loupe }
-        grid.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: true) }
-        grid.onBeginDrag = { [unowned self] urls, event, view in beginPhotoDrag(targets: urls, event: event, in: view) }
-        filmStrip.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: false) }
-        filmStrip.onBeginDrag = { [unowned self] url, event, view in beginPhotoDrag(targets: [url], event: event, in: view) }
+    private func announceFilter(_ lead: String?, hud: Bool = false) {
+        let shown = folder.visible.count, total = folder.photos.count
+        let state = folder.filter.isNarrowing ? "\(shown.formatted()) of \(total.formatted()) shown, \(folder.filter.summary)" : "\(total.formatted()) shown"
+        let phrase = [lead, state].compactMap { $0 }.joined(separator: ". ")
+        announce(phrase)
+        if hud { HUD.shared.show(phrase) }
+    }
+
+    private func announceSelection() {
+        guard commands.mode != .grid else { return }
+        let count = folder.selection.count
+        announce(count == 0 ? "Selection cleared" : count == 1 ? "1 photo selected" : "\(count.formatted()) photos selected")
+    }
+
+    func setInspector(_ on: Bool) {
+        showInspector = on
+        UserDefaults.standard.set(on, forKey: "showInspector")
+        if !on { deactivateInspector() }
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private var activeZoomInfo: ZoomInfo? {
+        guard commands.mode == .compare else { return loupe.zoomInfo }
+        return compare.pair.flatMap { compare.pane($0.active).zoomInfo }
+    }
+
+    func toggleFocus() {
+        focus.toggle()
+        if focus.isOn, showFilterBar { (attachedWindow ?? NSApp.keyWindow)?.makeFirstResponder(nil) }
+        if focus.isOn { deactivateInspector() }
+    }
+
+    private func panelKey(_ panel: Panel, saved: Bool, toggle: () -> Void, turnOn: () -> Void) {
+        switch focus.press(panel, saved: saved) {
+        case .toggle: toggle()
+        case .reveal: break
+        case .turnOnAndReveal: turnOn()
+        }
+    }
+
+    private func setToolbar(_ on: Bool) {
+        showToolbar = on
+        UserDefaults.standard.set(on, forKey: "showToolbar")
+    }
+
+    private func setFilmStrip(_ on: Bool) {
+        showFilmStrip = on
+        UserDefaults.standard.set(on, forKey: "showFilmStrip")
+    }
+
+    // MARK: command registration
+
+    private func registerCommands() {
         commands.register("file.open") { [unowned self] _ in chooseFolder() }
+        commands.register("file.openInNewTab") { [unowned self] _ in
+            guard let url = store.chooseFolderURL(prompt: "Open in New Tab") else { return }
+            store.openInNewTab(OpenTarget(folder: url), relativeTo: attachedWindow)
+        }
+        commands.register("file.openInNewWindow") { [unowned self] _ in
+            guard let url = store.chooseFolderURL(prompt: "Open in New Window") else { return }
+            store.openInNewWindow(OpenTarget(folder: url))
+        }
+        commands.register("file.addFolder", isAvailable: { [unowned self] in folder.content == .photos }) { [unowned self] _ in
+            guard let url = store.chooseFolderURL(prompt: "Add Folder", message: "Choose a folder to add to this view") else { return }
+            addFolder(url)
+        }
         commands.register("file.reload") { [unowned self] _ in folder.reload() }
         commands.register("file.saveDecisions", isAvailable: { [unowned self] in folder.unsavedCount > 0 }) { [unowned self] _ in
             Task { _ = await saveDecisionsElsewhere() }
         }
-        AppDelegate.confirmQuit = { [unowned self] in confirmQuit() }
-        AppDelegate.onHandleReopen = { [unowned self] flag in handleDockReopen(hasVisibleWindows: flag) }
-        // Settings (M-22): the sidecar naming style applies at once. Existing sidecars are never renamed (M-22/Q1).
-        folder.sidecarNaming = Self.configuredNaming
-        folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
-        folder.stackRule = BurstSettings.configuredRule
-        folder.burstExpansion = BurstExpansionState(defaultMode: BurstSettings.defaultExpansionMode)
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [unowned self, folder] _ in
-            MainActor.assumeIsolated {
-                let auto = UserDefaults.standard.bool(forKey: "autoAdvance")
-                if autoAdvance != auto { autoAdvance = auto }
-                let naming = AppModel.configuredNaming
-                if folder.sidecarNaming != naming { folder.sidecarNaming = naming }
-                // Pairing changes what the list is made of, so the open folder is read again (V-10/Q4).
-                let pairing = AppModel.pairsRawAndJpeg
-                if folder.pairsRawAndJpeg != pairing { folder.pairsRawAndJpeg = pairing; folder.flushSidecarWrites(); folder.reload() }
-                let rule = BurstSettings.configuredRule
-                if folder.stackRule != rule { folder.stackRule = rule }
-            }
-        }
-        // A card that was reseated or a share that came back: try the failed writes again when the app returns.
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [folder] _ in
-            MainActor.assumeIsolated { if folder.unsavedCount > 0 { folder.retryUnsaved() } }
-        }
+
         for (id, step) in [("nav.next", FolderModel.Step.next), ("nav.previous", .previous),
                            ("nav.first", .first), ("nav.last", .last)] {
-            // Grid has no canvas to time a frame on; Loupe's navigate also starts the key-to-frame interval.
-            // In Compare the arrows step the active side (V-08).
             commands.register(CommandID(rawValue: id)) { [unowned self] _ in
                 switch commands.mode {
                 case .grid: folder.moveInGrid(step)
@@ -636,7 +921,7 @@ final class AppModel {
         }
         registerSelection()
         commands.register("file.reveal", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty }) { [unowned self] _ in
-            let urls = folder.revealURLs   // a RAW+JPEG pair reveals both files (V-10)
+            let urls = folder.revealURLs
             NSWorkspace.shared.activateFileViewerSelecting(urls)
             announce(urls.count == 1 ? "Revealed 1 file in Finder" : "Revealed \(urls.count.formatted()) files in Finder")
         }
@@ -661,17 +946,15 @@ final class AppModel {
             case .selectBy(let criteria): selectByKey(input, criteria: criteria)
             }
         }
-        // Edit (V-12): `⌘E` opens in the default editor, `⌥⌘E` asks which.
-        commands.register("file.edit", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && editors.defaultEditor != nil },
-                          title: { [unowned self] in editors.defaultEditor.map { "Edit in \($0.name)" } ?? "Edit in External Editor" }) { [unowned self] _ in
-            if let editor = editors.defaultEditor { edit(in: editor) }
+        commands.register("file.edit", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && store.editors.defaultEditor != nil },
+                          title: { [unowned self] in store.editors.defaultEditor.map { "Edit in \($0.name)" } ?? "Edit in External Editor" }) { [unowned self] _ in
+            if let editor = store.editors.defaultEditor { edit(in: editor) }
         }
-        commands.register("file.editIn", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && editors.defaultEditor != nil }) { [unowned self] _ in
-            let list = editors.editors
-            let index = editors.defaultEditor.flatMap { d in list.firstIndex { $0.id == d.id } } ?? 0
+        commands.register("file.editIn", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && store.editors.defaultEditor != nil }) { [unowned self] _ in
+            let list = store.editors.editors
+            let index = store.editors.defaultEditor.flatMap { d in list.firstIndex { $0.id == d.id } } ?? 0
             modalOverlay = .editorChooser(index: index)
         }
-        // Export (V-13, V-21): `⇧⌘E` picks a folder and a format and starts; `⌘.` cancels a running job, or closes its summary.
         commands.register("file.extract", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && !extract.isRunning }) { [unowned self] _ in
             exportPhotos()
         }
@@ -697,13 +980,17 @@ final class AppModel {
         commands.register("view.chrome", title: { [unowned self] in toolbarVisible ? "Hide Toolbar" : "Show Toolbar" }) { [unowned self] _ in
             panelKey(.toolbar, saved: showToolbar, toggle: { setToolbar(!showToolbar) }, turnOn: { setToolbar(true) })
         }
+        commands.register("view.tabBar", title: { [unowned self] in isTabBarVisible ? "Hide Tab Bar" : "Show Tab Bar" }) { [unowned self] _ in
+            guard let window = attachedWindow ?? NSApp.keyWindow else { return }
+            window.toggleTabBar(nil)
+            store.syncTabBarVisibility()
+        }
         commands.register("view.focus", title: { [unowned self] in focus.isOn ? "Exit Focus Mode" : "Enter Focus Mode" }) { [unowned self] _ in
             toggleFocus()
         }
-        commands.register("view.fullscreen", title: {
-            NSApp.keyWindow?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : "Enter Full Screen"
-        }) { _ in NSApp.keyWindow?.toggleFullScreen(nil) }
-        // Compare (V-08). Entering makes the pair first, so a refusal (fewer than two photos) leaves the mode alone.
+        commands.register("view.fullscreen", title: { [unowned self] in
+            (attachedWindow ?? NSApp.keyWindow)?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : "Enter Full Screen"
+        }) { [unowned self] _ in (attachedWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil) }
         commands.register("compare.enter") { [unowned self] _ in
             if compare.begin(from: commands.mode) { commands.mode = .compare }
         }
@@ -712,7 +999,6 @@ final class AppModel {
         commands.register("compare.advance") { [unowned self] _ in compare.advance() }
         commands.register("grid.smaller") { [unowned self] _ in grid.resize(by: -1) }
         commands.register("grid.larger") { [unowned self] _ in grid.resize(by: 1) }
-        // Zoom, pan and RAW work in Compare too (V-09): they act on the active pane, and the other follows while linked.
         commands.register("zoom.toggle", isOn: { [unowned self] in activeZoomInfo?.isActualSize == true }) { [unowned self] _ in
             if commands.mode == .compare { compare.toggleZoom() } else { loupe.toggleZoom() }
         }
@@ -777,7 +1063,6 @@ final class AppModel {
         commands.register("overlay.focusPoints", isOn: { [unowned self] in loupe.focusPointsOn }) { [unowned self] phase in
             loupe.toggleFocusPoints(isReleaseHold: phase == .releaseHold)
         }
-        // In focus mode `I` first shows the info alone (turning it on if it was off), then cycles as usual.
         commands.register("info.level.off", isOn: { [unowned self] in !infoVisible }) { [unowned self] _ in
             loupe.setInfoLevel(.off)
         }
@@ -836,9 +1121,6 @@ final class AppModel {
         ]
         for (id, action) in cullActions {
             commands.register(CommandID(rawValue: id)) { [unowned self] phase in
-                // Grid acts on the whole selection when there is one (G-5); Loupe and Compare on the active photo.
-                // In Compare that is the active side's, and `⇧` moves that side on, not the folder's cursor (V-08).
-                // With auto-advance on, `⇧` is the opposite: apply and stay (V-11/Q1).
                 let advance = autoAdvance != (phase == .performAdvancing)
                 if commands.mode == .compare {
                     compare.cull(action, advance: advance)
@@ -882,34 +1164,13 @@ final class AppModel {
             }
             return false
         }
-        commands.start()
-        // Decisions are written as they are made; this waits for the last ones to land before the process exits.
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [unowned self] _ in
-            MainActor.assumeIsolated {
-                folder.flushSidecarWrites()
-                saveSession()
-                UserDefaults.standard.set(false, forKey: Self.runningKey)
-            }
-        }
-        // Developer hook, like OXYS_REPORT_LAUNCH: open a folder at launch for scripted checks.
-        #if OXYS_DEV_HOOKS
-        if let path = DevHooks.environment["OXYS_OPEN"] {
-            if KeysSelfTest.enabled { KeysSelfTest.start(model: self, folder: URL(fileURLWithPath: path)) }
-            else if PerfBench.scenario != nil { PerfBench.start(model: self, folder: URL(fileURLWithPath: path)) } else { open(URL(fileURLWithPath: path)) }
-        }
-        #endif
-        startSessionResume()
     }
-
-    // MARK: filter and sort (M-20)
-
-    func setFilterBar(_ on: Bool) { showFilterBar = on }
 
     private func registerFilter() {
         commands.register("filter.bar", title: { [unowned self] in filterBarVisible ? "Hide Filter Bar" : "Show Filter Bar" }) { [unowned self] _ in
             panelKey(.filterBar, saved: showFilterBar, toggle: {
                 showFilterBar.toggle()
-                if !showFilterBar { NSApp.keyWindow?.makeFirstResponder(nil) }
+                if !showFilterBar { (attachedWindow ?? NSApp.keyWindow)?.makeFirstResponder(nil) }
             }, turnOn: { showFilterBar = true })
         }
         commands.register("filter.enabled", isOn: { [unowned self] in folder.filter.isOn }) { [unowned self] _ in
@@ -971,32 +1232,6 @@ final class AppModel {
         }
     }
 
-    /// Changes the filter and says what is showing now. Turns filtering on, so a key never seems to do nothing.
-    func setFilter(hud: Bool = false, _ change: (inout PhotoFilter) -> Void) {
-        folder.updateFilter { change(&$0); $0.isOn = true }
-        announceFilter(nil, hud: hud)
-        releaseKeyboardFromFilterBar()
-    }
-
-    /// A click on the bar's stars, labels or pickers must not leave the keyboard in the search field: the keys belong
-    /// to the photo unless `⌘F` or a click in the field asked. Runs after SwiftUI has moved focus.
-    func releaseKeyboardFromFilterBar() {
-        DispatchQueue.main.async {
-            guard let window = NSApp.keyWindow, let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return }
-            window.makeFirstResponder(nil)
-        }
-    }
-
-    private func announceFilter(_ lead: String?, hud: Bool = false) {
-        let shown = folder.visible.count, total = folder.photos.count
-        let state = folder.filter.isNarrowing ? "\(shown.formatted()) of \(total.formatted()) shown, \(folder.filter.summary)" : "\(total.formatted()) shown"
-        let phrase = [lead, state].compactMap { $0 }.joined(separator: ". ")
-        announce(phrase)
-        if hud { HUD.shared.show(phrase) }
-    }
-
-    // MARK: selection (M-19)
-
     private func registerSelection() {
         commands.register("select.all") { [unowned self] _ in folder.selectAll(); announceSelection() }
         commands.register("select.none", isAvailable: { [unowned self] in !folder.selection.isEmpty }) { [unowned self] _ in
@@ -1014,378 +1249,5 @@ final class AppModel {
                            ("select.extendUp", .up), ("select.extendDown", .down)] {
             commands.register(CommandID(rawValue: id)) { [unowned self] _ in grid.extend(move) }
         }
-    }
-
-    /// Grid announces its own changes; Loupe has no list, so say it here.
-    private func announceSelection() {
-        guard commands.mode != .grid else { return }
-        let count = folder.selection.count
-        announce(count == 0 ? "Selection cleared" : count == 1 ? "1 photo selected" : "\(count.formatted()) photos selected")
-    }
-
-    func setInspector(_ on: Bool) {
-        showInspector = on
-        UserDefaults.standard.set(on, forKey: "showInspector")
-        if !on { deactivateInspector() }
-    }
-
-    private func copyToPasteboard(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
-
-    /// The zoom on screen that `Z` and the menu check mark speak of: the active pane's in Compare.
-    private var activeZoomInfo: ZoomInfo? {
-        guard commands.mode == .compare else { return loupe.zoomInfo }
-        return compare.pair.flatMap { compare.pane($0.active).zoomInfo }
-    }
-
-    /// `⇥`, in every mode. Moving the pointer to the top edge does nothing, so a pointer that drifts there cannot shift the canvas while the photographer judges a frame.
-    func toggleFocus() {
-        focus.toggle()
-        // A search field the bar had focused must not keep the keys once the bar is gone.
-        if focus.isOn, showFilterBar { NSApp.keyWindow?.makeFirstResponder(nil) }
-        if focus.isOn { deactivateInspector() }
-    }
-
-    /// A panel's own key (V-24). `FocusMode` decides whether it toggles the saved state, shows a hidden panel, or turns on one that was saved off.
-    private func panelKey(_ panel: Panel, saved: Bool, toggle: () -> Void, turnOn: () -> Void) {
-        switch focus.press(panel, saved: saved) {
-        case .toggle: toggle()
-        case .reveal: break
-        case .turnOnAndReveal: turnOn()
-        }
-    }
-
-    private func setToolbar(_ on: Bool) {
-        showToolbar = on
-        UserDefaults.standard.set(on, forKey: "showToolbar")
-    }
-
-    private func setFilmStrip(_ on: Bool) {
-        showFilmStrip = on
-        UserDefaults.standard.set(on, forKey: "showFilmStrip")
-    }
-
-    var openSwiftUIMainWindow: (() -> Void)?
-    @ObservationIgnored private weak var mainWindow: NSWindow?
-    @ObservationIgnored private var mainWindowObservers: [Any] = []
-    @ObservationIgnored private var windowLifecycle = MainWindowLifecycle()
-
-    func openMainWindow() {
-        presentMainWindow(activateApp: true)
-    }
-
-    func handleDockReopen(hasVisibleWindows: Bool) -> Bool {
-        reconcileWindowLifecycle()
-        switch windowLifecycle.actionForDockReopen(hasVisibleWindows: hasVisibleWindows) {
-        case .useSystemDefault:
-            return true
-        case .focusExisting, .openNewWindow:
-            presentMainWindow(activateApp: true)
-            return false
-        }
-    }
-
-    private func syncMainWindowOpen() {
-        let open = windowLifecycle.isWindowOpen
-        if commands.mainWindowOpen != open {
-            commands.mainWindowOpen = open
-        }
-    }
-
-    private func reconcileWindowLifecycle() {
-        guard let window = mainWindow else {
-            if case .open = windowLifecycle.state {
-                windowLifecycle.willClose()
-                syncMainWindowOpen()
-            } else if case .miniaturized = windowLifecycle.state {
-                windowLifecycle.willClose()
-                syncMainWindowOpen()
-            }
-            return
-        }
-        let isFullScreen = window.styleMask.contains(.fullScreen)
-        if window.isMiniaturized {
-            if windowLifecycle.state != .miniaturized {
-                windowLifecycle.didMiniaturize()
-            }
-        } else if windowLifecycle.state == .miniaturized {
-            windowLifecycle.didDeminiaturize(isFullScreen: isFullScreen)
-        } else if case .open(let wasFullScreen) = windowLifecycle.state, wasFullScreen != isFullScreen {
-            if isFullScreen {
-                windowLifecycle.didEnterFullScreen()
-            } else {
-                windowLifecycle.didExitFullScreen()
-            }
-        }
-    }
-
-    private func presentMainWindow(activateApp: Bool) {
-        reconcileWindowLifecycle()
-        switch windowLifecycle.actionForPresent() {
-        case .awaitInitialWindow:
-            if activateApp { NSApp.activate() }
-        case .focusExisting:
-            if let window = mainWindow {
-                if activateApp {
-                    if NSApp.isHidden { NSApp.unhide(nil) }
-                    NSApp.activate()
-                }
-                window.makeKeyAndOrderFront(nil)
-            }
-        case .deminiaturizeAndFocus:
-            if let window = mainWindow {
-                if activateApp {
-                    if NSApp.isHidden { NSApp.unhide(nil) }
-                    NSApp.activate()
-                }
-                window.deminiaturize(nil)
-                window.makeKeyAndOrderFront(nil)
-            }
-        case .openNewWindow:
-            openSwiftUIMainWindow?()
-            if activateApp { NSApp.activate() }
-        }
-    }
-
-    func attachMainWindow(_ window: NSWindow) {
-        let isFullScreen = window.styleMask.contains(.fullScreen)
-        let isMiniaturized = window.isMiniaturized
-        if mainWindow === window {
-            windowLifecycle.attach(isFullScreen: isFullScreen, isMiniaturized: isMiniaturized)
-            syncMainWindowOpen()
-            return
-        }
-        let center = NotificationCenter.default
-        for observer in mainWindowObservers {
-            center.removeObserver(observer)
-        }
-        mainWindowObservers.removeAll()
-        mainWindow = window
-        windowLifecycle.attach(isFullScreen: isFullScreen, isMiniaturized: isMiniaturized)
-        syncMainWindowOpen()
-        mainWindowObservers.append(
-            center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.mainWindowWillClose() }
-            }
-        )
-        mainWindowObservers.append(
-            center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.windowLifecycle.didEnterFullScreen() }
-            }
-        )
-        mainWindowObservers.append(
-            center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.windowLifecycle.didExitFullScreen() }
-            }
-        )
-        mainWindowObservers.append(
-            center.addObserver(forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.windowLifecycle.didMiniaturize() }
-            }
-        )
-        mainWindowObservers.append(
-            center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let window else { return }
-                    self.windowLifecycle.didDeminiaturize(isFullScreen: window.styleMask.contains(.fullScreen))
-                }
-            }
-        )
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
-            mainWindowObservers.append(
-                center.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
-                    MainActor.assumeIsolated {
-                        guard let self, let window else { return }
-                        self.windowLifecycle.attach(
-                            isFullScreen: window.styleMask.contains(.fullScreen),
-                            isMiniaturized: window.isMiniaturized
-                        )
-                        self.syncMainWindowOpen()
-                    }
-                }
-            )
-        }
-    }
-
-    private func mainWindowWillClose() {
-        let center = NotificationCenter.default
-        for observer in mainWindowObservers {
-            center.removeObserver(observer)
-        }
-        mainWindowObservers.removeAll()
-        mainWindow = nil
-        windowLifecycle.willClose()
-        syncMainWindowOpen()
-        commands.cancelHeldKeys()
-        modalOverlay = .none
-        if commands.mode == .compare {
-            compare.end()
-            commands.mode = .loupe
-        }
-        folder.flushSidecarWrites()
-        saveSession()
-    }
-
-    func open(_ url: URL) {
-        presentMainWindow(activateApp: false)
-        openFolder(url, forcedMode: nil, focusing: [])
-    }
-
-    /// Opens a folder or photo target received from Finder, Services, or drag-and-drop.
-    func open(_ target: OpenTarget) {
-        presentMainWindow(activateApp: true)
-        if target.isPhotoLaunch {
-            if folder.content == .photos,
-               folder.folder?.resolvingSymlinksInPath().standardizedFileURL == target.folder.resolvingSymlinksInPath().standardizedFileURL,
-               folder.focus(names: target.focusedNames) {
-                commands.mode = .grid
-                return
-            }
-            openFolder(target.folder, forcedMode: .grid, focusing: target.focusedNames)
-        } else {
-            openFolder(target.folder, forcedMode: nil, focusing: [])
-        }
-    }
-
-    private func openFolder(_ url: URL, forcedMode: ViewMode?, focusing focusedNames: [String]) {
-        saveSession()
-        let session = sessions?.load(for: url)
-        // Compare needs a live pair, so a session never reopens in it; a folder with no session starts in Grid.
-        commands.mode = forcedMode ?? session.flatMap { ViewMode(rawValue: $0.mode) }.flatMap { $0 == .compare ? nil : $0 } ?? .grid
-        grid.noteOpening()
-        folder.open(url, restoring: session, focusing: focusedNames)
-        sessions?.setLastFolder(FolderIdentity(url))
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
-        recentFolders = NSDocumentController.shared.recentDocumentURLs
-    }
-
-    /// ⌘O. Choosing a folder replaces the current one.
-    func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Open"
-        panel.message = "Choose a folder of photos"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(url)
-    }
-
-    /// Asks for a folder and writes the unsaved decisions' sidecars there (M-11). True when everything was saved.
-    @discardableResult
-    func saveDecisionsElsewhere() async -> Bool {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Save Here"
-        panel.message = "Choose where to save the sidecars. Move them next to the photos later."
-        guard panel.runModal() == .OK, let url = panel.url else { return false }
-        await folder.saveUnsaved(to: url)
-        return !folder.hasUnsavedDecisions
-    }
-
-    /// The quit prompt (M-11): the one modal, shown only when decisions exist that are not on disk.
-    func confirmQuit() -> NSApplication.TerminateReply {
-        folder.retryAndFlush()
-        guard folder.hasUnsavedDecisions else { return .terminateNow }
-        let count = folder.photos.filter(\.sidecar.unsaved).count
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = count == 1 ? "1 Unsaved Decision" : "\(count.formatted()) Unsaved Decisions"
-        alert.informativeText = count == 1
-            ? "Its sidecar couldn’t be written to the photo folder. Save it to another folder, or quit now—Oxys keeps it and will try again when you reopen this folder."
-            : "Their sidecars couldn’t be written to the photo folder. Save them to another folder, or quit now—Oxys keeps them and will try again when you reopen this folder."
-        alert.addButton(withTitle: "Save Decisions To…")
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Quit Anyway")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            Task { @MainActor in
-                NSApp.reply(toApplicationShouldTerminate: await saveDecisionsElsewhere())
-            }
-            return .terminateLater
-        case .alertThirdButtonReturn: return .terminateNow
-        default: return .terminateCancel
-        }
-    }
-
-    /// Accepts dropped folders or supported photo files; anything else is ignored.
-    func handleDrop(_ urls: [URL]) -> Bool {
-        guard let target = OpenTarget.resolve(urls) else { return false }
-        open(target)
-        return true
-    }
-
-    // MARK: session resume (V-15)
-
-    /// Per-folder state in Application Support. Nil while a script drives the app (`OXYS_OPEN`, `OXYS_REPORT_LAUNCH`),
-    /// so benches and checks neither read nor change the photographer's sessions; `OXYS_SESSION_DIR` turns it back on.
-    private let sessions: SessionStore? = {
-        let env = DevHooks.environment
-        if let dir = env["OXYS_SESSION_DIR"] { return SessionStore(directory: URL(fileURLWithPath: dir, isDirectory: true)) }
-        return env["OXYS_OPEN"] == nil && env["OXYS_REPORT_LAUNCH"] == nil ? SessionStore.standard : nil
-    }()
-    private var lastSavedSession: SessionState?
-
-    /// Settings → General: open the folder from last time at launch (on until switched off).
-    static var reopensLastFolder: Bool { UserDefaults.standard.object(forKey: "reopenLastFolder") as? Bool ?? true }
-
-    /// True from launch until a normal quit. Still true at the next launch means the app crashed or was killed, so it
-    /// starts empty instead of reopening the folder that may have caused it (a crafted file would crash it again at once).
-    private static let runningKey = "appIsRunning"
-
-    /// Writes the open folder's session if it changed since the last write. Cheap, so it runs on a timer, when the
-    /// app loses focus, when another folder opens and at quit.
-    func saveSession() {
-        guard let sessions, let state = folder.sessionState(mode: commands.mode == .grid ? "grid" : "loupe") else { return }
-        if let lastSavedSession, lastSavedSession.sameContent(as: state) { return }
-        if sessions.save(state) { lastSavedSession = state }
-    }
-
-    /// A save at most 15 s after the session state changes (P-09). The state is read once under observation tracking,
-    /// so nothing runs, not even a timer, while the window is still. The first change arms one delayed save; that save
-    /// reads the state again and re-arms the tracking.
-    private func watchSession() {
-        withObservationTracking {
-            _ = commands.mode
-            _ = folder.sessionState(mode: "grid")
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                guard let self else { return }
-                saveSession()
-                watchSession()
-            }
-        }
-    }
-
-    private func startSessionResume() {
-        AppDelegate.onOpenTarget = { [unowned self] target in open(target) }
-        guard let sessions else {
-            AppDelegate.attachModel(shouldResumeSession: false)
-            return
-        }
-        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [unowned self] _ in
-            MainActor.assumeIsolated { saveSession() }
-        }
-        watchSession()
-        Task.detached { sessions.prune() }
-        let defaults = UserDefaults.standard
-        let quitCleanly = !defaults.bool(forKey: Self.runningKey)
-        defaults.set(true, forKey: Self.runningKey)
-        AppDelegate.onResumeSession = { [unowned self] in
-            if let last = sessions.lastFolder { open(last) }
-        }
-        let shouldResume = DevHooks.environment["OXYS_OPEN"] == nil && Self.reopensLastFolder && quitCleanly && sessions.lastFolder != nil
-        AppDelegate.attachModel(shouldResumeSession: shouldResume)
-    }
-
-    func clearRecents() {
-        NSDocumentController.shared.clearRecentDocuments(nil)
-        recentFolders = []
     }
 }

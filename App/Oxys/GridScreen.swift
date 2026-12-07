@@ -98,6 +98,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private var firstScreenToken: Perf.Token?
     private var shownSelection = Set<URL>()
     private var shownRevision: Int?
+    private(set) var isDecodingAllowed = true
 
     /// 0 to 4, into `GridGeometry.itemSizes`; remembered between launches.
     private(set) var step: Int = {
@@ -380,7 +381,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     private func viewportChanged(force: Bool = false) {
         updateBurstBands()
-        guard let scrollView = attached?.scrollView, !photos.isEmpty else { return }
+        guard isDecodingAllowed, let scrollView = attached?.scrollView, !photos.isEmpty else { return }
         let bounds = scrollView.contentView.bounds
         let g = geometry
         let range = g.visibleRange(offset: bounds.minY, height: bounds.height, count: photos.count)
@@ -429,6 +430,19 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     private func refreshAllVisible() {
         for item in visibleItems { item.cell.configure(from: self, index: item.index) }
+    }
+
+    func shedDecodedBuffers() {
+        isDecodingAllowed = false
+        wantedRange = 0..<0
+        loader.shedMemory()
+        refreshAllVisible()
+    }
+
+    func restoreIfNeeded() {
+        isDecodingAllowed = true
+        viewportChanged(force: true)
+        refreshAllVisible()
     }
 
     /// What a cell shows for the photo at `index`: its thumbnail (or one of the other size while that loads). The

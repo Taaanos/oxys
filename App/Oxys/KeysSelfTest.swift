@@ -16,9 +16,9 @@ enum KeysSelfTest {
     private static var lines: [String] = []
     private static var failures = 0
 
-    static func start(model: AppModel, folder url: URL) {
+    static func start(store: AppStore, session: SessionModel, folder url: URL) {
         Task { @MainActor in
-            await run(model: model, url: url)
+            await run(store: store, session: session, url: url)
             let out = DevHooks.environment["OXYS_SELFTEST_OUT"]
             lines.append("done failures=\(failures)")
             if let out { try? (lines.joined(separator: "\n") + "\n").write(toFile: out, atomically: true, encoding: .utf8) }
@@ -75,14 +75,14 @@ enum KeysSelfTest {
 
     // MARK: the steps
 
-    private static func run(model: AppModel, url: URL) async {
-        let folder = model.folder, commands = model.commands, store = model.keymapStore
+    private static func run(store appStore: AppStore, session: SessionModel, url: URL) async {
+        let folder = session.folder, commands = session.commands, store = appStore.keymapStore
         let reject: CommandID = "cull.reject"
 
-        model.open(url)
+        session.open(url)
         commands.mode = .loupe
         guard await until(30, { folder.currentPhoto != nil && NSApp.windows.contains { $0.isVisible && !($0 is NSPanel) } }),
-              let main = NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) }) else {
+              let main = session.attachedWindow ?? NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) }) else {
             check("the folder opens", false, "no photo or no window")
             return
         }
@@ -133,10 +133,10 @@ enum KeysSelfTest {
         // 4. The Settings window does not run cull keys.
         let settingsItem = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.title == "Settings…" }
         let sent = settingsItem.flatMap { item in item.action.map { NSApp.sendAction($0, to: item.target, from: item) } } ?? false
-        let opened = await until(5) { commands.settingsWindow?.isVisible == true }
+        let opened = await until(5) { appStore.settingsWindow?.isVisible == true }
         if !sent { lines.append("INFO the Settings menu item was not found or did not act") }
         check("the Settings window opens and is known to the command center", opened)
-        if let settings = commands.settingsWindow {
+        if let settings = appStore.settingsWindow {
             settings.makeKeyAndOrderFront(nil)
             check("Settings is on screen", settings.isVisible)
             lines.append("INFO first responder in Settings: \(settings.firstResponder.map { String(describing: type(of: $0)) } ?? "none")")
@@ -145,7 +145,7 @@ enum KeysSelfTest {
             await press(.q, in: settings)
             await press(.digit3, in: settings)
             check("Q and 3 in Settings change nothing", decision()?.isUndecided == true, "\(String(describing: decision()))")
-            await keysPaneSteps(model: model, settings: settings)
+            await keysPaneSteps(store: appStore, session: session, settings: settings)
             settings.close()
         }
         store.resetAll()
@@ -214,8 +214,8 @@ enum KeysSelfTest {
     }
 
     /// What a user does in Settings → Keys, through the pane's own model: the monitor hands the keys to the recorder.
-    private static func keysPaneSteps(model: AppModel, settings: NSWindow) async {
-        let keys = model.keysModel, commands = model.commands
+    private static func keysPaneSteps(store: AppStore, session: SessionModel, settings: NSWindow) async {
+        let keys = store.keysModel, commands = session.commands
         let reject: CommandID = "cull.reject"
         func reached(_ phrase: String) -> Bool { keys.notice?.text.contains(phrase) == true }
 

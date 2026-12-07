@@ -43,7 +43,7 @@ final class CommandCenter {
     /// Bumped when the input source changes, so menus re-read the key labels.
     private(set) var layoutRevision = 0
 
-    @ObservationIgnored private let folder: FolderModel
+    @ObservationIgnored private let folder: FolderModel?
     @ObservationIgnored private var router: KeyRouter
     @ObservationIgnored private var handlers: [CommandID: Handler] = [:]
     @ObservationIgnored private var states: [CommandID: @MainActor () -> Bool] = [:]
@@ -53,7 +53,7 @@ final class CommandCenter {
     @ObservationIgnored private var observers: [Any] = []
 
     /// The keymap comes from the `KeymapStore` (V-14), which reads `Keymap.json` and calls `applyKeymap` on every change.
-    init(table: CommandTable = .standard, folder: FolderModel, keymap resolved: ResolvedKeymap) {
+    init(table: CommandTable = .standard, folder: FolderModel?, keymap resolved: ResolvedKeymap) {
         self.table = table
         self.folder = folder
         keymap = resolved.keymap
@@ -86,7 +86,7 @@ final class CommandCenter {
 
     // MARK: menu bar
 
-    var context: CommandContext { CommandContext(mode: mode, hasPhotos: folder.content == .photos, hasWindow: mainWindowOpen) }
+    var context: CommandContext { CommandContext(mode: mode, hasPhotos: folder?.content == .photos, hasWindow: mainWindowOpen) }
 
     func isEnabled(_ command: Command) -> Bool {
         handlers[command.id] != nil && command.isEnabled(in: context) && (availability[command.id]?() ?? true)
@@ -170,8 +170,8 @@ final class CommandCenter {
 
     // MARK: keys
 
-    func start() {
-        guard monitor == nil else { return }
+    func start(installKeyMonitor: Bool = true) {
+        guard installKeyMonitor, monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             // SAFETY: Local NSEvent monitors always run on the main thread; the closure signature is non-isolated.
             nonisolated(unsafe) let event = event
@@ -191,7 +191,11 @@ final class CommandCenter {
         })
     }
 
-    private func route(_ event: NSEvent) -> Bool {
+    func bumpLayoutRevision() {
+        layoutRevision += 1
+    }
+
+    func route(_ event: NSEvent) -> Bool {
         // Panels (Open, alerts) own their keys; so does anything while the window is not key.
         guard let window = event.window, isKey(window), !(window is NSPanel), window.sheetParent == nil,
               let input = KeyInput(event: event, layout: KeyLayout.asciiCapable())

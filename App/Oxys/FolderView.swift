@@ -6,9 +6,8 @@ import SwiftUI
 /// The window's content: the empty state until a folder is open, then the folder.
 /// An opened folder lands in Grid; Return, Space or a double-click opens the active photo in Loupe.
 struct FolderView: View {
-    let model: AppModel
+    let model: SessionModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let folder = model.folder
@@ -38,8 +37,8 @@ struct FolderView: View {
                         if mode == .compare { CompareScreen(model: model) }
                         if mode == .grid { GridScreen(controller: model.grid) }
                     }
-                    // With the chrome hidden the photo reclaims the titlebar strip; an open filter bar keeps it.
-                    .ignoresSafeArea(.container, edges: !model.toolbarVisible && !model.filterBarVisible ? .top : [])
+                    // With the chrome hidden the photo reclaims the titlebar strip unless the filter bar or tab bar needs it.
+                    .ignoresSafeArea(.container, edges: !model.toolbarVisible && !model.filterBarVisible && !model.isTabBarVisible ? .top : [])
                     .safeAreaBar(edge: .top, spacing: 0) {
                         if model.filterBarVisible { FilterBar(model: model) }
                     }
@@ -91,16 +90,11 @@ struct FolderView: View {
         .toolbar(id: "oxys.main") { ToolbarItems(model: model) }
         .toolbarVisibility(model.toolbarVisible ? .visible : .hidden, for: .windowToolbar)
         .background(WindowToolbarCollapser(hidden: !model.toolbarVisible, folderURL: folder.folder,
-                                           onWindow: { model.attachMainWindow($0) }))
+                                           onWindow: { model.attachWindow($0) }))
         .navigationTitle(folder.folder?.lastPathComponent ?? "Oxys")
         .navigationSubtitle(Self.subtitle(folder, reloadKey: model.commands.keyText("file.reload")))
+        .focusedSceneValue(\.activeSession, model)
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in model.handleDrop(urls) }
-        .onAppear {
-            model.openSwiftUIMainWindow = { openWindow(id: "main") }
-            if !model.commands.mainWindowOpen {
-                model.commands.mainWindowOpen = true
-            }
-        }
     }
 
     static func subtitle(_ folder: FolderModel, reloadKey: String) -> String {
@@ -120,7 +114,7 @@ struct FolderView: View {
 /// The toolbar (M-13): a mode picker, the inspector toggle and a filter placeholder (M-20). Customizable from the
 /// toolbar's context menu; every item is also a command in the menu bar.
 private struct ToolbarItems: CustomizableToolbarContent {
-    let model: AppModel
+    let model: SessionModel
 
     /// The symbol the command table gives a command (D-10), so the toolbar and the menu show the same one.
     private func symbol(_ id: CommandID) -> String { model.commands.table[id]?.symbol ?? "questionmark" }
@@ -196,7 +190,7 @@ private struct ToolbarItems: CustomizableToolbarContent {
 private struct WriteBanner: View {
     let banner: FolderModel.Banner
     let unsaved: Int
-    let model: AppModel
+    let model: SessionModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

@@ -5,10 +5,10 @@ import Library
 /// Builds and handles the right-click context menu on photo items in Grid, Loupe, Compare, and FilmStrip (V-32).
 @MainActor
 final class PhotoContextMenu: NSObject {
-    private unowned let model: AppModel
+    private unowned let model: SessionModel
     private var sharePicker: NSSharingServicePicker?
 
-    init(model: AppModel) {
+    init(model: SessionModel) {
         self.model = model
     }
 
@@ -81,11 +81,11 @@ final class PhotoContextMenu: NSObject {
         menu.addItem(commandItem("file.edit"))
 
         let editInMenu = NSMenu()
-        for editor in model.editors.editors {
+        for editor in model.store.editors.editors {
             let item = NSMenuItem(title: editor.name, action: #selector(openInEditor(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = editor.id
-            item.isEnabled = !targets.isEmpty && model.editors.isInstalled(editor)
+            item.isEnabled = !targets.isEmpty && model.store.editors.isInstalled(editor)
             editInMenu.addItem(item)
         }
         let editInRoot = NSMenuItem(title: "Edit In", action: nil, keyEquivalent: "")
@@ -122,7 +122,7 @@ final class PhotoContextMenu: NSObject {
 
     @objc private func openInEditor(_ sender: NSMenuItem) {
         guard let editorID = sender.representedObject as? String,
-              let editor = model.editors.editors.first(where: { $0.id == editorID }) else { return }
+              let editor = model.store.editors.editors.first(where: { $0.id == editorID }) else { return }
         model.edit(in: editor)
     }
 }

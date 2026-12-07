@@ -8,7 +8,7 @@ import SwiftUI
 /// so their shortcuts stay discoverable. `↑`/`↓` move across enabled items, `↵` runs `.perform`,
 /// and `Esc`, `⌘K`, or a click outside dismisses the bar and restores focus to the canvas.
 struct CheatSheetView: View {
-    let model: AppModel
+    let model: SessionModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @State private var contentHeight: CGFloat = 440

@@ -64,8 +64,19 @@ private func press(_ key: PhysicalKey, _ keymap: Keymap, mods: KeyModifiers = []
     let preset = try #require(KeymapPreset.bundled.first { $0.id == "photomechanic" })
     let defaults = resolved(nil)
     let withPreset = resolved(preset.id)
+    let presetClaims: [(press: USLayout.Press, modes: Set<ViewMode>)] = preset.file.bindings.flatMap { name, entries in
+        let modes = CommandTable.standard[CommandID(rawValue: name)]?.modes ?? []
+        return entries.compactMap { entry -> (press: USLayout.Press, modes: Set<ViewMode>)? in
+            guard let shortcut = try? entry.shortcut().get() else { return nil }
+            return (USLayout.press(of: shortcut), modes)
+        }
+    }
     for command in CommandTable.standard.commands where preset.file.bindings[command.id.rawValue] == nil {
-        #expect(withPreset.shortcuts(for: command.id) == defaults.shortcuts(for: command.id), "\(command.id.rawValue)")
+        let expected = defaults.shortcuts(for: command.id).filter { shortcut in
+            let press = USLayout.press(of: shortcut)
+            return !presetClaims.contains { $0.press == press && Keymap.overlap($0.modes, command.modes) }
+        }
+        #expect(withPreset.shortcuts(for: command.id) == expected, "\(command.id.rawValue)")
     }
 }
 

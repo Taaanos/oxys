@@ -106,6 +106,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     private var scrolledAway = false
     private var resumeTask: Task<Void, Never>?
     private var refreshToken: Perf.Token?
+    private(set) var isDecodingAllowed = true
     /// The active cell's thumbnail seen through the glass lens, made once per photo that becomes active (V-20).
     private let glass = GlassCellLens()
     var onContextMenu: ((URL) -> NSMenu?)?
@@ -249,7 +250,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
 
     private func refreshWanted(force: Bool = false) {
         updateBurstBands()
-        guard let scrollView = attached?.scrollView, !photos.isEmpty else { return }
+        guard isDecodingAllowed, let scrollView = attached?.scrollView, !photos.isEmpty else { return }
         let g = geometry
         let range = g.visibleRange(offset: scrollView.contentView.bounds.origin.x, count: photos.count)
         let starved = loader.isIdle && !range.allSatisfy { loader.isResolved(key(for: photos[$0])) }
@@ -345,6 +346,30 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         guard let item = attached?.collectionView.item(at: IndexPath(item: index, section: 0)), let cell = item.view as? GridCellView
         else { return }
         configure(cell, index: index)
+    }
+
+    private func refreshAllVisible() {
+        guard let collectionView = attached?.collectionView else { return }
+        for item in collectionView.visibleItems() {
+            if let cell = item.view as? GridCellView, let path = collectionView.indexPath(for: item) {
+                configure(cell, index: path.item)
+            }
+        }
+    }
+
+    func shedDecodedBuffers() {
+        isDecodingAllowed = false
+        wantedRange = 0..<0
+        resumeTask?.cancel()
+        resumeTask = nil
+        loader.shedMemory()
+        refreshAllVisible()
+    }
+
+    func restoreIfNeeded() {
+        isDecodingAllowed = true
+        refreshWanted(force: true)
+        refreshAllVisible()
     }
 
     private func configure(_ cell: GridCellView, index: Int) {

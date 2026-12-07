@@ -5,7 +5,7 @@ import SwiftUI
 /// The `⌥⌘A` floating glass palette (M-19, D-03): chooses rating and color-label criteria to select photos.
 /// Choosing something updates the selection immediately; `Return`, `Esc`, `⌥⌘A`, or clicking outside closes it.
 struct SelectByView: View {
-    let model: AppModel
+    let model: SessionModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let labels: [(SelectionCriteria.Label, ColorLabel?, String)] = [

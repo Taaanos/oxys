@@ -6,8 +6,8 @@ import SwiftUI
 /// Compare (V-08): the select on the left, the candidate on the right, a ring on the active side. Each pane has its
 /// own truth badge, decision and info; the cull keys reach the active one. Zoom, pan and the overlays reach both (V-09).
 struct CompareScreen: View {
-    let model: AppModel
-    @State private var fullScreen = NSApp.keyWindow?.styleMask.contains(.fullScreen) == true
+    let model: SessionModel
+    @State private var fullScreen = false
 
     var body: some View {
         let compare = model.compare
@@ -28,8 +28,15 @@ struct CompareScreen: View {
         .padding(6)
         .background(Color(white: LoupeView.canvasGray))
         .simultaneousGesture(TapGesture().onEnded { model.releaseKeyboardFromFilterBar() })
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in fullScreen = true }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in fullScreen = false }
+        .onAppear {
+            fullScreen = (model.attachedWindow ?? NSApp.keyWindow)?.styleMask.contains(.fullScreen) == true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            if (note.object as? NSWindow) === model.attachedWindow { fullScreen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            if (note.object as? NSWindow) === model.attachedWindow { fullScreen = false }
+        }
         // Anchor for the `⌥H` popover: the bottom of the window, between the panes.
         .overlay(alignment: .bottom) {
             Color.clear.frame(width: 1, height: 1)
@@ -47,7 +54,7 @@ struct CompareScreen: View {
 }
 
 private struct ComparePaneView: View {
-    let model: AppModel
+    let model: SessionModel
     let pane: ComparePane
     let active: Bool
     let shape: UnevenRoundedRectangle

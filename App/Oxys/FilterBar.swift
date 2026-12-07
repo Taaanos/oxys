@@ -7,7 +7,7 @@ import SwiftUI
 /// key, so the bar is for the pointer and for seeing the state; `⌘F` puts the keyboard in the search field and
 /// `Esc` takes it back to the image.
 struct FilterBar: View {
-    let model: AppModel
+    let model: SessionModel
     @FocusState private var searchFocused: Bool
     /// The last `⌘F` this bar acted on, so showing the bar later does not count as a new request.
     @State private var handledFind = 0

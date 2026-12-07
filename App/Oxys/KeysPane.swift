@@ -181,7 +181,7 @@ struct KeysPane: View {
         var preview: KeymapStore.ImportPreview
     }
 
-    init(model: AppModel) { keys = model.keysModel }
+    init(store: AppStore) { keys = store.keysModel }
 
     var body: some View {
         let store = keys.store

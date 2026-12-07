@@ -8,7 +8,7 @@ import SwiftUI
 /// A click on a row activates it (V-24: there is no key for that): `↑`/`↓` walk the rows, `⌘C`
 /// copies the focused one, `Esc` hands the keyboard back to the image. The text can also be selected with the pointer.
 struct InspectorView: View {
-    let model: AppModel
+    let model: SessionModel
 
     /// Modification time of the sidecar file, read off the main thread when the photo or its decision changes.
     @State private var lastWrite: Date?

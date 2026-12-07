@@ -7,7 +7,7 @@ import SwiftUI
 
 /// Loupe: the canvas, an info strip along the bottom, and an error tile for a file that cannot be previewed.
 struct LoupeScreen: View {
-    let model: AppModel
+    let model: SessionModel
     /// False while Grid is in front; the screen stays in the hierarchy so its canvas lives on.
     let active: Bool
 
