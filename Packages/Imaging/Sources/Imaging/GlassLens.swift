@@ -86,12 +86,14 @@ public enum GlassLens {
         var alpha: Float
     }
 
+    // SAFETY: `source` is read-only and each concurrent chunk writes disjoint `dest` offsets within `apply(...)`.
     private struct Buffers: @unchecked Sendable {
         let source: UnsafePointer<UInt8>
         let dest: UnsafeMutablePointer<UInt8>
         let edge: Int
     }
 
+    // SAFETY: Read-only pointer valid for the duration of `withUnsafeBufferPointer` inside `apply(...)`.
     private struct Entries: @unchecked Sendable {
         let base: UnsafePointer<Entry>?
         let count: Int

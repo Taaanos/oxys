@@ -8,6 +8,7 @@ struct FocusQuad {
 }
 
 /// Renders instanced AF-point reticle and box quads in Metal over the displayed photo.
+// SAFETY: Immutable `MTLDevice` and compiled Metal pipeline state, which are thread-safe.
 final class FocusOverlayGPU: @unchecked Sendable {
     static let outlineColor = SIMD4<Float>(0, 0, 0, 0.80)
     static let strokeColor = SIMD4<Float>(0.22, 0.92, 0.42, 0.95)

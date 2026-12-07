@@ -7,6 +7,7 @@ import Metal
 /// pixel; each level above holds the largest value under its texel, so a screen pixel that covers many source pixels
 /// is marked when any of them is clipped. (Unlike focus peaking, one clipped pixel is exactly what the photographer
 /// wants to see, so there is no count.)
+// SAFETY: Immutable Metal resources and value fields; `counts` is read only after GPU completion.
 final class ClippingMask: @unchecked Sendable {
     let texture: any MTLTexture
     let levelViews: [any MTLTexture]
@@ -54,6 +55,7 @@ struct ClipParams {
 /// per threadgroup, then one atomic add per threadgroup). Pass 2 (compute, one dispatch per level) takes the maximum
 /// of 2 x 2 texels. Pass 3 (the overlay) runs with the picture's quad. The map does not depend on which of `H` and `S`
 /// is on, so switching either needs only the overlay draw.
+// SAFETY: Immutable `MTLDevice` and compiled Metal pipeline states, which are thread-safe.
 final class ClippingGPU: @unchecked Sendable {
     static let maxLevels = 8
 

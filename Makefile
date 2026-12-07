@@ -9,7 +9,7 @@ BUILD_SETTINGS ?=
 INSTALL_DIR ?= /Applications
 PACKAGES  := $(sort $(dir $(wildcard Packages/*/Package.swift)))
 
-.PHONY: help build build-debug build-bench install test check-arch launch-time corpus manifest bench-folders perf-bench perf-gate perf-selftest perf-report sidecar-stress extract-bench sidecar-gate contrast contrast-quick contrast-selftest ui-walk ui-walk-compare keys-selftest clean
+.PHONY: help build build-debug build-bench install test check-boundaries check-arch launch-time corpus manifest bench-folders perf-bench perf-gate perf-selftest perf-report sidecar-stress extract-bench sidecar-gate contrast contrast-quick contrast-selftest ui-walk ui-walk-compare keys-selftest clean
 
 help:
 	@echo "Oxys Makefile targets:"
@@ -20,6 +20,7 @@ help:
 	@echo "  build-bench        Build Bench configuration (OXYS_DEV_HOOKS enabled)"
 	@echo "  install            Build Release and copy Oxys.app to INSTALL_DIR (default: /Applications)"
 	@echo "  test               Run swift test across all Packages/"
+	@echo "  check-boundaries   Verify architecture boundaries and Swift safety rules"
 	@echo "  check-arch         Verify architectures in Release binary"
 	@echo "  clean              Remove build/ and Packages/*/.build"
 	@echo ""
@@ -47,14 +48,14 @@ help:
 build:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) \
-		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) $(BUILD_SETTINGS) build
+		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) SWIFT_TREAT_WARNINGS_AS_ERRORS=YES $(BUILD_SETTINGS) build
 
 # Fast loop for edit and check: Debug has no optimizer and compiles per file, so one edit builds in about 3 s (Release: 12 s).
 # It gives the same warnings and errors as `build`. Do not use it for timing: perf work needs `build` or `build-bench`.
 build-debug:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Debug \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) \
-		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) $(BUILD_SETTINGS) build
+		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) SWIFT_TREAT_WARNINGS_AS_ERRORS=YES $(BUILD_SETTINGS) build
 
 install: build
 	rm -rf "$(INSTALL_DIR)/Oxys.app"
@@ -62,14 +63,17 @@ install: build
 
 test:
 	@set -e; for p in $(PACKAGES); do \
-		echo "== $$p"; (cd $$p && swift test); \
+		echo "== $$p"; (cd $$p && swift test -Xswiftc -warnings-as-errors); \
 	done
+
+check-boundaries:
+	python3 scripts/check-boundaries.py
 
 # Same as `build`, with the OXYS_DEV_HOOKS compile condition (configuration "Bench").
 build-bench:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Bench \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) \
-		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) $(BUILD_SETTINGS) build
+		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) SWIFT_TREAT_WARNINGS_AS_ERRORS=YES $(BUILD_SETTINGS) build
 
 check-arch: build
 	lipo -archs $(APP)/Contents/MacOS/Oxys

@@ -6,6 +6,7 @@ import Metal
 
 /// An image ready to draw: pixels on the GPU (with mipmaps), the orientation still to apply, and the color
 /// space the layer must be tagged with so the system matches it to the display.
+// SAFETY: Holds immutable GPU texture, `CGColorSpace`, and value fields after upload completes.
 public struct PreparedImage: @unchecked Sendable {
     let texture: any MTLTexture
     public let orientation: CGImagePropertyOrientation
@@ -18,6 +19,7 @@ public struct PreparedImage: @unchecked Sendable {
 
 /// The Metal device, queue and pipeline, shared by every Loupe view and usable from any thread.
 /// Textures are prepared off the main thread so a big upload never stalls the UI.
+// SAFETY: Holds immutable Metal device, command queue, pipelines, and thread-safe `CIContext`.
 public final class LoupeGPU: @unchecked Sendable {
     public static let shared: LoupeGPU? = LoupeGPU()
 
@@ -139,6 +141,7 @@ public final class LoupeGPU: @unchecked Sendable {
 
     /// Pixels the caller may read while the upload runs: a `CGImage` over the staging buffer. Valid only inside
     /// the `analyze` closure of `prepare(_:orientation:analyzing:)`.
+    // SAFETY: Immutable `CGImage` wrapper valid only inside the synchronous `analyze` closure before upload completion.
     public struct StagedPixels: @unchecked Sendable {
         public let image: CGImage
     }

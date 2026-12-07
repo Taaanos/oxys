@@ -482,6 +482,7 @@ enum PerfBench {
     }
 
     /// Polls `footprintMB` every millisecond on its own thread and keeps the highest value.
+    // SAFETY: Mutable state (`peak`, `running`) is guarded by `lock`.
     private nonisolated final class PeakSampler: @unchecked Sendable {
         private let lock = NSLock()
         private var peak = 0.0

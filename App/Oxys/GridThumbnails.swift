@@ -15,11 +15,13 @@ final class GridThumbnailLoader {
         let edge: Int
     }
 
+    // SAFETY: `CGImage` is immutable and safe to send across tasks once created.
     private struct Loaded: @unchecked Sendable {
         let image: CGImage?
     }
 
     /// The color space the thumbnails are made in, so Core Animation has nothing to convert at commit (P-08).
+    // SAFETY: `CGColorSpace` is immutable and thread-safe in Core Graphics.
     private struct Space: @unchecked Sendable {
         let value: CGColorSpace?
     }

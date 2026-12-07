@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// misses), live in the caches directory (never the photo folder, G-7) and are evicted least recently used
 /// first once the total passes the cap.
 public final class DiskThumbnailCache: Sendable {
+    // SAFETY: `CGImage` and stored value fields are immutable once constructed.
     public struct Thumbnail: @unchecked Sendable {
         public let image: CGImage
         public let orientation: CGImagePropertyOrientation

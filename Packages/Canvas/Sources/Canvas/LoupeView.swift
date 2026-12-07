@@ -138,7 +138,12 @@ public final class LoupeView: NSView {
     /// but their marks are not painted, and every label sits on the bare test frame.
     public static var paintsOverlays = true
 
-    private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+    private var metalLayer: CAMetalLayer {
+        guard let metal = layer as? CAMetalLayer else {
+            preconditionFailure("LoupeView backing layer must be CAMetalLayer")
+        }
+        return metal
+    }
 
     public override init(frame: NSRect) {
         super.init(frame: frame)

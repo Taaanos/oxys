@@ -3,6 +3,7 @@ import Foundation
 
 /// A file-level FSEvents stream on one folder (M-10). It reports the names of the files that changed, batched
 /// over a short latency, with the events of subfolders dropped. The handler runs on a private queue.
+// SAFETY: Mutable `stream` state is guarded by `lock`, and `stop()` drains callbacks via `queue.sync`.
 public final class FolderWatcher: @unchecked Sendable {
     private let folderPath: String
     private let handler: @Sendable ([String]) -> Void

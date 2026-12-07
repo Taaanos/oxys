@@ -7,6 +7,7 @@ import Metal
 /// it holds how many source pixels under that texel passed the threshold (a count, up to 255), so a screen pixel
 /// that covers many source pixels can ask "are enough of them sharp?" instead of "is any one of them?". The second
 /// question marks every noisy photo from edge to edge.
+// SAFETY: `MTLTexture` resources are immutable references; `pyramidThreshold` is mutated only on the owning serial queue/main actor during rebuild.
 final class PeakingMask: @unchecked Sendable {
     let texture: any MTLTexture
     /// One view per level, for writing the pyramid.
@@ -49,6 +50,7 @@ struct PeakParams {
 /// it paints the pixels whose strength passes the threshold; zoomed out it reads the level that matches how many
 /// source pixels one screen pixel covers and paints where enough of them passed. The counts depend on the threshold,
 /// so a change of sensitivity runs pass 2 again (a fraction of a millisecond), not pass 1.
+// SAFETY: Immutable `MTLDevice` and compiled Metal pipeline states, which are thread-safe.
 final class PeakingGPU: @unchecked Sendable {
     /// The mask has at most this many levels; 8 covers a screen pixel standing for 128 source pixels across.
     static let maxLevels = 8

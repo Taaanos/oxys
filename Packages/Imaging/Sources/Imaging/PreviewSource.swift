@@ -31,6 +31,7 @@ extension PreviewError: LocalizedError {
 }
 
 /// What a decoded preview needs on screen: pixels plus the orientation still to apply.
+// SAFETY: `CGImage` and stored value fields are immutable once constructed.
 public struct DecodedPreview: @unchecked Sendable {
     public let image: CGImage
     /// EXIF orientation (1...8) to apply when drawing. The pixels are stored unrotated.

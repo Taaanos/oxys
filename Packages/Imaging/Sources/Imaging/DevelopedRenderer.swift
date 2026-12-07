@@ -28,8 +28,8 @@ public enum DevelopedError: Error, Equatable {
 /// Develops a RAW at the decoder's defaults and encodes it to JPEG or HEIC (V-21). It has its own `CIContext`, so it
 /// never touches the viewer's GPU context or its one-frame develop slot. Metadata is not its job: it gets the
 /// properties and XMP to write (see ``ExportMetadata``) and the caller finishes the file.
+// SAFETY: `CIContext` is thread-safe and the sole stored property is immutable.
 public final class DevelopedRenderer: @unchecked Sendable {
-    // `CIContext` is documented as safe to use from several threads.
     private let context = CIContext(options: [
         .workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) as Any,
         .cacheIntermediates: false,

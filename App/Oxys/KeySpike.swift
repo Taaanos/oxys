@@ -58,7 +58,7 @@ final class KeySpikeModel {
     func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            // Local monitors run on the main thread, but the closure type is not isolated.
+            // SAFETY: Local NSEvent monitors always run on the main thread; the closure signature is non-isolated.
             nonisolated(unsafe) let event = event
             let consumed = MainActor.assumeIsolated { self?.route(event) == true }
             return consumed ? nil : event
