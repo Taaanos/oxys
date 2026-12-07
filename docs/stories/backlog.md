@@ -28,6 +28,7 @@ Most items are not broken into stories yet. The JXL items below include their de
 | B-22 | Basic JXL viewing | v1.x | B-21, M-01, M-02 | Scan and open standard still `.jxl` files; show a grid thumbnail and loupe image |
 | B-23 | Complete JXL photo workflow | v1.x | B-22, M-04, M-16, M-17, V-01, V-07 | Full-resolution viewing, useful camera metadata, overlays, ratings, and sidecars |
 | B-24 | Export RAWs as JXL | v1.x | B-21, B-23, V-21, V-22, V-30, V-39 | Same export panel and controls; 10-bit Display P3 SDR; keep a path open for later HDR |
+| B-30 | Hybrid intent search for commands and shortcuts | v1.x | V-14, V-31 | Curated photography aliases plus on-device `NLEmbedding` fallback in Command Bar and Keys settings |
 | L-01 | Sharpness score badge | Later | V-06 | Reuses the peaking kernels |
 | L-02 | RAW-level histogram and clipping stats | Later | V-02, V-04 | Needs sensor data before white balance |
 | L-03 | Waveform, RGB parade, vectorscope | Later | M-17 | |
@@ -169,3 +170,43 @@ Most items are not broken into stories yet. The JXL items below include their de
 1. What JXL quality scale and default match the existing 50–100 quality slider? **Proposed:** choose a default from visual and size comparisons in B-21; persist a JXL-specific value.
 2. If the system encoder cannot preserve maker notes or another useful camera field, should the export fail or proceed with a warning? **Proposed:** decide after the B-21 capability report; never silently lose fields.
 3. Does the system encoder produce alpha for developed RAWs? **Proposed:** preserve alpha if present; otherwise export opaque pixels.
+
+## Command and shortcut search
+
+### B-30 · Hybrid intent search for commands and shortcuts
+
+**Depends on:** V-14, V-31
+
+> As a photographer, I want to find commands and shortcuts by intent, so that I do not have to guess exact command titles.
+
+**Decisions**
+- Apply hybrid intent search in both the Command Bar (`V-31`) and Keys settings (`V-14`).
+- Match queries across command titles, category names, shortcut keys, curated aliases, and on-device `NLEmbedding` similarity.
+- Support photography terms (such as `burst`, `stack`, `pick`, `bin`, `cull`) and general English synonyms.
+- Rank exact and substring matches on title, category, or key binding first, followed by curated alias matches, then embedding matches.
+- Evaluate multi-word queries with AND logic: every query word must match the command through title, category, key binding, alias, or embedding.
+- Apply a strict embedding similarity threshold so weak or unrelated matches stay hidden.
+- Keep result rows clean. Do not add extra match badges or separate section headers for intent matches.
+- Keep search scoring and ranking pure in `Packages/Commands`. Isolate `NaturalLanguage` (`NLEmbedding`) access behind a small boundary protocol for deterministic unit tests.
+
+**Scope**
+- Add curated search aliases to `Command` entries in `Packages/Commands`.
+- Unify Command Bar search (`CheatSheet.search`) and Keys settings search (`KeysPane`) on one shared search engine in `Packages/Commands`.
+- Load the system English `NLEmbedding` lazily on first non-exact search so app launch stays fast.
+- Precompute or cache command term vectors in memory after the first embedding load.
+- Handle missing or unavailable system embeddings gracefully by falling back to title, category, key, and alias matching.
+- Add unit tests covering ranking order, multi-word AND queries, curated aliases, threshold filtering, and embedding fallback with a deterministic test double.
+
+**Acceptance criteria**
+- [ ] Searching `stack` or `burst` finds group-related commands in both the Command Bar and Keys settings.
+- [ ] Searching general English synonyms not listed in aliases (for example, `discard` for reject) returns relevant commands when above the similarity threshold.
+- [ ] Exact title, category, and key-binding matches rank ahead of alias and embedding matches.
+- [ ] Multi-word queries (for example, `hide rejected` or `group burst`) require every word to match.
+- [ ] Unrelated or nonsense queries return no results instead of low-confidence embedding matches.
+- [ ] Result rows keep the existing visual layout with no extra match badges or extra section headers.
+- [ ] Search works offline and degrades cleanly if the system embedding asset is unavailable.
+- [ ] `Packages/Commands` unit tests verify ranking, AND matching, alias lookup, and threshold behavior without loading the live system embedding.
+
+**Open questions**
+1. What cosine distance threshold best balances recall and noise for `NLEmbedding.wordEmbedding(for: .english)`? **Proposed:** calibrate on the full `CommandTable` during implementation (starting around `0.65` cosine distance) and record the chosen value in tests.
+2. Should `NLEmbedding` run per word token or on whole command phrases (`sentenceEmbedding`)? **Proposed:** use word embeddings per token so single-word queries (`discard`, `pile`) match individual command words cleanly and stay fast.

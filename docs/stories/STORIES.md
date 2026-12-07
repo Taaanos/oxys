@@ -152,6 +152,9 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-28 | Safe nested-directory selector | B-26, B-27 | done |
 | B-29 | Merged-view export options and multi-session restore prompt | B-27, V-15, V-21 | done |
 
+| **Phase 3** | **Command & shortcut search** | | |
+| B-30 | Hybrid intent search for commands and shortcuts | V-14, V-31 | todo |
+
 
 
 ## References
