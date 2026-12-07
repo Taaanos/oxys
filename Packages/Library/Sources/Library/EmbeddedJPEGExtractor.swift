@@ -81,11 +81,18 @@ public enum EmbeddedJPEGExtractor {
 
     /// Runs the job and returns when it is done (see ``ExportRunner``). The work is syscalls and small copies, so it
     /// scales with `parallelism`.
-    public static func run(_ sources: [URL], into folder: URL, exactBytes: Bool = false, sidecars: [URL: URL] = [:],
+    public static func run(_ sources: [URL], into folder: URL, exactBytes: Bool = false,
+                           layout: ExportLayout = .singleFolder, sessionFolders: [URL] = [],
+                           sidecars: [URL: URL] = [:],
                            removePrivate: Bool = false, parallelism: Int = min(4, ProcessInfo.processInfo.activeProcessorCount),
                            progress: @Sendable (Int) -> Void = { _ in }, isCancelled: @Sendable () -> Bool = { false }) -> Summary {
-        ExportRunner.run(sources, into: folder, parallelism: parallelism, removedPrivate: removePrivate, progress: progress, isCancelled: isCancelled) {
-            try extract($0, into: folder, exactBytes: exactBytes, sidecar: sidecars[$0], removePrivate: removePrivate)
+        let destinations = ExportDestinationPlanner.destinations(for: sources, under: folder, layout: layout, sessionFolders: sessionFolders)
+        return ExportRunner.run(sources, into: folder, parallelism: parallelism, removedPrivate: removePrivate, progress: progress, isCancelled: isCancelled) { source in
+            let targetFolder = destinations[source] ?? folder
+            if layout == .mirrorSourceFolders {
+                try FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true)
+            }
+            return try extract(source, into: targetFolder, exactBytes: exactBytes, sidecar: sidecars[source], removePrivate: removePrivate)
         }
     }
 

@@ -150,15 +150,21 @@ public enum DevelopedExporter {
     /// Runs the job and returns when it is done (see ``ExportRunner``). One file at a time by default: a develop of a
     /// 61 MP RAW holds about half a gigabyte of pixels, and the decoder already uses every core.
     public static func run(_ sources: [URL], into folder: URL, as format: DevelopedFormat, sizing: ExportSizing? = nil,
+                           layout: ExportLayout = .singleFolder, sessionFolders: [URL] = [],
                            sidecars: [URL: URL] = [:], removePrivate: Bool = false, parallelism: Int = 1,
                            progress: @Sendable (Int) -> Void = { _ in }, isCancelled: @Sendable () -> Bool = { false }) -> ExportSummary {
         let renderer = DevelopedRenderer()
         let maxFileSizeBytes: Int? = if case .maxFileSize(let bytes) = sizing { bytes } else { nil }
+        let destinations = ExportDestinationPlanner.destinations(for: sources, under: folder, layout: layout, sessionFolders: sessionFolders)
         return ExportRunner.run(sources, into: folder, parallelism: parallelism, removedPrivate: removePrivate, maxFileSizeBytes: maxFileSizeBytes, progress: progress, isCancelled: isCancelled) { source in
+            let targetFolder = destinations[source] ?? folder
+            if layout == .mirrorSourceFolders {
+                try FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true)
+            }
             // Core Image and ImageIO hand back autoreleased objects, and a worker's loop never returns to a run loop
             // to drain them: without a pool per file the pixels of every file stay in memory until the job ends.
-            try autoreleasepool {
-                try export(source, into: folder, as: format, sizing: sizing, sidecar: sidecars[source], removePrivate: removePrivate, renderer: renderer, isCancelled: isCancelled)
+            return try autoreleasepool {
+                try export(source, into: targetFolder, as: format, sizing: sizing, sidecar: sidecars[source], removePrivate: removePrivate, renderer: renderer, isCancelled: isCancelled)
             }
         }
     }

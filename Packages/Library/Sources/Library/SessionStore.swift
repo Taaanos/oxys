@@ -27,6 +27,7 @@ public final class SessionStore: Sendable {
     }
 
     private var lastFile: URL { directory.appendingPathComponent("last-folder.json") }
+    private var workspaceFile: URL { directory.appendingPathComponent("workspace-session.json") }
 
     private func read(_ url: URL) -> SessionState? {
         guard let data = try? Data(contentsOf: url) else { return nil }
@@ -81,6 +82,47 @@ public final class SessionStore: Sendable {
 
     /// Forgets the last folder, for a folder that failed to open.
     public func clearLastFolder() { try? FileManager.default.removeItem(at: lastFile) }
+
+    /// Writes the open windows, tabs, and merged folder sets atomically (B-29).
+    @discardableResult
+    public func saveWorkspace(_ workspace: WorkspaceSession) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(workspace).write(to: workspaceFile, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Loads the saved multi-window/tab workspace, falling back to `lastFolder` if no workspace file exists yet.
+    public func loadWorkspace() -> WorkspaceSession? {
+        if FileManager.default.fileExists(atPath: workspaceFile.path) {
+            guard let data = try? Data(contentsOf: workspaceFile) else { return nil }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            guard let workspace = try? decoder.decode(WorkspaceSession.self, from: data),
+                  workspace.version == WorkspaceSession.currentVersion,
+                  now().timeIntervalSince(workspace.savedAt) <= Self.maxAge
+            else { return nil }
+            return workspace
+        }
+        guard let last = lastFolder else { return nil }
+        return WorkspaceSession(windows: [SavedWindow(tabs: [SavedTab(folders: [FolderIdentity(last)], isSelected: true)])], savedAt: now())
+    }
+
+    /// Clears saved workspace and last-folder state (used when choosing Start Fresh).
+    public func clearWorkspace() {
+        try? FileManager.default.removeItem(at: workspaceFile)
+        clearLastFolder()
+    }
+
+    /// Returns whether launch should resume automatically, prompt the user, or start empty.
+    public func launchRestorePlan(exists: (String) -> Bool = WorkspaceSession.defaultFolderExists) -> LaunchRestorePlan {
+        LaunchRestoreClassifier.classify(loadWorkspace(), exists: exists)
+    }
 
     private func sessionFiles() -> [URL] {
         let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []

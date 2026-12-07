@@ -30,8 +30,9 @@ final class ExtractJob {
     var isShowing: Bool { if case .idle = state { false } else { true } }
 
     /// Starts the job on a background thread. Does nothing while another job runs. `finished` gets the spoken summary.
-    func start(_ sources: [URL], into folder: URL, format: ExportFormat, exactBytes: Bool, sizing: ExportSizing?, sidecars: [URL: URL],
-               removePrivate: Bool = false, finished: @escaping @MainActor @Sendable (String) -> Void) {
+    func start(_ sources: [URL], into folder: URL, format: ExportFormat, exactBytes: Bool, sizing: ExportSizing?,
+               layout: ExportLayout = .singleFolder, sessionFolders: [URL] = [],
+               sidecars: [URL: URL], removePrivate: Bool = false, finished: @escaping @MainActor @Sendable (String) -> Void) {
         guard !isRunning, !sources.isEmpty else { return }
         cancelFlag.set(false)
         state = .running(format: format, done: 0, total: sources.count, folder: folder)
@@ -51,10 +52,14 @@ final class ExtractJob {
             let cancelled: @Sendable () -> Bool = { flag.isSet }
             let summary: ExportSummary
             if let developed = format.developedFormat {
-                summary = DevelopedExporter.run(sources, into: folder, as: developed, sizing: sizing, sidecars: sidecars, removePrivate: removePrivate,
+                summary = DevelopedExporter.run(sources, into: folder, as: developed, sizing: sizing,
+                                                layout: layout, sessionFolders: sessionFolders,
+                                                sidecars: sidecars, removePrivate: removePrivate,
                                                 progress: progress, isCancelled: cancelled)
             } else {
-                summary = EmbeddedJPEGExtractor.run(sources, into: folder, exactBytes: exactBytes, sidecars: sidecars,
+                summary = EmbeddedJPEGExtractor.run(sources, into: folder, exactBytes: exactBytes,
+                                                    layout: layout, sessionFolders: sessionFolders,
+                                                    sidecars: sidecars,
                                                     removePrivate: removePrivate, progress: progress, isCancelled: cancelled)
             }
             await MainActor.run {

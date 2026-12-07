@@ -14,8 +14,17 @@ struct FolderView: View {
         Group {
             switch folder.content {
             case .none:
-                EmptyStateView(kind: .welcome(keyHint: model.commands.keyText("file.open")),
-                               openFolder: { model.commands.perform("file.open") })
+                if let prompt = model.store.pendingRestorePrompt {
+                    EmptyStateView(
+                        kind: .restorePrompt(folderCount: prompt.folderCount, summary: prompt.summary),
+                        openFolder: { model.commands.perform("file.open") },
+                        restoreSession: { model.store.restorePendingSession(in: model) },
+                        startFresh: { model.store.dismissPendingRestore() }
+                    )
+                } else {
+                    EmptyStateView(kind: .welcome(keyHint: model.commands.keyText("file.open")),
+                                   openFolder: { model.commands.perform("file.open") })
+                }
             case .opening:
                 EmptyStateView(kind: .opening, openFolder: {})
             case .empty(let hasSubfolderPhotos):

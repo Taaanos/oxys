@@ -93,6 +93,19 @@ final class AppStore {
 
         let destination: Destination?
         let placement: WindowPlacement
+        let followUpTabs: [[URL]]
+
+        init(destination: Destination?, placement: WindowPlacement, followUpTabs: [[URL]] = []) {
+            self.destination = destination
+            self.placement = placement
+            self.followUpTabs = followUpTabs
+        }
+    }
+
+    struct RestorePrompt: Equatable {
+        let workspace: WorkspaceSession
+        let folderCount: Int
+        let summary: String
     }
 
     let folderRegistry = FolderSourceRegistry()
@@ -103,7 +116,10 @@ final class AppStore {
     let fallbackCommands: CommandCenter
 
     private(set) var recentFolders: [URL] = NSDocumentController.shared.recentDocumentURLs
+    private(set) var pendingRestorePrompt: RestorePrompt?
     @ObservationIgnored private(set) var openSessions: [SessionModel] = []
+    @ObservationIgnored private(set) var isTerminating = false
+    @ObservationIgnored private var isRestoringWorkspace = false
     @ObservationIgnored weak var activeSession: SessionModel?
     @ObservationIgnored weak var settingsWindow: NSWindow?
     @ObservationIgnored var openSwiftUIWindow: (() -> Void)?
@@ -209,21 +225,31 @@ final class AppStore {
     }
 
     func openInNewTab(_ target: OpenTarget?, relativeTo parent: NSWindow? = nil) {
+        if !isRestoringWorkspace { clearPendingRestorePrompt() }
         let anchor = parent ?? activeSession?.attachedWindow ?? openSessions.first?.attachedWindow
         pendingOpens.append(PendingOpen(destination: target.map(PendingOpen.Destination.target), placement: .newTab(parent: anchor)))
         openSwiftUIWindow?()
         NSApp.activate()
     }
 
-    func openInNewWindow(_ target: OpenTarget?) {
-        pendingOpens.append(PendingOpen(destination: target.map(PendingOpen.Destination.target), placement: .newWindow))
+    func openInNewWindow(_ target: OpenTarget?, followUpTabs: [[URL]] = []) {
+        if !isRestoringWorkspace { clearPendingRestorePrompt() }
+        pendingOpens.append(PendingOpen(destination: target.map(PendingOpen.Destination.target), placement: .newWindow, followUpTabs: followUpTabs))
         openSwiftUIWindow?()
         NSApp.activate()
     }
 
     func openFoldersInNewTab(_ urls: [URL], relativeTo parent: NSWindow? = nil) {
+        if !isRestoringWorkspace { clearPendingRestorePrompt() }
         let anchor = parent ?? activeSession?.attachedWindow ?? openSessions.first?.attachedWindow
         pendingOpens.append(PendingOpen(destination: .folders(urls), placement: .newTab(parent: anchor)))
+        openSwiftUIWindow?()
+        NSApp.activate()
+    }
+
+    func openFoldersInNewWindow(_ urls: [URL], followUpTabs: [[URL]] = []) {
+        if !isRestoringWorkspace { clearPendingRestorePrompt() }
+        pendingOpens.append(PendingOpen(destination: .folders(urls), placement: .newWindow, followUpTabs: followUpTabs))
         openSwiftUIWindow?()
         NSApp.activate()
     }
@@ -414,18 +440,119 @@ final class AppStore {
                 for session in self.openSessions {
                     session.saveSession()
                 }
+                self.saveWorkspaceSession()
             }
         })
         observers.append(center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.isTerminating = true
                 for source in self.folderRegistry.activeSources {
                     source.flushSidecarWrites()
                 }
-                (self.activeSession ?? self.openSessions.first)?.saveSession()
+                for session in self.openSessions {
+                    session.saveSession()
+                }
+                self.saveWorkspaceSession()
                 UserDefaults.standard.set(false, forKey: Self.runningKey)
             }
         })
+    }
+
+    func saveWorkspaceSession() {
+        guard let sessions, !isRestoringWorkspace, pendingOpens.isEmpty else { return }
+        var seenSessions = Set<UUID>()
+        var seenTabGroups = Set<ObjectIdentifier>()
+        var windows: [SavedWindow] = []
+
+        for session in openSessions {
+            guard !seenSessions.contains(session.id) else { continue }
+            if let window = session.attachedWindow, let tabGroup = window.tabGroup {
+                let groupID = ObjectIdentifier(tabGroup)
+                guard seenTabGroups.insert(groupID).inserted else { continue }
+                let selectedWindow = tabGroup.selectedWindow
+                var tabs: [SavedTab] = []
+                for tabWindow in tabGroup.windows {
+                    guard let tabSession = openSessions.first(where: { $0.attachedWindow === tabWindow }) else { continue }
+                    seenSessions.insert(tabSession.id)
+                    let folders = tabSession.folder.folders
+                    guard !folders.isEmpty else { continue }
+                    tabs.append(SavedTab(
+                        folders: folders.map(FolderIdentity.init),
+                        isSelected: selectedWindow === tabWindow
+                    ))
+                }
+                if !tabs.isEmpty {
+                    windows.append(SavedWindow(tabs: tabs))
+                }
+            } else {
+                seenSessions.insert(session.id)
+                let folders = session.folder.folders
+                if !folders.isEmpty {
+                    windows.append(SavedWindow(tabs: [
+                        SavedTab(folders: folders.map(FolderIdentity.init), isSelected: true)
+                    ]))
+                }
+            }
+        }
+
+        guard !windows.isEmpty else { return }
+        _ = sessions.saveWorkspace(WorkspaceSession(windows: windows))
+    }
+
+    func clearPendingRestorePrompt() {
+        pendingRestorePrompt = nil
+    }
+
+    func dismissPendingRestore() {
+        pendingRestorePrompt = nil
+        sessions?.clearWorkspace()
+    }
+
+    func restorePendingSession(in primarySession: SessionModel) {
+        guard let prompt = pendingRestorePrompt else { return }
+        pendingRestorePrompt = nil
+        let windows = prompt.workspace.windows
+        guard let firstWindow = windows.first, let firstTab = firstWindow.tabs.first else { return }
+
+        isRestoringWorkspace = true
+        defer {
+            isRestoringWorkspace = false
+            if pendingOpens.isEmpty {
+                saveWorkspaceSession()
+            }
+        }
+
+        for tab in firstWindow.tabs.dropFirst() {
+            let urls = tab.folders.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
+            guard !urls.isEmpty else { continue }
+            if urls.count == 1, let only = urls.first {
+                openInNewTab(OpenTarget(folder: only), relativeTo: primarySession.attachedWindow)
+            } else {
+                openFoldersInNewTab(urls, relativeTo: primarySession.attachedWindow)
+            }
+        }
+
+        for window in windows.dropFirst() {
+            guard let leadTab = window.tabs.first else { continue }
+            let leadURLs = leadTab.folders.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
+            guard !leadURLs.isEmpty else { continue }
+            let followUps = window.tabs.dropFirst()
+                .map { $0.folders.map { URL(fileURLWithPath: $0.path, isDirectory: true) } }
+                .filter { !$0.isEmpty }
+            if leadURLs.count == 1, let only = leadURLs.first {
+                openInNewWindow(OpenTarget(folder: only), followUpTabs: followUps)
+            } else {
+                openFoldersInNewWindow(leadURLs, followUpTabs: followUps)
+            }
+        }
+
+        let firstURLs = firstTab.folders.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
+        if firstURLs.count == 1, let only = firstURLs.first {
+            primarySession.open(only)
+        } else if firstURLs.count >= 2 {
+            primarySession.openMerged(firstURLs)
+        }
     }
 
     private func startSessionResume() {
@@ -437,16 +564,43 @@ final class AppStore {
         let defaults = UserDefaults.standard
         let quitCleanly = !defaults.bool(forKey: Self.runningKey)
         defaults.set(true, forKey: Self.runningKey)
+        let plan = sessions.launchRestorePlan()
         AppDelegate.onResumeSession = { [weak self] in
-            guard let self, let last = sessions.lastFolder else { return }
-            if let first = self.openSessions.first {
-                first.open(last)
-            } else {
-                self.openInNewWindow(OpenTarget(folder: last))
+            guard let self else { return }
+            switch plan {
+            case .none:
+                break
+            case .automaticSingleFolder(let url):
+                if let first = self.openSessions.first {
+                    first.open(url)
+                } else {
+                    self.openInNewWindow(OpenTarget(folder: url))
+                }
+            case .prompt(let workspace, let folderCount):
+                self.pendingRestorePrompt = RestorePrompt(
+                    workspace: workspace,
+                    folderCount: folderCount,
+                    summary: Self.restoreSummary(for: workspace, folderCount: folderCount)
+                )
             }
         }
-        let shouldResume = DevHooks.environment["OXYS_OPEN"] == nil && Self.reopensLastFolder && quitCleanly && sessions.lastFolder != nil
+        let shouldResume: Bool = if DevHooks.environment["OXYS_OPEN"] == nil, Self.reopensLastFolder, quitCleanly {
+            if case .none = plan { false } else { true }
+        } else {
+            false
+        }
         AppDelegate.attachModel(shouldResumeSession: shouldResume)
+    }
+
+    private static func restoreSummary(for workspace: WorkspaceSession, folderCount: Int) -> String {
+        let folderWord = folderCount == 1 ? "folder" : "folders"
+        if workspace.windows.count > 1 {
+            return "Your previous session had \(workspace.windows.count) windows, \(workspace.tabCount) tabs, and \(folderCount) \(folderWord)."
+        }
+        if workspace.tabCount > 1 {
+            return "Your previous session had \(workspace.tabCount) tabs across \(folderCount) \(folderWord)."
+        }
+        return "Your previous session had a merged view of \(folderCount) \(folderWord)."
     }
 
     private func openExternalTarget(_ target: OpenTarget) {

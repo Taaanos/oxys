@@ -257,6 +257,13 @@ final class SessionModel: Identifiable {
                 }
                 window.makeKeyAndOrderFront(nil)
             }
+            for tabURLs in pending.followUpTabs where !tabURLs.isEmpty {
+                if tabURLs.count == 1, let only = tabURLs.first {
+                    store.openInNewTab(OpenTarget(folder: only), relativeTo: window)
+                } else {
+                    store.openFoldersInNewTab(tabURLs, relativeTo: window)
+                }
+            }
             if let destination = pending.destination {
                 switch destination {
                 case .target(let target): open(target)
@@ -383,6 +390,9 @@ final class SessionModel: Identifiable {
         folder.flushSidecarWrites()
         saveSession()
         store.unregisterSession(self)
+        if !store.isTerminating {
+            store.saveWorkspaceSession()
+        }
     }
 
     // MARK: opening & adding folders
@@ -407,6 +417,7 @@ final class SessionModel: Identifiable {
     }
 
     private func openFolder(_ url: URL, forcedMode: ViewMode?, focusing focusedNames: [String]) {
+        store.clearPendingRestorePrompt()
         subfolderSelector = nil
         saveSession()
         let session = store.sessions?.load(for: url)
@@ -414,6 +425,7 @@ final class SessionModel: Identifiable {
         grid.noteOpening()
         folder.open(url, restoring: session, focusing: focusedNames)
         store.sessions?.setLastFolder(FolderIdentity(url))
+        store.saveWorkspaceSession()
         store.noteRecent(url)
     }
 
@@ -423,6 +435,7 @@ final class SessionModel: Identifiable {
     }
 
     func addFolder(_ url: URL) {
+        store.clearPendingRestorePrompt()
         addFolderTask?.cancel()
         addFolderTask = Task { @MainActor [weak self] in
             let (hasDirect, hasSubfolders) = await Task.detached(priority: .userInitiated) {
@@ -436,17 +449,20 @@ final class SessionModel: Identifiable {
                 self.saveSession()
                 self.grid.noteOpening()
                 self.folder.open(self.folder.folders + [url])
+                self.store.saveWorkspaceSession()
                 self.store.noteRecent(url)
             }
         }
     }
 
     func openMerged(_ urls: [URL]) {
+        store.clearPendingRestorePrompt()
         subfolderSelector = nil
         saveSession()
         commands.mode = .grid
         grid.noteOpening()
         folder.open(urls)
+        store.saveWorkspaceSession()
         for url in urls {
             store.noteRecent(url)
         }
@@ -458,6 +474,7 @@ final class SessionModel: Identifiable {
         let phrase = "Removed \(label)"
         HUD.shared.show(phrase)
         announce(phrase)
+        store.saveWorkspaceSession()
     }
 
     func receiveIncoming(_ target: OpenTarget) {
@@ -812,17 +829,23 @@ final class SessionModel: Identifiable {
         let wanted = Set(sources)
         let sidecars = Dictionary(folder.photos.compactMap { p in wanted.contains(p.url) ? p.sidecar.file.map { (p.url, $0) } : nil },
                                   uniquingKeysWith: { first, _ in first })
-        let picker = ExportPanel(sources: sources, sidecars: sidecars, remembered: defaults.string(forKey: "exportFormat"),
-                                 rememberedRemovePrivate: defaults.bool(forKey: "exportRemovePrivate"))
+        let picker = ExportPanel(sources: sources, sessionFolders: folder.folders, sidecars: sidecars,
+                                 remembered: defaults.string(forKey: "exportFormat"),
+                                 rememberedRemovePrivate: defaults.bool(forKey: "exportRemovePrivate"),
+                                 rememberedLayout: defaults.string(forKey: "exportLayout"))
         guard let selection = picker.run(lastFolder: defaults.string(forKey: "extractFolder")) else { return }
         defaults.set(selection.destination.path, forKey: "extractFolder")
         defaults.set(selection.format.rawValue, forKey: "exportFormat")
         defaults.set(selection.removePrivate, forKey: "exportRemovePrivate")
+        if folder.folders.count >= 2 {
+            defaults.set(selection.layout.rawValue, forKey: "exportLayout")
+        }
         let noun = ExtractJob.noun(selection.format, plural: sources.count != 1)
         announce(sources.count == 1 ? "Exporting 1 \(noun)" : "Exporting \(sources.count.formatted()) \(noun)")
         folder.flushSidecarWrites()
         extract.start(sources, into: selection.destination, format: selection.format, exactBytes: defaults.bool(forKey: "extractExactBytes"),
-                      sizing: selection.sizing, sidecars: sidecars, removePrivate: selection.removePrivate) { [weak self] summary in
+                      sizing: selection.sizing, layout: selection.layout, sessionFolders: folder.folders,
+                      sidecars: sidecars, removePrivate: selection.removePrivate) { [weak self] summary in
             self?.announce(summary)
         }
     }

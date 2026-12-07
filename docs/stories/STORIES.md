@@ -150,7 +150,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-26 | Multi-window architecture, native macOS tabs, and memory management | B-25, M-05, M-13, P-04 | done |
 | B-27 | Merge, separate, and merged-view UI | B-26, M-12, M-18, M-20 | done |
 | B-28 | Safe nested-directory selector | B-26, B-27 | done |
-| B-29 | Merged-view export options and multi-session restore prompt | B-27, V-15, V-21 | todo |
+| B-29 | Merged-view export options and multi-session restore prompt | B-27, V-15, V-21 | done |
 
 
 

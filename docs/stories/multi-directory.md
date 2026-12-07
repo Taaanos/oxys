@@ -129,11 +129,11 @@ This feature adds multi-folder support across two clear layers:
 - Add unit tests in `LibraryTests` for mirrored export relative paths and launch restore prompt classification.
 
 **Acceptance criteria**
-- [ ] Exporting from a merged view lets the user choose between `Single folder` (collision-safe renaming) and `Mirror source folders`.
-- [ ] Mirrored export writes `a7c` and `zv1` outputs into distinct relative subfolders even when both leaf folders are named `raw`.
-- [ ] Relaunching after a single-folder session restores automatically without prompting.
-- [ ] Relaunching after a multi-tab, multi-window, or merged session presents `Restore Session (N folders)` and `Start Fresh`.
-- [ ] Choosing `Start Fresh` opens cleanly without loading the previous multi-folder tabs.
+- [x] Exporting from a merged view lets the user choose between `Single folder` (collision-safe renaming) and `Mirror source folders`.
+- [x] Mirrored export writes `a7c` and `zv1` outputs into distinct relative subfolders even when both leaf folders are named `raw`.
+- [x] Relaunching after a single-folder session restores automatically without prompting.
+- [x] Relaunching after a multi-tab, multi-window, or merged session presents `Restore Session (N folders)` and `Start Fresh`.
+- [x] Choosing `Start Fresh` opens cleanly without loading the previous multi-folder tabs.
 
 **Decisions**
 - **Decided:** Use disambiguated relative paths for mirrored exports so identical leaf names never overwrite or mix files.

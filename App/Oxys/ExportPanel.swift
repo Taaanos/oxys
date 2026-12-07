@@ -1,6 +1,7 @@
 import AppKit
 import Imaging
 import Library
+import Synchronization
 
 /// The folder panel behind `⇧⌘E` (V-21, V-30, V-39): the usual open panel for a folder, with format, compression,
 /// live size estimation, and max-file-size cap controls. It refuses a folder that holds any of the photos: Oxys writes
@@ -11,12 +12,15 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         let destination: URL
         let format: ExportFormat
         let sizing: ExportSizing
+        let layout: ExportLayout
         let removePrivate: Bool
     }
 
     private let sources: [URL]
+    private let sessionFolders: [URL]
     private let formats: [ExportFormat]
     private let estimator: ExportSizeEstimator
+    private let layoutLock: Mutex<ExportLayout>
 
     private let menu = NSPopUpButton(frame: .zero, pullsDown: false)
     private let caption = NSTextField(wrappingLabelWithString: "")
@@ -44,6 +48,10 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
     /// V-22: off unless the user turned it on (and then it stays on, the next time).
     private let removePrivate = NSButton(checkboxWithTitle: "Remove location and serial numbers", target: nil, action: nil)
 
+    /// B-29: shown when exporting from a merged view with 2 or more folders.
+    private let layoutLabel = NSTextField(labelWithString: "Layout:")
+    private let layoutControl = NSSegmentedControl(labels: ["Single folder", "Mirror source folders"], trackingMode: .selectOne, target: nil, action: nil)
+
     private var jpegQuality: Double
     private var heicQuality: Double
     private var sizingMode: ExportSizingMode
@@ -54,15 +62,22 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
     private var estimateRow: NSGridRow?
     private var maxSizeRow: NSGridRow?
     private var maxSizeHintRow: NSGridRow?
+    private var layoutRow: NSGridRow?
 
     private var estimateState: ExportEstimateState = .idle
     private var estimateTask: Task<Void, Never>?
     private var estimateGeneration = 0
 
     /// `remembered` is the raw value of the format used last time; `rememberedRemovePrivate` the switch's last state.
-    init(sources: [URL], sidecars: [URL: URL] = [:], remembered: String?, rememberedRemovePrivate: Bool = false) {
+    init(sources: [URL], sessionFolders: [URL] = [], sidecars: [URL: URL] = [:], remembered: String?,
+         rememberedRemovePrivate: Bool = false, rememberedLayout: String? = nil) {
         self.sources = sources
+        self.sessionFolders = sessionFolders
         self.estimator = ExportSizeEstimator(sources: sources, sidecars: sidecars)
+        let initialLayout: ExportLayout = sessionFolders.count >= 2
+            ? (rememberedLayout.flatMap(ExportLayout.init(rawValue:)) ?? .singleFolder)
+            : .singleFolder
+        self.layoutLock = Mutex(initialLayout)
 
         let defaults = UserDefaults.standard
         let savedJPEG = defaults.object(forKey: "exportJPEGQuality") as? Double ?? 0.92
@@ -146,6 +161,12 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         removePrivate.target = self
         removePrivate.action = #selector(removePrivateChanged)
         removePrivate.setAccessibilityHelp(Self.removePrivateHelp)
+
+        layoutLabel.setAccessibilityElement(false)
+        layoutControl.selectedSegment = initialLayout == .mirrorSourceFolders ? 1 : 0
+        layoutControl.target = self
+        layoutControl.action = #selector(layoutChanged)
+        layoutControl.setAccessibilityLabel("Export folder layout")
 
         caption.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         caption.textColor = .secondaryLabelColor
@@ -240,6 +261,11 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         }
     }
 
+    @objc private func layoutChanged() {
+        let layout: ExportLayout = layoutControl.selectedSegment == 1 ? .mirrorSourceFolders : .singleFolder
+        layoutLock.withLock { $0 = layout }
+    }
+
     func controlTextDidChange(_ obj: Notification) {
         guard (obj.object as? NSTextField) === maxSizeField else { return }
         if let parsed = parseMaxSizeMB(maxSizeField.stringValue) {
@@ -301,6 +327,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         estimateRow?.isHidden = !showQuality
         maxSizeRow?.isHidden = !showMaxSize
         maxSizeHintRow?.isHidden = !showMaxSize
+        layoutRow?.isHidden = sessionFolders.count < 2
 
         if format == .developedHEIC {
             let pct = Int(round(heicQuality * 100))
@@ -450,6 +477,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         maxSizeStack.alignment = .centerY
 
         removePrivate.translatesAutoresizingMaskIntoConstraints = false
+        layoutControl.translatesAutoresizingMaskIntoConstraints = false
 
         let grid = NSGridView(views: [
             [label, menu],
@@ -459,6 +487,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
             [estimateLabel, estimateStack],
             [maxSizeLabel, maxSizeStack],
             [NSGridCell.emptyContentView, maxSizeHint],
+            [layoutLabel, layoutControl],
             [NSGridCell.emptyContentView, removePrivate],
         ])
         grid.columnSpacing = 8
@@ -470,11 +499,13 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         grid.row(at: 3).yPlacement = .center
         grid.row(at: 4).yPlacement = .center
         grid.row(at: 5).yPlacement = .center
+        grid.row(at: 7).yPlacement = .center
         sizingModeRow = grid.row(at: 2)
         qualityRow = grid.row(at: 3)
         estimateRow = grid.row(at: 4)
         maxSizeRow = grid.row(at: 5)
         maxSizeHintRow = grid.row(at: 6)
+        layoutRow = grid.row(at: 7)
         grid.translatesAutoresizingMaskIntoConstraints = false
 
         // Measure the tallest state across all (format, compression mode) pairs so switching never resizes or clips.
@@ -521,6 +552,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
             destination: destination,
             format: selectedFormat,
             sizing: currentSizing,
+            layout: layoutLock.withLock { $0 },
             removePrivate: removePrivate.state == .on
         )
     }
@@ -528,9 +560,13 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
     // MARK: NSOpenSavePanelDelegate
 
     nonisolated func panel(_ sender: Any, validate url: URL) throws {
-        let chosen = url.resolvingSymlinksInPath().standardizedFileURL
-        let holds = sources.contains { $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL == chosen }
-        if holds {
+        let layout = layoutLock.withLock { $0 }
+        if ExportDestinationPlanner.conflictsWithSourceFolder(
+            chosenRoot: url,
+            sources: sources,
+            layout: layout,
+            sessionFolders: sessionFolders
+        ) {
             throw NSError(domain: "com.thanosam.oxys.export", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Choose Another Folder",
                 NSLocalizedRecoverySuggestionErrorKey: "This folder holds the photos. Oxys writes only sidecars into a photo folder.",
