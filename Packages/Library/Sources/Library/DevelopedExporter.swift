@@ -73,7 +73,7 @@ public enum DevelopedExporter {
             return try DevelopedRenderer.encode(pixels, as: .heic, quality: quality, properties: metadata.properties, xmp: metadata.xmp)
         case .jpeg:
             let bytes = try DevelopedRenderer.encode(pixels, as: .jpeg, quality: quality, properties: metadata.properties)
-            if let rewritten = JPEGSegments.rewriting(bytes, exif: metadata.transplant?.segment, xmp: metadata.xmpSegment, icc: metadata.iccProfile) {
+            if let rewritten = JPEGSegments.rewriting(bytes, exif: metadata.transplant?.segment, xmp: metadata.xmpSegment, icc: metadata.iccProfile, replacingXMP: true) {
                 return rewritten
             }
             return bytes

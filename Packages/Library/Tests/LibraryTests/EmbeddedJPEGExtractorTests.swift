@@ -279,3 +279,26 @@ private func scratch() throws -> URL {
     #expect(keptText.contains("47,49.3N") && keptText.contains("BODY999"))
 }
 
+@Test func sidecarReplacesPreviewsOwnXMPOnEmbeddedExport() throws {
+    let dir = try scratch(); defer { try? FileManager.default.removeItem(at: dir) }
+    let plain = jpeg(width: 160, height: 120)
+    let previewXMP = try #require(JPEGSegments.xmpSegment(Data(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"0\"/></rdf:RDF></x:xmpmeta>".utf8
+    )))
+    let preview = Data(plain.prefix(2) + previewXMP + plain.dropFirst(2))
+    let source = dir.appendingPathComponent("A.ARW"), sidecar = dir.appendingPathComponent("A.xmp")
+    try fakeRaw(orientation: 1, preview: preview).write(to: source)
+    let sidecarPacket = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"5\"/></rdf:RDF></x:xmpmeta>"
+    try Data(sidecarPacket.utf8).write(to: sidecar)
+    let out = try scratch(); defer { try? FileManager.default.removeItem(at: out) }
+
+    let result = try EmbeddedJPEGExtractor.extract(source, into: out, sidecar: sidecar)
+    #expect(result.xmpAdded)
+    let data = try Data(contentsOf: result.output)
+    let xmpSegments = try #require(JPEGSegments.list(data)).filter(\.isXMP)
+    #expect(xmpSegments.count == 1)
+    let text = String(decoding: data[xmpSegments[0].range], as: UTF8.self)
+    #expect(text.contains("xmp:Rating=\"5\""))
+    #expect(!text.contains("xmp:Rating=\"0\""))
+}
+

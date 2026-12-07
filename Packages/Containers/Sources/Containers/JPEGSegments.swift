@@ -72,15 +72,24 @@ public enum JPEGSegments {
     }
 
     /// `jpeg` without its Exif segments and with `exif`, `xmp` and `icc` (whole segments, marker included) after the
-    /// JFIF APP0, if there is one. An `xmp` or `icc` is added only when the JPEG has none of its own. Nil if `jpeg` is
-    /// not a JPEG.
+    /// JFIF APP0, if there is one. By default, an `xmp` or `icc` is added only when the JPEG has none of its own. Nil
+    /// if `jpeg` is not a JPEG.
     ///
     /// `droppingXMPAndIPTC` (V-22) also takes out the JPEG's own XMP and its Photoshop/IPTC segment (APP13), which can
-    /// hold a place name or contact details; `xmp`, if given, is then added.
-    public static func rewriting(_ jpeg: Data, exif: Data?, xmp: Data?, icc: Data? = nil, droppingXMPAndIPTC: Bool = false) -> Data? {
+    /// hold a place name or contact details; `xmp`, if given, is then added. `replacingXMP` drops the JPEG's own XMP
+    /// when `xmp` is non-nil, while keeping IPTC and other segments intact.
+    public static func rewriting(
+        _ jpeg: Data,
+        exif: Data?,
+        xmp: Data?,
+        icc: Data? = nil,
+        droppingXMPAndIPTC: Bool = false,
+        replacingXMP: Bool = false
+    ) -> Data? {
         guard let segments = list(jpeg) else { return nil }
         let base = jpeg.startIndex
-        let hasXMP = !droppingXMPAndIPTC && segments.contains { $0.kind == .xmp }
+        let dropExistingXMP = droppingXMPAndIPTC || (replacingXMP && xmp != nil)
+        let hasXMP = !dropExistingXMP && segments.contains { $0.kind == .xmp }
         let hasICC = segments.contains { $0.kind == .icc }
         var out = Data(capacity: jpeg.count + (exif?.count ?? 0) + (xmp?.count ?? 0) + (icc?.count ?? 0))
         out.append(jpeg[base..<(base + 2)])
@@ -103,7 +112,8 @@ public enum JPEGSegments {
             insert()
             let drop: Bool = switch s.kind {
             case .exif: true
-            case .xmp, .photoshopIPTC: droppingXMPAndIPTC
+            case .xmp: dropExistingXMP
+            case .photoshopIPTC: droppingXMPAndIPTC
             case .jfif, .icc, .other: false
             }
             if drop {

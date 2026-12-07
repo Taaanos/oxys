@@ -397,3 +397,23 @@ private func onSmallStack(_ work: @escaping @Sendable () -> Void) {
     #expect(header.exifOrientation == .right)
 }
 
+@Test func replacingXMPSwapsExistingXMPWhileKeepingIPTCAndScanIntact() throws {
+    let plain = makeJPEG(width: 160, height: 120, orientation: 1, icc: false)
+    let old = try #require(JPEGSegments.xmpSegment(Data("<x:xmpmeta>old</x:xmpmeta>".utf8)))
+    let new = try #require(JPEGSegments.xmpSegment(Data("<x:xmpmeta>new</x:xmpmeta>".utf8)))
+    let iptc = Data([0xFF, 0xED, 0, 11]) + Data("Photoshop".utf8)
+    let loaded = try #require(JPEGSegments.rewriting(plain, exif: nil, xmp: old))
+    let withIPTC = Data(loaded.prefix(2) + iptc + loaded.dropFirst(2))
+
+    let replaced = try #require(JPEGSegments.rewriting(withIPTC, exif: nil, xmp: new, replacingXMP: true))
+    let segments = try #require(JPEGSegments.list(replaced))
+    #expect(segments.filter(\.isXMP).count == 1)
+    #expect(segments.contains { $0.marker == 0xED })
+    #expect(replaced.range(of: Data("old".utf8)) == nil && replaced.range(of: Data("new".utf8)) != nil)
+    #expect(replaced.suffix(14) == plain.suffix(14))
+
+    let keptWhenNil = try #require(JPEGSegments.rewriting(withIPTC, exif: nil, xmp: nil, replacingXMP: true))
+    #expect(try #require(JPEGSegments.list(keptWhenNil)).filter(\.isXMP).count == 1)
+    #expect(keptWhenNil.range(of: Data("old".utf8)) != nil)
+}
+

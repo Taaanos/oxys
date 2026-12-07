@@ -1,5 +1,8 @@
+import Containers
+import CoreGraphics
 import Darwin
 import Foundation
+import ImageIO
 import Imaging
 import Testing
 @testable import Library
@@ -120,4 +123,62 @@ private func names(_ folder: URL) -> [String] {
     #expect(summary.maxFileSizeBytes == 4_000_000)
     #expect(summary.exceededMaxFileSize == [ExportSummary.Item(name: "A.jpg", detail: "4.6 MB")])
     #expect(!summary.hasProblems)
+}
+
+@Test func developedJPEGReplacesImageIOSynthesizedXMPWithSidecarRatingAndLabel() throws {
+    let dir = try scratch()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(CGContext(
+        data: nil,
+        width: 64,
+        height: 48,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: space,
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+    ))
+    context.setFillColor(CGColor(red: 0.4, green: 0.6, blue: 0.2, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+    let pixels = try #require(context.makeImage())
+
+    let sourceProperties: [CFString: Any] = [
+        kCGImagePropertyTIFFDictionary: [
+            kCGImagePropertyTIFFMake: "SONY",
+            kCGImagePropertyTIFFModel: "ZV-1",
+            kCGImagePropertyTIFFSoftware: "ZV-1 v2.01",
+            kCGImagePropertyTIFFDateTime: "2026:10:24 13:10:38",
+        ] as [CFString: Any],
+        kCGImagePropertyExifDictionary: [
+            kCGImagePropertyExifDateTimeOriginal: "2026:10:24 13:10:38",
+        ] as [CFString: Any],
+    ]
+
+    let sidecar = dir.appendingPathComponent("A.xmp")
+    let packet = """
+    <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+    <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4" xmp:Label="Green"/>\
+    </rdf:RDF></x:xmpmeta>
+    """
+    try Data(packet.utf8).write(to: sidecar)
+
+    let metadata = DevelopedExporter.prepareMetadata(
+        sourceData: Data(),
+        sourceProperties: sourceProperties,
+        width: pixels.width,
+        height: pixels.height,
+        sidecar: sidecar,
+        removePrivate: false
+    )
+    let encoded = try DevelopedExporter.encodePrepared(pixels: pixels, as: .jpeg, quality: 0.9, metadata: metadata)
+    let segments = try #require(JPEGSegments.list(encoded))
+    #expect(segments.filter(\.isXMP).count == 1)
+
+    let source = try #require(CGImageSourceCreateWithData(encoded as CFData, nil))
+    let xmp = try #require(CGImageSourceCopyMetadataAtIndex(source, 0, nil))
+    let rating = try #require(CGImageMetadataCopyStringValueWithPath(xmp, nil, "xmp:Rating" as CFString))
+    let label = try #require(CGImageMetadataCopyStringValueWithPath(xmp, nil, "xmp:Label" as CFString))
+    #expect(rating as String == "4")
+    #expect(label as String == "Green")
 }
