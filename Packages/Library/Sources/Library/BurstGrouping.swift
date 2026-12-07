@@ -383,92 +383,138 @@ public struct RejectRestResult: Sendable, Equatable {
     }
 }
 
+/// Whether stacks in a multi-folder view group photos across all folders or stay within each folder.
+public enum BurstScope: String, Sendable, Hashable, CaseIterable, Codable {
+    case acrossFolders
+    case perFolder
+
+    public var title: String {
+        switch self {
+        case .acrossFolders: "Across Merged Folders"
+        case .perFolder: "Within Each Folder"
+        }
+    }
+}
+
 /// Pure, zero-AI burst grouping over EXIF capture times.
 public enum BurstGrouping {
     /// Sub-millisecond tolerance for `Date.timeIntervalSince`: IEEE 754 `Double` ULP at modern epoch (~8e8 s) is
     /// ~1.2e-7 s, so exact 1.000 s or 0.500 s gaps could otherwise measure slightly above the threshold.
     private static let timeEpsilon: TimeInterval = 1e-4
 
-    /// Groups photos according to `rule`. Only stacks of two or more frames are returned.
+    /// Groups photos according to `rule` and `scope`. Only stacks of two or more frames are returned.
     ///
     /// Photos without an EXIF `captureTime` are never grouped (file modification times are never used, because
     /// bulk copies share timestamps).
-    public static func members(in photos: [Photo], rule: StackRule, calendar: Calendar = .current) -> [URL: BurstMember] {
+    public static func members(
+        in photos: [Photo],
+        rule: StackRule,
+        scope: BurstScope = .acrossFolders,
+        calendar: Calendar = .current
+    ) -> [URL: BurstMember] {
         switch rule {
         case .off:
             return [:]
         case .gap(let value, let unit):
-            return members(in: photos, gapSeconds: unit.clampedSeconds(for: value))
+            return members(in: photos, gapSeconds: unit.clampedSeconds(for: value), scope: scope)
         case .calendarDay:
-            return calendarDayMembers(in: photos, calendar: calendar)
+            return calendarDayMembers(in: photos, scope: scope, calendar: calendar)
         }
     }
 
     /// Groups photos that share the same calendar day in `calendar`, ordered by EXIF capture time.
-    private static func calendarDayMembers(in photos: [Photo], calendar: Calendar) -> [URL: BurstMember] {
-        guard photos.count >= 2 else { return [:] }
-        let stamped = photos.filter { $0.captureTime != nil }.sorted(by: Photo.isOrderedBefore)
-        guard stamped.count >= 2 else { return [:] }
-
+    private static func calendarDayMembers(
+        in photos: [Photo],
+        scope: BurstScope,
+        calendar: Calendar
+    ) -> [URL: BurstMember] {
         func dayKey(_ date: Date) -> DateComponents {
             calendar.dateComponents([.era, .year, .month, .day], from: date)
         }
 
-        var groups: [[URL]] = []
-        var current: [URL] = [stamped[0].url]
-        var currentDay = dayKey(stamped[0].captureTime!)
+        return groupPartitions(in: photos, scope: scope) { stamped in
+            var groups: [[Photo]] = []
+            var current: [Photo] = [stamped[0].photo]
+            var currentDay = dayKey(stamped[0].time)
 
-        for photo in stamped.dropFirst() {
-            let day = dayKey(photo.captureTime!)
-            if day == currentDay {
-                current.append(photo.url)
-            } else {
-                if current.count >= 2 { groups.append(current) }
-                current = [photo.url]
-                currentDay = day
+            for item in stamped.dropFirst() {
+                let day = dayKey(item.time)
+                if day == currentDay {
+                    current.append(item.photo)
+                } else {
+                    if current.count >= 2 { groups.append(current) }
+                    current = [item.photo]
+                    currentDay = day
+                }
             }
+            if current.count >= 2 { groups.append(current) }
+            return groups
         }
-        if current.count >= 2 { groups.append(current) }
-
-        var result: [URL: BurstMember] = [:]
-        for (burstID, urls) in groups.enumerated() {
-            for (position, url) in urls.enumerated() {
-                result[url] = BurstMember(burstID: burstID, position: position, count: urls.count)
-            }
-        }
-        return result
     }
 
     /// Groups consecutive photos whose EXIF `captureTime` values are at most `gapSeconds` apart.
     ///
     /// Photos without an EXIF `captureTime` are never grouped (file modification times are never used, because
     /// bulk copies share timestamps). Only bursts of two or more frames are returned.
-    public static func members(in photos: [Photo], gapSeconds: TimeInterval) -> [URL: BurstMember] {
-        guard gapSeconds > 0, photos.count >= 2 else { return [:] }
-        let stamped = photos.filter { $0.captureTime != nil }.sorted(by: Photo.isOrderedBefore)
+    public static func members(
+        in photos: [Photo],
+        gapSeconds: TimeInterval,
+        scope: BurstScope = .acrossFolders
+    ) -> [URL: BurstMember] {
+        guard gapSeconds > 0 else { return [:] }
+        return groupPartitions(in: photos, scope: scope) { stamped in
+            var groups: [[Photo]] = []
+            var current: [Photo] = [stamped[0].photo]
+            var previousTime = stamped[0].time
+
+            for item in stamped.dropFirst() {
+                let delta = item.time.timeIntervalSince(previousTime)
+                if delta >= -timeEpsilon, delta <= gapSeconds + timeEpsilon {
+                    current.append(item.photo)
+                } else {
+                    if current.count >= 2 { groups.append(current) }
+                    current = [item.photo]
+                }
+                previousTime = item.time
+            }
+            if current.count >= 2 { groups.append(current) }
+            return groups
+        }
+    }
+
+    private static func groupPartitions(
+        in photos: [Photo],
+        scope: BurstScope,
+        buildGroups: ([(photo: Photo, time: Date)]) -> [[Photo]]
+    ) -> [URL: BurstMember] {
+        guard photos.count >= 2 else { return [:] }
+        let stamped: [(photo: Photo, time: Date)] = photos.compactMap { photo in
+            guard let time = photo.captureTime else { return nil }
+            return (photo, time)
+        }.sorted { Photo.isOrderedBefore($0.photo, $1.photo) }
         guard stamped.count >= 2 else { return [:] }
 
-        var groups: [[URL]] = []
-        var current: [URL] = [stamped[0].url]
-        var previousTime = stamped[0].captureTime!
-
-        for photo in stamped.dropFirst() {
-            let time = photo.captureTime!
-            let delta = time.timeIntervalSince(previousTime)
-            if delta >= -timeEpsilon, delta <= gapSeconds + timeEpsilon {
-                current.append(photo.url)
-            } else {
-                if current.count >= 2 { groups.append(current) }
-                current = [photo.url]
+        let groups: [[Photo]]
+        switch scope {
+        case .acrossFolders:
+            groups = buildGroups(stamped)
+        case .perFolder:
+            let byFolder = Dictionary(grouping: stamped, by: { $0.photo.folderURL })
+            var perFolderGroups: [[Photo]] = []
+            for items in byFolder.values where items.count >= 2 {
+                perFolderGroups.append(contentsOf: buildGroups(items))
             }
-            previousTime = time
+            perFolderGroups.sort { lhs, rhs in
+                guard let firstL = lhs.first, let firstR = rhs.first else { return false }
+                return Photo.isOrderedBefore(firstL, firstR)
+            }
+            groups = perFolderGroups
         }
-        if current.count >= 2 { groups.append(current) }
 
         var result: [URL: BurstMember] = [:]
-        for (burstID, urls) in groups.enumerated() {
-            for (position, url) in urls.enumerated() {
-                result[url] = BurstMember(burstID: burstID, position: position, count: urls.count)
+        for (burstID, group) in groups.enumerated() {
+            for (position, photo) in group.enumerated() {
+                result[photo.url] = BurstMember(burstID: burstID, position: position, count: group.count)
             }
         }
         return result

@@ -68,6 +68,8 @@ public struct Photo: Sendable, Identifiable, Hashable {
 
     public var id: URL { url }
     public var name: String { url.lastPathComponent }
+    /// Standardized directory URL containing this photo.
+    public var folderURL: URL { url.deletingLastPathComponent().standardizedFileURL }
 
     public var isPair: Bool { companion != nil }
     /// The file whose pixels Loupe, Compare and Grid show: the companion of a pair, else the photo itself.
@@ -91,9 +93,11 @@ public struct Photo: Sendable, Identifiable, Hashable {
         self.captureTime = captureTime
     }
 
-    /// Capture time, then filename (Finder-style numeric ordering, so IMG_2 comes before IMG_10).
+    /// Capture time, then filename (Finder-style numeric ordering, so IMG_2 comes before IMG_10), then full path.
     public static func isOrderedBefore(_ a: Photo, _ b: Photo) -> Bool {
         if a.sortDate != b.sortDate { return a.sortDate < b.sortDate }
-        return a.name.localizedStandardCompare(b.name) == .orderedAscending
+        let nameOrder = a.name.localizedStandardCompare(b.name)
+        if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+        return a.url.path.localizedStandardCompare(b.url.path) == .orderedAscending
     }
 }

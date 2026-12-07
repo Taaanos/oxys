@@ -132,7 +132,7 @@ struct FilterBar: View {
         HStack(spacing: 4) {
             Picker("Sort", selection: Binding(
                 get: { filter.sortKey }, set: { new in model.setFilter { $0.sortKey = new } })) {
-                ForEach(SortKey.allCases, id: \.self) { Text($0.title).tag($0) }
+                ForEach(SortKey.cases(multiFolder: model.folder.folders.count > 1), id: \.self) { Text($0.title).tag($0) }
             }
             .labelsHidden().fixedSize()
             .accessibilityLabel("Sort by")

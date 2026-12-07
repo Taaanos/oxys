@@ -95,11 +95,13 @@ private struct FolderModelOracle {
         switch (f.sortKey, f.ascending) {
         case (.captureTime, true): return list
         case (.captureTime, false): return list.reversed()
-        case (.filename, let up):
+        case (.filename, let up), (.folder, let up):
             return list.sorted {
                 let cmp = $0.name.localizedStandardCompare($1.name)
                 return up ? cmp == .orderedAscending : cmp == .orderedDescending
             }
+        case (.folderThenCaptureTime, true): return list
+        case (.folderThenCaptureTime, false): return list.reversed()
         }
     }
 

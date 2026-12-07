@@ -14,13 +14,19 @@ public enum RejectFilter: String, Sendable, CaseIterable, Codable {
 }
 
 public enum SortKey: String, Sendable, CaseIterable, Codable {
-    case captureTime, filename
+    case captureTime, filename, folder, folderThenCaptureTime
 
     public var title: String {
         switch self {
         case .captureTime: "Capture Time"
         case .filename: "Filename"
+        case .folder: "Folder"
+        case .folderThenCaptureTime: "Folder, then Capture Time"
         }
+    }
+
+    public static func cases(multiFolder: Bool) -> [SortKey] {
+        multiFolder ? allCases : [.captureTime, .filename]
     }
 }
 
@@ -38,16 +44,18 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
     public var rejects: RejectFilter = .showAll
     /// Filename search (⌘F); a case- and diacritic-insensitive substring. ⌘L turns it off with the rest.
     public var search = ""
+    /// Source folders to include in merged views; empty includes all folders.
+    public var folders: Set<URL> = []
     public var sortKey: SortKey = .captureTime
     public var ascending = true
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case isOn, stars, starAnchor, labels, noLabel, rejects, search, sortKey, ascending
+        case isOn, stars, starAnchor, labels, noLabel, rejects, search, folders, sortKey, ascending
     }
 
-    /// Sessions saved before `noLabel` existed have no key for it.
+    /// Sessions saved before `noLabel` or `folders` existed have no key for them.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         isOn = try c.decode(Bool.self, forKey: .isOn)
@@ -57,13 +65,14 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         noLabel = try c.decodeIfPresent(Bool.self, forKey: .noLabel) ?? false
         rejects = try c.decode(RejectFilter.self, forKey: .rejects)
         search = try c.decode(String.self, forKey: .search)
+        folders = try c.decodeIfPresent(Set<URL>.self, forKey: .folders) ?? []
         sortKey = try c.decode(SortKey.self, forKey: .sortKey)
         ascending = try c.decode(Bool.self, forKey: .ascending)
     }
 
     /// True when some filter setting would hide photos.
     public var hasCriteria: Bool {
-        !stars.isEmpty || !labels.isEmpty || noLabel || rejects != .showAll || !trimmedSearch.isEmpty
+        !stars.isEmpty || !labels.isEmpty || noLabel || rejects != .showAll || !trimmedSearch.isEmpty || !folders.isEmpty
     }
 
     /// True when the list is being narrowed right now.
@@ -129,22 +138,66 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         if !query.isEmpty, photo.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) == nil {
             return false
         }
+        if !folders.isEmpty && !matchesFolder(photo) {
+            return false
+        }
         return true
+    }
+
+    private func matchesFolder(_ photo: Photo) -> Bool {
+        let photoFolder = photo.folderURL
+        if folders.contains(photoFolder) { return true }
+        let photoCanonical = Self.canonicalFolderPath(photoFolder)
+        return folders.contains {
+            $0.standardizedFileURL == photoFolder || Self.canonicalFolderPath($0) == photoCanonical
+        }
+    }
+
+    private static func canonicalFolderPath(_ url: URL) -> String {
+        if let real = realpath(url.path, nil) {
+            defer { free(real) }
+            return String(cString: real)
+        }
+        return url.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     /// `photos` is in capture-time order. Returns the photos to show, in display order. `keeping` stays in the
     /// list even when it no longer matches, so a decision never makes the current photo vanish (G-6).
-    public func apply(to photos: [Photo], keeping: URL? = nil) -> [Photo] {
+    public func apply(to photos: [Photo], keeping: URL? = nil, folderLabels: [URL: String] = [:]) -> [Photo] {
         var result = photos
         if isNarrowing { result = photos.filter { matches($0) || $0.url == keeping } }
+        func folderLabel(for photo: Photo) -> String {
+            let dir = photo.folderURL
+            return folderLabels[dir]
+                ?? folderLabels[URL(fileURLWithPath: dir.path, isDirectory: false)]
+                ?? dir.lastPathComponent
+        }
+        func isBeforeByFolder(_ a: Photo, _ b: Photo) -> Bool {
+            let folderOrder = folderLabel(for: a).localizedStandardCompare(folderLabel(for: b))
+            if folderOrder != .orderedSame { return folderOrder == .orderedAscending }
+            let nameOrder = a.name.localizedStandardCompare(b.name)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return a.url.path.localizedStandardCompare(b.url.path) == .orderedAscending
+        }
+        func isBeforeByFolderThenCaptureTime(_ a: Photo, _ b: Photo) -> Bool {
+            let folderOrder = folderLabel(for: a).localizedStandardCompare(folderLabel(for: b))
+            if folderOrder != .orderedSame { return folderOrder == .orderedAscending }
+            return Photo.isOrderedBefore(a, b)
+        }
         switch (sortKey, ascending) {
         case (.captureTime, true): break
         case (.captureTime, false): result.reverse()
         case (.filename, let up):
             result.sort {
                 let order = $0.name.localizedStandardCompare($1.name)
-                return up ? order == .orderedAscending : order == .orderedDescending
+                if order != .orderedSame { return up ? order == .orderedAscending : order == .orderedDescending }
+                let pathOrder = $0.url.path.localizedStandardCompare($1.url.path)
+                return up ? pathOrder == .orderedAscending : pathOrder == .orderedDescending
             }
+        case (.folder, let up):
+            result.sort { up ? isBeforeByFolder($0, $1) : isBeforeByFolder($1, $0) }
+        case (.folderThenCaptureTime, let up):
+            result.sort { up ? isBeforeByFolderThenCaptureTime($0, $1) : isBeforeByFolderThenCaptureTime($1, $0) }
         }
         return result
     }
@@ -163,6 +216,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         case .onlyRejected: parts.append("only rejects")
         }
         if !trimmedSearch.isEmpty { parts.append("name contains “\(trimmedSearch)”") }
+        if !folders.isEmpty { parts.append(folders.count == 1 ? "1 folder" : "\(folders.count) folders") }
         return parts.isEmpty ? "no filter" : parts.joined(separator: ", ")
     }
 }

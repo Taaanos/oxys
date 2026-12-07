@@ -21,16 +21,17 @@ This feature adds multi-folder support across two clear layers:
 - Add unit tests and a seeded property test in `LibraryTests` (printing the failing seed) covering diff-token labeling, multi-folder sorting/filtering, and live decision sync.
 
 **Acceptance criteria**
-- [ ] Two `FolderModel` instances referencing the same `FolderSource` reflect rating, label, reject, and external XMP changes immediately without duplicate sidecar writers.
-- [ ] `FolderLabeler` produces unique diff-token labels for identical leaf folders (such as `2026/02026/a7c/photos/raw` and `2026/02026/zv1/photos/raw` -> `a7c`, `zv1`).
-- [ ] `PhotoFilter` filters by source folder and sorts by `Folder` and `Folder, then Capture Time`.
-- [ ] Burst grouping respects the per-folder vs across-folders setting when photos come from multiple directories.
-- [ ] `LibraryTests` passes unit and seeded property tests for `FolderLabeler`, `PhotoFilter`, and `FolderSource` sync.
+- [x] Two `FolderModel` instances referencing the same `FolderSource` reflect rating, label, reject, and external XMP changes immediately without duplicate sidecar writers.
+- [x] `FolderLabeler` produces unique diff-token labels for identical leaf folders (such as `2026/02026/a7c/photos/raw` and `2026/02026/zv1/photos/raw` -> `a7c`, `zv1`).
+- [x] `PhotoFilter` filters by source folder and sorts by `Folder` and `Folder, then Capture Time`.
+- [x] Burst grouping respects the per-folder vs across-folders setting when photos come from multiple directories.
+- [x] `LibraryTests` passes unit and seeded property tests for `FolderLabeler`, `PhotoFilter`, and `FolderSource` sync.
 
 **Decisions**
 - **Decided:** Keep `Photo.id` as its full file `URL` so identical filenames across cameras never collide.
 - **Decided:** Share one `FolderSource` per folder URL so original tabs and merged views can remain open simultaneously with zero sidecar conflicts.
 - **Decided:** Strip both shared prefix and shared suffix path segments in `FolderLabeler` to isolate distinguishing tokens.
+- **Decided:** Default `BurstScope` to `.acrossFolders` in merged views so photos across directories group as one shoot unless switched to `.perFolder`.
 
 ---
 
