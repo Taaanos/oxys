@@ -45,6 +45,7 @@
 - Follow the Apple macOS Human Interface Guidelines (HIG).
 - Use native macOS controls, window patterns, and menu conventions. Do not use iOS patterns.
 - Apply Liquid Glass restraint, ensure accessibility, and keep a neutral photo canvas.
+- Follow `ADR-016` when adding commands, menu items, or shortcuts.
 
 ## Architecture Decision Records (ADRs)
 - Read `docs/decisions.md` before architectural or cross-cutting changes. Open `docs/decisions/NNN-slug.md` only when full context is needed.

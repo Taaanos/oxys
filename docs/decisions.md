@@ -20,3 +20,4 @@ Read this index first; open an ADR file only when full context is needed.
 | [ADR-013](decisions/013-esc-key-layering.md) | First `Esc` exits field/popover/cheat sheet; next `Esc` goes to Grid | input | Accepted | G-13 | M-05, M-13 |
 | [ADR-014](decisions/014-design-phase-v1-gate.md) | `D-01`–`D-10` block `V-18`; spikes `D-11`–`D-12` move to v1.x if unfinished | release | Accepted | G-14 | D-01..D-12, V-18 |
 | [ADR-015](decisions/015-multi-directory-tabs-and-merged-views.md) | Multi-directory tabs, tear-out windows, shared live folder sources, merged views, and safe subfolder selector | architecture | Accepted | — | B-25..B-29, Library, App/Oxys |
+| [ADR-016](decisions/016-command-discoverability-and-menu-surfaces.md) | Five-part surface model for command discoverability without menu bloat | ux | Accepted | — | App/Oxys, Menus, Shortcuts, System Integration |
