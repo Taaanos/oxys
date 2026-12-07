@@ -7,7 +7,7 @@ Derived from [PRD](../../PRD.md) (Sep 30, 2026). "Oxys" is a working name taken 
 - Stories are listed in the suggested build order. Each one is a thin increment you can run and check before moving on.
 - IDs: `F-` foundation and spikes, `M-` MVP, `V-` v1.0, `P-` performance (Phase 2b, before the v1.0 gate), `D-` design (Phase 2c, Liquid Glass), `B-` / `L-` backlog (v1.x / Later).
 - Open questions are numbered per story, so we can refer to them as `M-08/Q1`. Every question has a *Proposed* default, so an unanswered question never blocks work: we build the default and revisit later. When one is settled, change *Proposed* to **Decided** where it stands.
-- Cross-story decisions live in [decisions.md](decisions.md); stories reference them by `G-n`.
+- Cross-cutting decisions live in [docs/decisions.md](../decisions.md) (`ADR-N`; legacy `G-1`..`G-14` map to `ADR-001`..`ADR-014`).
 - Status lives in the [Story index](#story-index): `todo`, `in progress`, `done`, `parked`.
 
 ### How we work through a story
@@ -150,7 +150,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 ## References
 
 - [Architecture and dependency map](architecture.md)
-- [Cross-cutting decisions and questions](decisions.md)
+- [Architecture Decision Records (ADRs)](../decisions.md)
 - [Phase 0: Foundations and spikes](phase-0.md)
 - [Phase 1: MVP](phase-1.md)
 - [Phase 2: v1.0](phase-2-v1.md)

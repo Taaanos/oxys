@@ -2,7 +2,7 @@
 
 **Context:** Oxys is a keyboard-first RAW culler for macOS.
 **Tech Stack:** Swift 6, arm64 only, macOS 27+, no sandbox.
-**References:** `PRD.md` holds product definitions. `docs/stories/STORIES.md` holds the workflow and index. `docs/stories/decisions.md` holds cross-story decisions. Read them only when needed (large files).
+**References:** `PRD.md` holds product definitions. `docs/stories/STORIES.md` holds the workflow and index. `docs/decisions.md` holds the ADR index. Read them only when needed (large files).
 
 - Never modify original photo files. Write photo metadata to XMP sidecars and use atomic temporary files when needed.
 
@@ -45,6 +45,12 @@
 - Follow the Apple macOS Human Interface Guidelines (HIG).
 - Use native macOS controls, window patterns, and menu conventions. Do not use iOS patterns.
 - Apply Liquid Glass restraint, ensure accessibility, and keep a neutral photo canvas.
+
+## Architecture Decision Records (ADRs)
+- Read `docs/decisions.md` before architectural or cross-cutting changes. Open `docs/decisions/NNN-slug.md` only when full context is needed.
+- Record every new architectural, boundary, or cross-cutting product decision in `docs/decisions/NNN-slug.md` (`ADR-N`).
+- Add one compact row to `docs/decisions.md` with ID, summary, area, status, and affected stories or packages.
+- Never renumber old ADRs. Mark superseded ADRs in place with `Superseded by ADR-M`.
 
 ## Git Workflow
 - Make one commit per ticket or logical change on `main`. Stage only changed files.

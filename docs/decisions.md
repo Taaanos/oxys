@@ -1,0 +1,21 @@
+# Oxys Architecture Decision Records (ADRs)
+
+One file per decision in `docs/decisions/NNN-slug.md`. Numbers increase in order and never change.
+Read this index first; open an ADR file only when full context is needed.
+
+| ID | Summary | Area | Status | Legacy | Affects |
+| --- | --- | --- | --- | --- | --- |
+| [ADR-001](decisions/001-product-name-and-bundle-id.md) | Product name `Oxys`, bundle ID `com.thanosam.Oxys` (never change again) | product | Accepted | G-1 | F-01, V-17 |
+| [ADR-002](decisions/002-license.md) | `GPL-3.0-or-later`; no GPL-only/AGPL/LGPL deps; CLA before outside PRs | licensing | Accepted | G-2 | F-03, V-04, V-17 |
+| [ADR-003](decisions/003-reference-mac.md) | Reference Mac is dev Apple M4, 24 GB, internal SSD | perf | Accepted | G-3 | F-02, M-04, M-26, P-01, P-11 |
+| [ADR-004](decisions/004-non-recursive-folder-scan.md) | Non-recursive folder scan in MVP; show hint when subfolders hold photos | library | Accepted | G-4 | M-01 |
+| [ADR-005](decisions/005-multi-selection-cull-scope.md) | Cull keys apply to all selected in Grid, active photo in Loupe/Compare | culling | Accepted | G-5 | M-06, M-09, M-19 |
+| [ADR-006](decisions/006-filtered-view-stability.md) | Filtered photo stays visible after cull until user moves away | culling | Accepted | G-6 | M-06, M-20 |
+| [ADR-007](decisions/007-disk-cache-location.md) | Disk cache lives at `~/Library/Caches/<bundle id>/` | storage | Accepted | G-7 | M-04 |
+| [ADR-008](decisions/008-embedded-metadata-fallback.md) | Read embedded ratings as fallback for DNG/JPEG/TIFF; never write originals | sidecar | Accepted | G-8 | F-04, M-07, V-16 |
+| [ADR-009](decisions/009-atomic-sidecar-temp-files.md) | Hidden temp file allowed in photo folder during atomic write; clean on open | sidecar | Accepted | G-9 | M-08 |
+| [ADR-010](decisions/010-lightroom-interop-testing.md) | Manual GUI checklist for Lightroom Classic interop in M-25; RT/ART in F-04 | testing | Accepted | G-10 | F-04, M-25 |
+| [ADR-011](decisions/011-perf-targets-internal-ssd.md) | Performance targets apply on internal SSD only; request tokens guard slow media | perf | Accepted | G-11 | M-26, P-01 |
+| [ADR-012](decisions/012-key-auto-repeat.md) | Ignore auto-repeat on cull keys and overlay toggles; repeat nav/zoom/pan | input | Accepted | G-12 | F-05, M-06 |
+| [ADR-013](decisions/013-esc-key-layering.md) | First `Esc` exits field/popover/cheat sheet; next `Esc` goes to Grid | input | Accepted | G-13 | M-05, M-13 |
+| [ADR-014](decisions/014-design-phase-v1-gate.md) | `D-01`–`D-10` block `V-18`; spikes `D-11`–`D-12` move to v1.x if unfinished | release | Accepted | G-14 | D-01..D-12, V-18 |
