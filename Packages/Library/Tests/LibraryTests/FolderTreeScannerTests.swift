@@ -127,6 +127,28 @@ private struct TreeSeededRNG {
             _ = try await cancelledTask.value
         }
     }
+
+    @Test func scansMultipleRootsWithDirectAndNestedMedia() async throws {
+        let root = try TempFolder(); defer { root.remove() }
+        try root.add("DCIM/100MSDCF/DSC01327.ARW")
+        try root.add("PRIVATE/M4ROOT/CLIP/C0091.MP4")
+        try root.add("PRIVATE/M4ROOT/THMBNL/C0091T01.JPG")
+        try root.add("AVF_INFO/AVIN0001.BNP")
+
+        let dcim = root.url.appendingPathComponent("DCIM")
+        let priv = root.url.appendingPathComponent("PRIVATE")
+        let avf = root.url.appendingPathComponent("AVF_INFO")
+        let result = try await FolderTreeScanner.scan(roots: [dcim, priv, avf])
+
+        #expect(result.children.map(\.name) == ["DCIM", "PRIVATE"])
+        #expect(result.totalRawCount == 1)
+        #expect(result.totalNonRawCount == 1)
+        #expect(result.totalVideoCount == 1)
+
+        let state = FolderTreeSelectorState()
+        let selected = state.selectedFolders(in: result.children)
+        #expect(selected.map(\.lastPathComponent) == ["100MSDCF", "CLIP", "THMBNL"])
+    }
 }
 
 @Suite struct FolderTreeSelectorStateTests {
@@ -316,7 +338,7 @@ private struct TreeSeededRNG {
 
         let model = FolderModel()
         var triggeredURLs: [URL] = []
-        model.onEmptyWithSubfolders = { triggeredURLs.append($0) }
+        model.onEmptyWithSubfolders = { triggeredURLs.append(contentsOf: $0) }
 
         model.open(root.url)
         for _ in 0..<500 where model.content == .opening(root.url) {
@@ -325,5 +347,25 @@ private struct TreeSeededRNG {
 
         #expect(model.content == .empty(hasSubfolderPhotos: true))
         #expect(triggeredURLs == [root.url])
+    }
+
+    @Test func notifiesWithAllFoldersWhenMultipleEmptyFoldersHaveSubfolders() async throws {
+        let root = try TempFolder(); defer { root.remove() }
+        try root.add("DCIM/100MSDCF/DSC00001.ARW")
+        try root.add("PRIVATE/M4ROOT/CLIP/C0001.MP4")
+
+        let dcim = root.url.appendingPathComponent("DCIM")
+        let priv = root.url.appendingPathComponent("PRIVATE")
+        let model = FolderModel()
+        var triggered: [[URL]] = []
+        model.onEmptyWithSubfolders = { triggered.append($0) }
+
+        model.open([dcim, priv])
+        for _ in 0..<500 where model.content == .opening(dcim) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(model.content == .empty(hasSubfolderPhotos: true))
+        #expect(triggered == [[dcim, priv]])
     }
 }

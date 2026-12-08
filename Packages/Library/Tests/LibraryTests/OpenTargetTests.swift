@@ -79,6 +79,18 @@ private struct OpenTargetSplitMix64 {
         ], classify: classify)
         #expect(mixedFolderFirst == OpenTarget(folder: URL(fileURLWithPath: "/Shoot/Day1"), focusedNames: []))
 
+        // Multiple folders preserve order and deduplicate; mixed folder + photo picks all folders.
+        let multiFolder = OpenTarget.resolve([
+            URL(fileURLWithPath: "/Shoot/IMG_0001.ARW"),
+            URL(fileURLWithPath: "/Shoot/Day1"),
+            URL(fileURLWithPath: "/Shoot/Day2"),
+            URL(fileURLWithPath: "/Shoot/Day1"),
+        ], classify: classify)
+        #expect(multiFolder == OpenTarget(folders: [
+            URL(fileURLWithPath: "/Shoot/Day1"),
+            URL(fileURLWithPath: "/Shoot/Day2"),
+        ]))
+
         let onlyInvalid = OpenTarget.resolve([
             URL(fileURLWithPath: "/Shoot/App.app"),
             URL(fileURLWithPath: "/Shoot/._IMG_0001.ARW"),

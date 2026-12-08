@@ -31,8 +31,8 @@ public enum FolderOpenChoice: String, Sendable, CaseIterable, Equatable {
         case .openInNewTab, .openInNewWindow, .replaceCurrentTab:
             return true
         case .addToCurrentView:
-            let targetCanonical = FolderSourceRegistry.canonicalURL(for: target.folder)
-            return !currentFolders.contains { FolderSourceRegistry.canonicalURL(for: $0) == targetCanonical }
+            let openCanonicals = Set(currentFolders.map(FolderSourceRegistry.canonicalURL(for:)))
+            return target.folders.contains { !openCanonicals.contains(FolderSourceRegistry.canonicalURL(for: $0)) }
         }
     }
 
@@ -40,6 +40,7 @@ public enum FolderOpenChoice: String, Sendable, CaseIterable, Equatable {
     public static func shouldPrompt(target: OpenTarget, currentFolders: [URL], hasOpenContent: Bool) -> Bool {
         guard hasOpenContent, !currentFolders.isEmpty else { return false }
         if target.isPhotoLaunch,
+           target.folders.count == 1,
            currentFolders.count == 1,
            FolderSourceRegistry.canonicalURL(for: currentFolders[0]) == FolderSourceRegistry.canonicalURL(for: target.folder) {
             return false

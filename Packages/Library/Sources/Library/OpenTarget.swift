@@ -1,10 +1,11 @@
 import Foundation
 
-/// Resolves a list of dropped or Finder-opened URLs into a folder target and optional photo filenames to focus/select.
+/// Resolves a list of dropped or Finder-opened URLs into folder targets and optional photo filenames to focus/select.
 public struct OpenTarget: Sendable, Equatable {
-    public let folder: URL
+    public let folders: [URL]
     public let focusedNames: [String]
 
+    public var folder: URL { folders[0] }
     public var isPhotoLaunch: Bool { !focusedNames.isEmpty }
 
     public enum EntryKind: Sendable, Equatable {
@@ -14,7 +15,13 @@ public struct OpenTarget: Sendable, Equatable {
     }
 
     public init(folder: URL, focusedNames: [String] = []) {
-        self.folder = folder
+        self.folders = [folder]
+        self.focusedNames = focusedNames
+    }
+
+    public init?(folders: [URL], focusedNames: [String] = []) {
+        guard !folders.isEmpty else { return nil }
+        self.folders = folders
         self.focusedNames = focusedNames
     }
 
@@ -31,37 +38,46 @@ public struct OpenTarget: Sendable, Equatable {
         return .other
     }
 
-    /// Resolves incoming URLs to either a folder open or a parent-folder open focused on supported non-hidden photos.
+    /// Resolves incoming URLs to folder targets (when any folder is present) or a parent-folder open focused on supported non-hidden photos.
     public static func resolve(_ urls: [URL], classify: (URL) -> EntryKind = defaultClassify) -> OpenTarget? {
-        for (index, url) in urls.enumerated() where url.isFileURL {
-            switch classify(url) {
-            case .folder:
-                return OpenTarget(folder: url.standardizedFileURL, focusedNames: [])
-            case .regularFile:
-                let name = url.lastPathComponent
-                guard !name.hasPrefix("."),
-                      PhotoFormat(pathExtension: url.pathExtension) != nil else { continue }
-                let parent = url.deletingLastPathComponent().standardizedFileURL
-                let canonicalParent = url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL
-                var names: [String] = []
-                var seen = Set<String>()
-                for candidate in urls[index...] where candidate.isFileURL {
-                    guard classify(candidate) == .regularFile else { continue }
-                    let candidateName = candidate.lastPathComponent
-                    guard !candidateName.hasPrefix("."),
-                          PhotoFormat(pathExtension: candidate.pathExtension) != nil,
-                          candidate.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL == canonicalParent else {
-                        continue
-                    }
-                    let lowered = candidateName.lowercased()
-                    if seen.insert(lowered).inserted {
-                        names.append(candidateName)
-                    }
+        var folderURLs: [URL] = []
+        var seenFolders = Set<URL>()
+        for url in urls where url.isFileURL {
+            if classify(url) == .folder {
+                let standardized = url.standardizedFileURL
+                let canonical = FolderSourceRegistry.canonicalURL(for: standardized)
+                if seenFolders.insert(canonical).inserted {
+                    folderURLs.append(standardized)
                 }
-                return OpenTarget(folder: parent, focusedNames: names)
-            case .other:
-                continue
             }
+        }
+        if !folderURLs.isEmpty {
+            return OpenTarget(folders: folderURLs, focusedNames: [])
+        }
+
+        for (index, url) in urls.enumerated() where url.isFileURL {
+            guard classify(url) == .regularFile else { continue }
+            let name = url.lastPathComponent
+            guard !name.hasPrefix("."),
+                  PhotoFormat(pathExtension: url.pathExtension) != nil else { continue }
+            let parent = url.deletingLastPathComponent().standardizedFileURL
+            let canonicalParent = url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL
+            var names: [String] = []
+            var seen = Set<String>()
+            for candidate in urls[index...] where candidate.isFileURL {
+                guard classify(candidate) == .regularFile else { continue }
+                let candidateName = candidate.lastPathComponent
+                guard !candidateName.hasPrefix("."),
+                      PhotoFormat(pathExtension: candidate.pathExtension) != nil,
+                      candidate.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL == canonicalParent else {
+                    continue
+                }
+                let lowered = candidateName.lowercased()
+                if seen.insert(lowered).inserted {
+                    names.append(candidateName)
+                }
+            }
+            return OpenTarget(folder: parent, focusedNames: names)
         }
         return nil
     }

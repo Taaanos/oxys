@@ -30,8 +30,8 @@ struct FolderView: View {
             case .empty(let hasSubfolderPhotos):
                 EmptyStateView(kind: .empty(hasSubfolderPhotos: hasSubfolderPhotos),
                                openFolder: { model.commands.perform("file.open") },
-                               chooseSubfolders: folder.folder.map { url in
-                                   { model.presentSubfolderSelector(for: url, mode: .replaceOrTabs) }
+                               chooseSubfolders: folder.folders.isEmpty ? nil : {
+                                   model.presentSubfolderSelector(for: folder.folders, mode: .replaceOrTabs)
                                })
             case .failed(let reason):
                 EmptyStateView(kind: .failed(reason: reason),

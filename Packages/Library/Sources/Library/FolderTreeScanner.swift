@@ -103,9 +103,14 @@ public enum FolderTreeScanner {
 
     /// Scans `root` off the main thread and returns only photo-bearing subtrees.
     public static func scan(root: URL, maxDepth: Int = defaultMaxDepth) async throws -> FolderTreeScanResult {
+        try await scan(roots: [root], maxDepth: maxDepth)
+    }
+
+    /// Scans one or more `roots` off the main thread and returns only photo-bearing subtrees.
+    public static func scan(roots: [URL], maxDepth: Int = defaultMaxDepth) async throws -> FolderTreeScanResult {
         try Task.checkCancellation()
         let worker = Task.detached(priority: .userInitiated) {
-            try scanSync(root: root, maxDepth: maxDepth)
+            try scanSync(roots: roots, maxDepth: maxDepth)
         }
         return try await withTaskCancellationHandler {
             try await worker.value
@@ -144,6 +149,80 @@ public enum FolderTreeScanner {
     }
 
     // MARK: - Private synchronous implementation
+
+    private static func scanSync(roots: [URL], maxDepth: Int) throws -> FolderTreeScanResult {
+        guard let first = roots.first else {
+            return FolderTreeScanResult(
+                rootURL: URL(fileURLWithPath: "/"),
+                children: [],
+                totalRawCount: 0,
+                totalNonRawCount: 0,
+                totalVideoCount: 0,
+                scannedDirectoryCount: 0
+            )
+        }
+        if roots.count == 1 {
+            return try scanSync(root: first, maxDepth: maxDepth)
+        }
+
+        let token = Perf.begin(.folderScan)
+        defer { Perf.end(token) }
+
+        var uniqueRoots: [URL] = []
+        var visited: Set<URL> = []
+        for root in roots {
+            let canonical = FolderSourceRegistry.canonicalURL(for: root)
+            if visited.insert(canonical).inserted {
+                uniqueRoots.append(root)
+            }
+        }
+
+        var scannedDirectoryCount = 0
+        var rootNodes: [FolderTreeNode] = []
+        var totalRaw = 0
+        var totalNonRaw = 0
+        var totalVideo = 0
+
+        for root in uniqueRoots {
+            let sub = try scanDirectory(
+                root,
+                depth: 0,
+                maxDepth: maxDepth,
+                visited: &visited,
+                scannedDirectoryCount: &scannedDirectoryCount
+            )
+            let nodeRaw = sub.directRaw + sub.children.reduce(0) { $0 + $1.totalRawCount }
+            let nodeNonRaw = sub.directNonRaw + sub.children.reduce(0) { $0 + $1.totalNonRawCount }
+            let nodeVideo = sub.directVideo + sub.children.reduce(0) { $0 + $1.totalVideoCount }
+            guard nodeRaw + nodeNonRaw + nodeVideo > 0 else { continue }
+
+            totalRaw += nodeRaw
+            totalNonRaw += nodeNonRaw
+            totalVideo += nodeVideo
+            rootNodes.append(
+                FolderTreeNode(
+                    url: root,
+                    name: root.lastPathComponent,
+                    directRawCount: sub.directRaw,
+                    directNonRawCount: sub.directNonRaw,
+                    directVideoCount: sub.directVideo,
+                    totalRawCount: nodeRaw,
+                    totalNonRawCount: nodeNonRaw,
+                    totalVideoCount: nodeVideo,
+                    children: sub.children
+                )
+            )
+        }
+
+        return FolderTreeScanResult(
+            rootURL: uniqueRoots[0],
+            children: rootNodes,
+            totalRawCount: totalRaw,
+            totalNonRawCount: totalNonRaw,
+            totalVideoCount: totalVideo,
+            scannedDirectoryCount: scannedDirectoryCount
+        )
+    }
 
     private static func scanSync(root: URL, maxDepth: Int) throws -> FolderTreeScanResult {
         let token = Perf.begin(.folderScan)

@@ -27,7 +27,8 @@ final class SessionModel: Identifiable {
             case addToCurrentView
         }
         let id = UUID()
-        let rootURL: URL
+        let rootURLs: [URL]
+        var rootURL: URL { rootURLs[0] }
         let mode: Mode
     }
 
@@ -170,8 +171,8 @@ final class SessionModel: Identifiable {
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
         folder.stackRule = BurstSettings.configuredRule
         folder.burstExpansion = BurstExpansionState(defaultMode: BurstSettings.defaultExpansionMode)
-        folder.onEmptyWithSubfolders = { [weak self] url in
-            self?.presentSubfolderSelector(for: url, mode: .replaceOrTabs)
+        folder.onEmptyWithSubfolders = { [weak self] urls in
+            self?.presentSubfolderSelector(for: urls, mode: .replaceOrTabs)
         }
         grid.showFolderHeaders = showFolderHeaders
 
@@ -411,12 +412,15 @@ final class SessionModel: Identifiable {
                 return
             }
             openFolder(target.folder, forcedMode: .grid, focusing: target.focusedNames)
-        } else {
+        } else if target.folders.count == 1 {
             openFolder(target.folder, forcedMode: nil, focusing: [])
+        } else {
+            openFolders(target.folders)
         }
     }
 
     private func openFolder(_ url: URL, forcedMode: ViewMode?, focusing focusedNames: [String]) {
+        addFolderTask?.cancel()
         store.clearPendingRestorePrompt()
         subfolderSelector = nil
         saveSession()
@@ -429,33 +433,66 @@ final class SessionModel: Identifiable {
         store.noteRecent(url)
     }
 
+    private func openFolders(_ urls: [URL]) {
+        store.clearPendingRestorePrompt()
+        subfolderSelector = nil
+        addFolderTask?.cancel()
+        addFolderTask = Task { @MainActor [weak self] in
+            let needsSelector = await Task.detached(priority: .userInitiated) {
+                urls.contains { url in
+                    !FolderTreeScanner.hasDirectPhotos(in: url)
+                        && FolderTreeScanner.hasPhotoBearingSubfolder(in: url)
+                }
+            }.value
+            guard let self, !Task.isCancelled, !self.isClosed else { return }
+            if needsSelector {
+                self.presentSubfolderSelector(for: urls, mode: .replaceOrTabs)
+            } else {
+                self.openMerged(urls)
+            }
+        }
+    }
+
     func chooseFolder() {
         guard let url = store.chooseFolderURL() else { return }
         open(url)
     }
 
     func addFolder(_ url: URL) {
+        addFolders([url])
+    }
+
+    func addFolders(_ urls: [URL]) {
+        let openCanonicals = Set(folder.folders.map(FolderSourceRegistry.canonicalURL(for:)))
+        let newURLs = urls.filter { !openCanonicals.contains(FolderSourceRegistry.canonicalURL(for: $0)) }
+        guard !newURLs.isEmpty else { return }
+
         store.clearPendingRestorePrompt()
         addFolderTask?.cancel()
         addFolderTask = Task { @MainActor [weak self] in
-            let (hasDirect, hasSubfolders) = await Task.detached(priority: .userInitiated) {
-                (FolderTreeScanner.hasDirectPhotos(in: url),
-                 FolderTreeScanner.hasPhotoBearingSubfolder(in: url))
+            let needsSelector = await Task.detached(priority: .userInitiated) {
+                newURLs.contains { url in
+                    !FolderTreeScanner.hasDirectPhotos(in: url)
+                        && FolderTreeScanner.hasPhotoBearingSubfolder(in: url)
+                }
             }.value
             guard let self, !Task.isCancelled, !self.isClosed else { return }
-            if !hasDirect && hasSubfolders {
-                self.presentSubfolderSelector(for: url, mode: .addToCurrentView)
+            if needsSelector {
+                self.presentSubfolderSelector(for: newURLs, mode: .addToCurrentView)
             } else {
                 self.saveSession()
                 self.grid.noteOpening()
-                self.folder.open(self.folder.folders + [url])
+                self.folder.open(self.folder.folders + newURLs)
                 self.store.saveWorkspaceSession()
-                self.store.noteRecent(url)
+                for url in newURLs {
+                    self.store.noteRecent(url)
+                }
             }
         }
     }
 
     func openMerged(_ urls: [URL]) {
+        addFolderTask?.cancel()
         store.clearPendingRestorePrompt()
         subfolderSelector = nil
         saveSession()
@@ -599,8 +636,13 @@ final class SessionModel: Identifiable {
     }
 
     func presentSubfolderSelector(for url: URL, mode: SubfolderSelectorRequest.Mode) {
+        presentSubfolderSelector(for: [url], mode: mode)
+    }
+
+    func presentSubfolderSelector(for urls: [URL], mode: SubfolderSelectorRequest.Mode) {
+        guard !urls.isEmpty else { return }
         modalOverlay = .none
-        subfolderSelector = SubfolderSelectorRequest(rootURL: url, mode: mode)
+        subfolderSelector = SubfolderSelectorRequest(rootURLs: urls, mode: mode)
     }
 
     func dismissSubfolderSelector() {
@@ -648,7 +690,7 @@ final class SessionModel: Identifiable {
         case .openInNewWindow:
             store.openInNewWindow(target)
         case .addToCurrentView:
-            addFolder(target.folder)
+            addFolders(target.folders)
         case .replaceCurrentTab:
             open(target)
         }

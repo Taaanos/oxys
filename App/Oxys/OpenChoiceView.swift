@@ -17,11 +17,17 @@ struct OpenChoiceView: View {
                     .onTapGesture { model.closeOpenChoice() }
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(target.folder.lastPathComponent)
+                    let title = target.folders.count == 1
+                        ? target.folder.lastPathComponent
+                        : "\(target.folders.count) Folders"
+                    let subtitle = target.folders.count == 1
+                        ? target.folder.path
+                        : target.folders.map(\.lastPathComponent).joined(separator: ", ")
+                    Text(title)
                         .font(.headline)
                         .lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
-                    Text(target.folder.path)
+                    Text(subtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

@@ -37,7 +37,7 @@ struct SubfolderSelectorSheet: View {
         .task(id: request.id) {
             phase = .scanning
             do {
-                let result = try await FolderTreeScanner.scan(root: request.rootURL)
+                let result = try await FolderTreeScanner.scan(roots: request.rootURLs)
                 guard !Task.isCancelled else { return }
                 phase = .loaded(result)
             } catch is CancellationError {
@@ -52,10 +52,16 @@ struct SubfolderSelectorSheet: View {
     private func header(filteredNodes: [FolderTreeNode]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Select Subfolders in \(request.rootURL.lastPathComponent)")
+                let heading = request.rootURLs.count == 1
+                    ? "Select Subfolders in \(request.rootURL.lastPathComponent)"
+                    : "Select Subfolders in \(request.rootURLs.count) Folders"
+                let subheading = request.rootURLs.count == 1
+                    ? request.rootURL.path
+                    : request.rootURLs.map(\.lastPathComponent).joined(separator: ", ")
+                Text(heading)
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                Text(request.rootURL.path)
+                Text(subheading)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

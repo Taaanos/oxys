@@ -174,7 +174,7 @@ public final class FolderModel {
         for source in sources { source.retryAndFlush() }
     }
 
-    @ObservationIgnored public var onEmptyWithSubfolders: ((URL) -> Void)?
+    @ObservationIgnored public var onEmptyWithSubfolders: (([URL]) -> Void)?
     @ObservationIgnored private var injectedWriter: SidecarWriteQueue?
     @ObservationIgnored private var observerTokens: [(source: FolderSource, id: UUID)] = []
     @ObservationIgnored private var sourcesByFolder: [URL: FolderSource] = [:]
@@ -455,9 +455,8 @@ public final class FolderModel {
         content = nextContent
         if previousContent != nextContent,
            nextContent == .empty(hasSubfolderPhotos: true),
-           sources.count == 1,
-           let url = sources.first?.url {
-            onEmptyWithSubfolders?(url)
+           !sources.isEmpty {
+            onEmptyWithSubfolders?(sources.map(\.url))
         }
     }
 

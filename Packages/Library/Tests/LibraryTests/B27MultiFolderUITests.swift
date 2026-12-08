@@ -147,6 +147,10 @@ private struct B27SeededRNG {
         #expect(FolderOpenChoice.openInNewTab.isEnabled(for: targetAFolder, currentFolders: [dirA]))
         #expect(FolderOpenChoice.openInNewWindow.isEnabled(for: targetAFolder, currentFolders: [dirA]))
         #expect(FolderOpenChoice.replaceCurrentTab.isEnabled(for: targetAFolder, currentFolders: [dirA]))
+
+        let targetAB = OpenTarget(folders: [dirA, dirB])!
+        #expect(FolderOpenChoice.addToCurrentView.isEnabled(for: targetAB, currentFolders: [dirA]))
+        #expect(!FolderOpenChoice.addToCurrentView.isEnabled(for: targetAB, currentFolders: [dirA, dirB]))
     }
 }
 
