@@ -111,6 +111,7 @@ final class AppStore {
     let folderRegistry = FolderSourceRegistry()
     let imageCache = SharedImageCache()
     let keymapStore = KeymapStore()
+    let commandSearch = CommandSearchEngine(embedding: SystemWordEmbedding())
     let keysModel: KeysModel
     let editors = EditorStore()
     let fallbackCommands: CommandCenter
@@ -146,7 +147,7 @@ final class AppStore {
         let center = CommandCenter(folder: nil, keymap: keymapStore.resolved)
         center.mainWindowOpen = false
         fallbackCommands = center
-        keysModel = KeysModel(store: keymapStore, center: center)
+        keysModel = KeysModel(store: keymapStore, center: center, searchEngine: commandSearch)
 
         keymapStore.onChange = { [weak self] resolved in
             guard let self else { return }

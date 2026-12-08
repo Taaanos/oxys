@@ -198,15 +198,15 @@ Most items are not broken into stories yet. The JXL items below include their de
 - Add unit tests covering ranking order, multi-word AND queries, curated aliases, threshold filtering, and embedding fallback with a deterministic test double.
 
 **Acceptance criteria**
-- [ ] Searching `stack` or `burst` finds group-related commands in both the Command Bar and Keys settings.
-- [ ] Searching general English synonyms not listed in aliases (for example, `discard` for reject) returns relevant commands when above the similarity threshold.
-- [ ] Exact title, category, and key-binding matches rank ahead of alias and embedding matches.
-- [ ] Multi-word queries (for example, `hide rejected` or `group burst`) require every word to match.
-- [ ] Unrelated or nonsense queries return no results instead of low-confidence embedding matches.
-- [ ] Result rows keep the existing visual layout with no extra match badges or extra section headers.
-- [ ] Search works offline and degrades cleanly if the system embedding asset is unavailable.
-- [ ] `Packages/Commands` unit tests verify ranking, AND matching, alias lookup, and threshold behavior without loading the live system embedding.
+- [x] Searching `stack` or `burst` finds group-related commands in both the Command Bar and Keys settings.
+- [x] Searching general English synonyms not listed in aliases (for example, `discard` for reject) returns relevant commands when above the similarity threshold.
+- [x] Exact title, category, and key-binding matches rank ahead of alias and embedding matches.
+- [x] Multi-word queries (for example, `hide rejected` or `group burst`) require every word to match.
+- [x] Unrelated or nonsense queries return no results instead of low-confidence embedding matches.
+- [x] Result rows keep the existing visual layout with no extra match badges or extra section headers.
+- [x] Search works offline and degrades cleanly if the system embedding asset is unavailable.
+- [x] `Packages/Commands` unit tests verify ranking, AND matching, alias lookup, and threshold behavior without loading the live system embedding.
 
 **Open questions**
-1. What cosine distance threshold best balances recall and noise for `NLEmbedding.wordEmbedding(for: .english)`? **Proposed:** calibrate on the full `CommandTable` during implementation (starting around `0.65` cosine distance) and record the chosen value in tests.
-2. Should `NLEmbedding` run per word token or on whole command phrases (`sentenceEmbedding`)? **Proposed:** use word embeddings per token so single-word queries (`discard`, `pile`) match individual command words cleanly and stay fast.
+1. What cosine distance threshold best balances recall and noise for `NLEmbedding.wordEmbedding(for: .english)`? **Decided:** `0.56` on unit-normalized cosine distance (`1 - cosSimilarity`), recorded in `CosineDistanceThreshold.standard` and calibrated on `CommandTable.standard`.
+2. Should `NLEmbedding` run per word token or on whole command phrases (`sentenceEmbedding`)? **Decided:** use per-token word embeddings (`NLEmbedding.wordEmbedding(for: .english)`) with cached unit vectors and lexical-miss fallback.

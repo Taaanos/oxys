@@ -37,6 +37,7 @@ final class KeysModel {
 
     let store: KeymapStore
     let center: CommandCenter
+    let searchEngine: CommandSearchEngine
     private(set) var interaction: Interaction = .idle
     /// What the search field holds; the list shows the commands that match every word.
     var search = ""
@@ -56,9 +57,10 @@ final class KeysModel {
         }
     }
 
-    init(store: KeymapStore, center: CommandCenter) {
+    init(store: KeymapStore, center: CommandCenter, searchEngine: CommandSearchEngine = CommandSearchEngine()) {
         self.store = store
         self.center = center
+        self.searchEngine = searchEngine
     }
 
     func startRecording(_ target: Target) {
@@ -192,10 +194,23 @@ struct KeysPane: View {
                 fileMenu
             }
             banner(store)
-            let groups = visibleGroups
-            if groups.isEmpty {
-                ContentUnavailableView.search(text: keys.search)
+            let isSearching = !keys.search.trimmingCharacters(in: .whitespaces).isEmpty
+            if isSearching {
+                let results = searchResults
+                if results.isEmpty {
+                    ContentUnavailableView.search(text: keys.search)
+                } else {
+                    List {
+                        ForEach(results) { command in
+                            KeyRow(command: command, keys: keys)
+                        }
+                    }
+                    .listStyle(.inset)
+                    // With a file Oxys cannot read, nothing here writes: Start Over comes first.
+                    .disabled(store.isBlocked)
+                }
             } else {
+                let groups = allGroups
                 List {
                     ForEach(groups, id: \.group) { section in
                         Section {
@@ -331,19 +346,21 @@ struct KeysPane: View {
         }
     }
 
-    private var visibleGroups: [(group: CheatGroup, commands: [Command])] {
-        let center = keys.center
-        let words = keys.search.split(separator: " ").map(String.init)
-        func matches(_ command: Command) -> Bool {
-            if words.isEmpty { return true }
-            let haystack = [command.title, KeysModel.modesText(command.modes), center.keyText(command.id)]
-                + keys.store.editor.shortcuts(for: command.id).map { KeyLabels.label(for: $0) }
-            return words.allSatisfy { word in haystack.contains { $0.localizedCaseInsensitiveContains(word) } }
-        }
-        return CheatGroup.allCases.compactMap { group in
-            let commands = center.table.commands.filter { $0.cheatGroup == group && matches($0) }
+    private var allGroups: [(group: CheatGroup, commands: [Command])] {
+        CheatGroup.allCases.compactMap { group in
+            let commands = keys.center.table.commands.filter { $0.cheatGroup == group }
             return commands.isEmpty ? nil : (group, commands)
         }
+    }
+
+    private var searchResults: [Command] {
+        CheatSheet.search(
+            commands: keys.center.table.commands,
+            shortcuts: { keys.store.editor.shortcuts(for: $0) },
+            modesText: KeysModel.modesText,
+            query: keys.search,
+            using: keys.searchEngine
+        )
     }
 
     private func importMessage(_ request: ImportRequest, current: Int) -> String {

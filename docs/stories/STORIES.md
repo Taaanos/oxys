@@ -39,7 +39,6 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | F-04 | Spike: XMP interoperability | none | done |
 | F-05 | Spike: keyboard routing | F-01 | done |
 | F-06 | Spike: honest RAW decode | F-01 | done |
-
 | **Phase 1** | **MVP** | | |
 | M-01 | Open a folder | F-01 | done |
 | M-02 | Embedded preview reader | F-03, M-01 | done |
@@ -67,7 +66,6 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | M-24 | Keyboard-only and accessibility pass | all MVP UI | built |
 | M-25 | MVP gate: interoperability and data safety | M-07 to M-11 | in progress |
 | M-26 | MVP gate: performance | all MVP | done |
-
 | **Phase 2** | **v1.0** | | |
 | V-01 | Maker notes: lens and AF point | M-16, F-03 | built |
 | V-02 | Develop the RAW on demand | F-06, M-04, M-14 | done |
@@ -93,7 +91,6 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | V-23 | Clear the thumbnail cache | M-22, P-02 | done |
 | V-24 | Focus mode | M-13, M-18, V-20 | built |
 | V-18 | v1.0 gate | all v1.0, P-11 | todo |
-
 | **Phase 2b** | **Performance** (build before V-18) | | |
 | P-01 | Performance gate tool and a real shoot | M-26 | done |
 | P-02 | Decode once, into GPU memory | P-01 | done |
@@ -106,7 +103,6 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | P-09 | Zero idle CPU in Loupe | P-01 | done |
 | P-10 | RAW develop and extraction on real files | P-01 | done |
 | P-11 | Performance gate | P-02 to P-10 | done |
-
 | **Phase 2c** | **Design (Liquid Glass)** (see G-14) | | |
 | D-01 | Contrast probe for labels on the photo | M-18, V-05, P-01 | done |
 | D-02 | Glass for the badges on the photo | D-01 | in progress |
@@ -121,7 +117,6 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | D-11 | Spike: the info strip as a floating glass bar | D-01, D-02 | done |
 | D-12 | Spike: a glass HUD for commands with no visible result | D-02 | built |
 | D-13 | Glass lens and capsule marks in Grid | V-20, M-12, M-19 | done |
-
 | **Phase 2d** | **Usage fixes & polish** | | |
 | V-25 | Reset filters when opening a new folder (I6) | M-20, V-15 | done |
 | V-26 | Standard text editing and defocus in filter search (I7) | M-20, M-05 | built |
@@ -138,23 +133,19 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | V-37 | HIG Settings tabs, grouped forms, and native default-editor picker | M-22, V-06, V-07, V-12 | done |
 | V-38 | HIG inline search fields, transient clipping popover, and glass Select-By overlay | M-19, M-20, M-22, D-03, V-07 | done |
 | V-39 | Export file size estimation and max-file-size cap (JPEG/HEIC) | V-21, V-30 | done |
-
 | **Phase 3** | **Backlog: JPEG XL** | | |
 | B-21 | Spike: native JXL decode, metadata, and encode capabilities | M-02, V-21 | done |
 | B-22 | Basic JXL viewing | B-21, M-01, M-02 | todo |
 | B-23 | Complete JXL photo workflow | B-22, M-04, M-16, M-17, V-01, V-07 | todo |
 | B-24 | Export RAWs as JXL | B-21, B-23, V-21, V-22, V-30, V-39 | parked |
-
 | **Phase 3** | **Multi-directory, tabs, and merged views** | | |
 | B-25 | Core multi-folder model, shared live source, and diff-token labels | M-01, M-08, M-10, M-20 | done |
 | B-26 | Multi-window architecture, native macOS tabs, and memory management | B-25, M-05, M-13, P-04 | done |
 | B-27 | Merge, separate, and merged-view UI | B-26, M-12, M-18, M-20 | done |
 | B-28 | Safe nested-directory selector | B-26, B-27 | done |
 | B-29 | Merged-view export options and multi-session restore prompt | B-27, V-15, V-21 | done |
-
 | **Phase 3** | **Command & shortcut search** | | |
-| B-30 | Hybrid intent search for commands and shortcuts | V-14, V-31 | todo |
-
+| B-30 | Hybrid intent search for commands and shortcuts | V-14, V-31 | done |
 | **Phase 3** | **Video culling and mixed-media timeline** | | |
 | B-31 | Spike + core media model, video indexing, and capture-time normalization | B-25, M-07, M-08, M-20 | todo |
 | B-32 | Grid video thumbnails, duration badge, and timeline media filter | B-31, M-12, M-20, D-06 | todo |

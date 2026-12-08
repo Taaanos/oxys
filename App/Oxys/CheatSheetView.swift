@@ -17,7 +17,9 @@ struct CheatSheetView: View {
         let center = model.commands
         let sections = model.cheatSections
         let isSearching = !model.cheatSearch.trimmingCharacters(in: .whitespaces).isEmpty
-        let searchResults = isSearching ? CheatSheet.search(sections: sections, query: model.cheatSearch) : []
+        let searchResults = isSearching
+            ? CheatSheet.search(sections: sections, query: model.cheatSearch, using: model.store.commandSearch)
+            : []
 
         GlassEffectContainer {
             ZStack(alignment: .top) {
@@ -50,7 +52,7 @@ struct CheatSheetView: View {
         }
         .onChange(of: model.cheatSearch) {
             let entries = isSearching
-                ? CheatSheet.search(sections: model.cheatSections, query: model.cheatSearch)
+                ? CheatSheet.search(sections: model.cheatSections, query: model.cheatSearch, using: model.store.commandSearch)
                 : model.cheatSections.flatMap(\.entries)
             model.cheatSelectedID = entries.first(where: \.isEnabled)?.id
         }

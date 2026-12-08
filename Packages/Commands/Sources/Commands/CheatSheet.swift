@@ -50,6 +50,29 @@ public struct CheatSection: Sendable {
         public var advances: Bool
         public var isEnabled: Bool
         public var isOn: Bool
+        public var searchAliases: [String]
+
+        public init(
+            id: CommandID,
+            group: CheatGroup,
+            title: String,
+            symbol: String?,
+            shortcuts: [Shortcut],
+            advances: Bool,
+            isEnabled: Bool,
+            isOn: Bool,
+            searchAliases: [String] = []
+        ) {
+            self.id = id
+            self.group = group
+            self.title = title
+            self.symbol = symbol
+            self.shortcuts = shortcuts
+            self.advances = advances
+            self.isEnabled = isEnabled
+            self.isOn = isOn
+            self.searchAliases = searchAliases
+        }
     }
 }
 
@@ -75,53 +98,61 @@ public enum CheatSheet {
                     shortcuts: keymap.shortcuts(for: command.id),
                     advances: command.shiftAdvances,
                     isEnabled: isEnabled(command),
-                    isOn: isOn(command)
+                    isOn: isOn(command),
+                    searchAliases: command.searchAliases
                 )
             }
             return entries.isEmpty ? nil : CheatSection(group: group, entries: entries)
         }
     }
 
-    /// Searches and ranks `sections` by `query`. Every whitespace-separated token must match the entry's
-    /// title, group title, or any of its shortcut labels. Within the same match tier, enabled entries come first.
+    /// Searches and ranks `sections` by `query` using lexical matching only.
     @MainActor public static func search(sections: [CheatSection], query: String) -> [CheatSection.Entry] {
-        let tokens = query.split(whereSeparator: \.isWhitespace).map { fold(String($0)) }
+        search(sections: sections, query: query, using: CommandSearchEngine(embedding: nil))
+    }
+
+    /// Searches and ranks `sections` by `query` using the shared `CommandSearchEngine`.
+    @MainActor public static func search(
+        sections: [CheatSection],
+        query: String,
+        using engine: CommandSearchEngine
+    ) -> [CheatSection.Entry] {
         let entries = sections.flatMap(\.entries)
-        guard !tokens.isEmpty else { return entries }
-
-        enum MatchTier: Int, Comparable {
-            case titlePrefix, wordPrefix, titleContains, groupOrKey
-            static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+        let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = entries.map { entry in
+            CommandSearchItem(
+                id: entry.id,
+                title: entry.title,
+                category: entry.group.title,
+                shortcutLabels: entry.shortcuts.map { KeyLabels.label(for: $0) },
+                aliases: entry.searchAliases,
+                isEnabled: entry.isEnabled
+            )
         }
+        return engine.search(items: items, query: query).compactMap { byID[$0.id] }
+    }
 
-        var ranked: [(tier: MatchTier, index: Int, entry: CheatSection.Entry)] = []
-        for (index, entry) in entries.enumerated() {
-            let foldedTitle = fold(entry.title)
-            let foldedGroup = fold(entry.group.title)
-            let foldedKeys = entry.shortcuts.map { fold(KeyLabels.label(for: $0)) }
-            let words = foldedTitle.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-
-            var worstTier: MatchTier? = .titlePrefix
-            for token in tokens {
-                let tier: MatchTier? =
-                    if foldedTitle.hasPrefix(token) { .titlePrefix }
-                    else if words.contains(where: { $0.hasPrefix(token) }) { .wordPrefix }
-                    else if foldedTitle.contains(token) { .titleContains }
-                    else if foldedGroup.contains(token) || foldedKeys.contains(where: { $0.contains(token) }) { .groupOrKey }
-                    else { nil }
-                guard let tier, let current = worstTier else { worstTier = nil; break }
-                worstTier = max(current, tier)
-            }
-            if let worstTier {
-                ranked.append((worstTier, index, entry))
-            }
+    /// Searches and ranks `commands` for Settings -> Keys using the shared `CommandSearchEngine`.
+    @MainActor public static func search(
+        commands: [Command],
+        shortcuts: (CommandID) -> [Shortcut],
+        modesText: (Set<ViewMode>) -> String,
+        query: String,
+        using engine: CommandSearchEngine
+    ) -> [Command] {
+        let byID = Dictionary(commands.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let items = commands.map { command in
+            CommandSearchItem(
+                id: command.id,
+                title: command.title,
+                category: command.cheatGroup?.title ?? "",
+                shortcutLabels: shortcuts(command.id).map { KeyLabels.label(for: $0) },
+                modesText: modesText(command.modes),
+                aliases: command.searchAliases,
+                isEnabled: true
+            )
         }
-
-        return ranked.sorted { a, b in
-            if a.tier != b.tier { return a.tier < b.tier }
-            if a.entry.isEnabled != b.entry.isEnabled { return a.entry.isEnabled && !b.entry.isEnabled }
-            return a.index < b.index
-        }.map(\.entry)
+        return engine.search(items: items, query: query).compactMap { byID[$0.id] }
     }
 
     /// Moves selection across enabled entries in `entries` by `delta` (`+1` or `-1`), wrapping around.
@@ -133,9 +164,5 @@ public enum CheatSheet {
         }
         let next = ((idx + delta) % enabled.count + enabled.count) % enabled.count
         return enabled[next].id
-    }
-
-    private static func fold(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     }
 }

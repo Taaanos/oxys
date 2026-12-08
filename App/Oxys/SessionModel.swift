@@ -565,7 +565,7 @@ final class SessionModel: Identifiable {
         if cheatSearch.trimmingCharacters(in: .whitespaces).isEmpty {
             return sections.flatMap(\.entries)
         }
-        return CheatSheet.search(sections: sections, query: cheatSearch)
+        return CheatSheet.search(sections: sections, query: cheatSearch, using: store.commandSearch)
     }
 
     func openCheatSheet() {

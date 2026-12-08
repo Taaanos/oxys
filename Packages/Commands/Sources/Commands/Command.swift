@@ -89,6 +89,8 @@ public struct Command: Sendable, Identifiable, Equatable {
     public var defaultKeys: [Shortcut]
     /// An SF Symbol name for the menu item, the same one the screen shows for this command (D-10). Nil shows none.
     public var symbol: String?
+    /// Curated photography and workflow synonyms matched after title, category, and key bindings.
+    public var searchAliases: [String]
 
     /// Navigation and zoom steps: the key repeats while held. Everything else ignores auto-repeat (G-12).
     public var repeats: Bool { kind == .action(.repeating) }
@@ -97,7 +99,7 @@ public struct Command: Sendable, Identifiable, Equatable {
 
     public init(_ id: CommandID, _ title: String, menu: MenuPlacement?, modes: Set<ViewMode> = [],
                 requires: Requirements = [], requiresWindow: Bool = true, kind: CommandKind = .action,
-                symbol: String? = nil, keys: [Shortcut] = []) {
+                symbol: String? = nil, keys: [Shortcut] = [], aliases: [String] = []) {
         self.id = id
         self.title = title
         self.menu = menu
@@ -107,6 +109,7 @@ public struct Command: Sendable, Identifiable, Equatable {
         self.kind = kind
         self.defaultKeys = keys
         self.symbol = symbol
+        self.searchAliases = aliases
     }
 
     public var behavior: KeyBehavior {
