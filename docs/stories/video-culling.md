@@ -68,11 +68,11 @@ This feature adds quick video culling across two layers:
 - Register new video playback commands in `CommandTable` and update menus and the shortcut sheet per ADR-016.
 
 **Acceptance criteria**
-- [ ] Selecting a video in Loupe shows its poster frame immediately with no auto-play sound.
-- [ ] `Space` toggles play/pause, `J`/`L` and the scrub bar seek within the clip, and `←`/`→` move to the previous or next item.
-- [ ] Rating, color labeling, rejecting, and `⌘Z` undo work identically on videos and photos in Loupe.
-- [ ] Photo-only commands (`R`, `C`, `F`, `H`, `S`, `⇧⌘E`) do nothing on videos and show no popup notice.
-- [ ] Unsupported video codecs display a clear, non-blocking fallback state in Loupe.
+- [x] Selecting a video in Loupe shows its poster frame immediately with no auto-play sound.
+- [x] `Space` toggles play/pause, `J`/`L` and the scrub bar seek within the clip, and `←`/`→` move to the previous or next item.
+- [x] Rating, color labeling, rejecting, and `⌘Z` undo work identically on videos and photos in Loupe.
+- [x] Photo-only commands (`R`, `C`, `F`, `H`, `S`, `⇧⌘E`) do nothing on videos and show no popup notice.
+- [x] Unsupported video codecs display a clear, non-blocking fallback state in Loupe.
 
 **Decisions**
 - **Decided:** Keep `←` and `→` for item navigation in Loupe, `Space` for play/pause, and `J`/`L` for seeking (ADR-017).

@@ -47,10 +47,16 @@ struct InspectorView: View {
                     if let burst = folder.burstMember(for: photo.url) {
                         Text("Stack \(burst.position + 1) of \(burst.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                     }
-                    histogramSection(photo)
+                    if !photo.isVideo {
+                        histogramSection(photo)
+                    }
                     if !folderRows.isEmpty { section("Folder") { ForEach(folderRows) { row($0) } } }
                     if let lens = lensRow { section("RAW") { row(lens) } }
-                    exifSection
+                    if photo.isVideo {
+                        videoSection
+                    } else {
+                        exifSection
+                    }
                     sidecarSection(photo, folder: folder)
                 } else {
                     Text("No Photo Selected").foregroundStyle(.secondary)
@@ -65,8 +71,8 @@ struct InspectorView: View {
         .accessibilityLabel("Inspector")
         .task(id: photo?.url) {
             // Keep the previous photo's rows until the new ones are ready: clearing first makes the column collapse and regrow on every step.
-            guard let url = photo?.url else { exif = nil; return }
-            let info = await model.loupe.exifInfo(for: url)
+            guard let photo, !photo.isVideo else { exif = nil; return }
+            let info = await model.loupe.exifInfo(for: photo.url)
             if !Task.isCancelled { exif = info }
         }
         .task(id: Key(url: photo?.url, decision: photo?.decision, file: photo?.sidecar.file, unsaved: photo?.sidecar.unsaved ?? false)) {
@@ -150,7 +156,17 @@ struct InspectorView: View {
         ]
     }
 
-    private var rows: [Row] { folderRows + (lensRow.map { [$0] } ?? []) + exifRows + sidecarRows }
+    private var videoRows: [Row] {
+        guard let photo, photo.isVideo else { return [] }
+        if model.commands.mode == .loupe,
+           model.loupe.shown?.url == photo.url,
+           let duration = model.loupe.video.state.duration {
+            return [Row(id: "video.duration", label: "Duration", value: duration.badgeText)]
+        }
+        return []
+    }
+
+    private var rows: [Row] { folderRows + (lensRow.map { [$0] } ?? []) + videoRows + exifRows + sidecarRows }
 
     // MARK: sections
 
@@ -163,6 +179,12 @@ struct InspectorView: View {
             section("Histogram") { HistogramView(histogram: histogram) }
                 .onChange(of: current?.luminance) { if let current { lastHistogram = current } }
                 .onAppear { if let current { lastHistogram = current } }
+        }
+    }
+
+    @ViewBuilder private var videoSection: some View {
+        if !videoRows.isEmpty {
+            section("Video") { ForEach(videoRows) { row($0) } }
         }
     }
 

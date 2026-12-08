@@ -94,8 +94,10 @@ final class PhotoContextMenu: NSObject {
         editInRoot.isEnabled = !targets.isEmpty
         menu.addItem(editInRoot)
 
-        menu.addItem(.separator())
-        menu.addItem(commandItem("file.extract"))
+        if MediaActionPolicy.allowsExport(targets: targets, in: model.folder.photos) {
+            menu.addItem(.separator())
+            menu.addItem(commandItem("file.extract"))
+        }
         return menu
     }
 

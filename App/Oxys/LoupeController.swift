@@ -31,6 +31,8 @@ final class LoupeController {
         case preview(photo: Photo, pixels: PixelSize, histogram: Histogram?, developing: Bool = false)
         /// Developed RAW (V-02) with its lens correction outcome (V-19).
         case raw(photo: Photo, pixels: PixelSize, histogram: Histogram?, lensCorrection: LensCorrection)
+        /// Video clip shown poster-first with playback controls (B-33).
+        case video(photo: Photo)
         /// Preview could not be loaded.
         case failed(photo: Photo, message: String)
 
@@ -38,13 +40,13 @@ final class LoupeController {
             switch self {
             case .empty: nil
             case .thumbnail(let p, _), .screenSize(let p, _, _, _), .preview(let p, _, _, _),
-                 .raw(let p, _, _, _), .failed(let p, _): p
+                 .raw(let p, _, _, _), .video(let p), .failed(let p, _): p
             }
         }
 
         var pixels: PixelSize? {
             switch self {
-            case .empty, .thumbnail, .failed: nil
+            case .empty, .thumbnail, .video, .failed: nil
             case .screenSize(_, let px, _, _), .preview(_, let px, _, _), .raw(_, let px, _, _): px
             }
         }
@@ -56,7 +58,7 @@ final class LoupeController {
 
         var histogram: Histogram? {
             switch self {
-            case .empty, .thumbnail, .failed: nil
+            case .empty, .thumbnail, .video, .failed: nil
             case .screenSize(_, _, let h, _), .preview(_, _, let h, _), .raw(_, _, let h, _): h
             }
         }
@@ -65,7 +67,7 @@ final class LoupeController {
             switch self {
             case .raw: .raw
             case .thumbnail(_, true), .screenSize(_, _, _, true), .preview(_, _, _, true): .developing
-            case .empty, .thumbnail(_, false), .screenSize(_, _, _, false), .preview(_, _, _, false), .failed: .preview
+            case .empty, .thumbnail(_, false), .screenSize(_, _, _, false), .preview(_, _, _, false), .video, .failed: .preview
             }
         }
 
@@ -77,7 +79,7 @@ final class LoupeController {
         var isStandIn: Bool {
             switch self {
             case .thumbnail, .screenSize: true
-            case .empty, .preview, .raw, .failed: false
+            case .empty, .preview, .raw, .video, .failed: false
             }
         }
 
@@ -86,17 +88,23 @@ final class LoupeController {
             return false
         }
 
+        var isVideo: Bool {
+            if case .video = self { return true }
+            return false
+        }
+
         mutating func setDeveloping(_ developing: Bool) {
             switch self {
             case .thumbnail(let p, _): self = .thumbnail(photo: p, developing: developing)
             case .screenSize(let p, let px, let h, _): self = .screenSize(photo: p, pixels: px, histogram: h, developing: developing)
             case .preview(let p, let px, let h, _): self = .preview(photo: p, pixels: px, histogram: h, developing: developing)
-            case .empty, .raw, .failed: break
+            case .empty, .raw, .video, .failed: break
             }
         }
     }
 
     private(set) var presented: PresentedContent = .empty
+    let video = LoupeVideoController()
 
     /// The photo on screen and the error (if any) that replaced its image. Updated together with the frame,
     /// so the info strip never describes a different photo than the one shown.
@@ -177,7 +185,7 @@ final class LoupeController {
         guard let zoom = zoomInfo else { return nil }
         let (pixels, source): (PixelSize, TruthBadge.Source)
         switch presented {
-        case .empty, .thumbnail, .failed:
+        case .empty, .thumbnail, .video, .failed:
             return nil
         case .screenSize(_, let px, _, _):
             (pixels, source) = (px, .loadingFullSize)
@@ -212,7 +220,7 @@ final class LoupeController {
         var spoken: String { "Focus peaking, \(mode.title), on the \(source.lowercased())" }
     }
     var peakingLabel: PeakingLabel? {
-        guard !showingStandIn, failure == nil, let photo = shown else { return nil }
+        guard !showingStandIn, !presented.isVideo, failure == nil, let photo = shown else { return nil }
         return peakingLabel(for: photo, developed: developState == .raw)
     }
 
@@ -251,7 +259,7 @@ final class LoupeController {
         announce("Focus peaking on, \(mode.title)")
     }
 
-    private var canPeak: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && failure == nil) }
+    private var canPeak: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && !presented.isVideo && failure == nil) }
 
     // MARK: AF points
 
@@ -337,7 +345,7 @@ final class LoupeController {
     }
     /// The readout: one row per overlay that is on. Nil when nothing is painted or the numbers are not back yet.
     var clippingLabel: ClippingLabel? {
-        guard !showingStandIn, failure == nil, let photo = shown else { return nil }
+        guard !showingStandIn, !presented.isVideo, failure == nil, let photo = shown else { return nil }
         return clippingLabel(for: photo, developed: developState == .raw, stats: clippingStats)
     }
 
@@ -378,7 +386,7 @@ final class LoupeController {
         on ? "\(name) on" + (stats.map { ", \($0) of the frame" } ?? "") : "\(name) off"
     }
 
-    private var canClip: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && failure == nil) }
+    private var canClip: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && !presented.isVideo && failure == nil) }
 
     private var clippingStyle: ClippingStyle? {
         var marks: ClippingMarks = []
@@ -500,6 +508,7 @@ final class LoupeController {
             restoreTask?.cancel()
             restoreTask = nil
             stopDeveloping()
+            video.clear()
             presented = .empty
             setExif(nil, loaded: false, redrawMarks: false)
             canvas?.show(nil)
@@ -513,6 +522,7 @@ final class LoupeController {
         earlyQuick?.task.cancel()
         earlyQuick = nil
         stopDeveloping()
+        video.clear()
         presented = .empty
         canvas?.show(nil)
         canvas?.releaseIdleMasks()
@@ -591,7 +601,7 @@ final class LoupeController {
             if let canvas { showPreviewAgain(of: photo, canvas: canvas) }
         case .thumbnail(_, true), .screenSize(_, _, _, true), .preview(_, _, _, true):
             presented.setDeveloping(false)
-        case .empty, .thumbnail(_, false), .screenSize(_, _, _, false), .preview(_, _, _, false), .failed:
+        case .empty, .thumbnail(_, false), .screenSize(_, _, _, false), .preview(_, _, _, false), .video, .failed:
             break
         }
     }
@@ -629,6 +639,7 @@ final class LoupeController {
         earlyQuick?.task.cancel()
         earlyQuick = nil
         stopDeveloping()
+        video.clear()
         rawWanted = []
         previewHeld = []
         rawNeighbors = []
@@ -661,9 +672,6 @@ final class LoupeController {
         guard let photo, isActive else { return }
         lastRequest = (photo, folder)
         guard isDecodingAllowed, let canvas else { return }
-        let target = FrameLoader.key(for: photo)
-        let quickLoad = quickFrame(for: photo, key: target)
-        // Moving on cancels the decode of the photo left behind (V-02).
         if inflightDevelop?.url != photo.url { stopDeveloping() }
         let index = folder.currentIndex
         let direction: PrefetchPlan.Direction = if let index, let last = lastIndex, index < last { .backward } else { .forward }
@@ -676,8 +684,29 @@ final class LoupeController {
         let neighborIndices = index.map {
             plan.indices(current: $0, count: folder.visible.count, direction: direction, slow: slow)
         } ?? []
-        let neighbors = neighborIndices.map { FrameLoader.key(for: folder.visible[$0]) }
-        warmExif([photo.url] + neighborIndices.map { folder.visible[$0].url })
+        let photoNeighbors = neighborIndices.map { folder.visible[$0] }.filter { !$0.isVideo }
+        let neighbors = photoNeighbors.map(FrameLoader.key(for:))
+        warmExif((photo.isVideo ? [] : [photo.url]) + photoNeighbors.map(\.url))
+
+        if photo.isVideo {
+            earlyQuick?.task.cancel()
+            earlyQuick = nil
+            canvas.show(nil)
+            presented = .video(photo: photo)
+            zoomInfo = nil
+            setExif(nil, loaded: true, redrawMarks: false)
+            let drawable = canvas.drawablePixelSize
+            let screenEdge = Int(max(drawable.width, drawable.height))
+            video.select(photo, screenEdge: screenEdge) { [weak self] in
+                if let token = self?.takeToken() { Perf.end(token) }
+            }
+            FrameLog.record(cursor: folder.currentURL, displayed: photo.url, kind: "video")
+            return
+        }
+
+        video.clear()
+        let target = FrameLoader.key(for: photo)
+        let quickLoad = quickFrame(for: photo, key: target)
 
         // A RAW that is wanted and already developed goes straight to the screen: no JPEG shows first.
         let wantsRaw = rawWanted.contains(photo.url) || (rawMode == .always && photo.showsRaw && !previewHeld.contains(photo.url))
@@ -803,7 +832,7 @@ final class LoupeController {
 
     /// `R`: the RAW over the preview, and back. Pressed while it decodes, it cancels.
     func toggleRaw() {
-        guard isActive, let canvas, canvas.window != nil, let photo = shown, failure == nil else { return }
+        guard isActive, let canvas, canvas.window != nil, let photo = shown, !photo.isVideo, failure == nil else { return }
         guard RawPolicy.allowsDevelop(rawSetting) else { return }
         guard photo.showsRaw else {
             announce("\(photo.name) isn’t a RAW file")
@@ -833,7 +862,7 @@ final class LoupeController {
 
     /// `⇧R`: every RAW develops this session, and back to On demand.
     func toggleAlwaysRaw() {
-        guard isActive, let toggled = RawPolicy.toggledSession(setting: rawSetting, sessionAlways: sessionAlways) else { return }
+        guard isActive, !presented.isVideo, let toggled = RawPolicy.toggledSession(setting: rawSetting, sessionAlways: sessionAlways) else { return }
         sessionAlways = toggled
         previewHeld = []
         if toggled {
@@ -1072,7 +1101,7 @@ final class LoupeController {
         if folder.move(step) {
             if let stale = pendingFrameToken { Perf.end(stale) }
             pendingFrameToken = token
-            if let photo = folder.currentPhoto { _ = quickFrame(for: photo, key: FrameLoader.key(for: photo)) }
+            if let photo = folder.currentPhoto, !photo.isVideo { _ = quickFrame(for: photo, key: FrameLoader.key(for: photo)) }
         } else {
             Perf.end(token)
         }
@@ -1088,7 +1117,7 @@ final class LoupeController {
         if folder.moveBurst(direction: direction) {
             if let stale = pendingFrameToken { Perf.end(stale) }
             pendingFrameToken = token
-            if let photo = folder.currentPhoto { _ = quickFrame(for: photo, key: FrameLoader.key(for: photo)) }
+            if let photo = folder.currentPhoto, !photo.isVideo { _ = quickFrame(for: photo, key: FrameLoader.key(for: photo)) }
         } else {
             Perf.end(token)
         }
@@ -1098,13 +1127,13 @@ final class LoupeController {
 
     /// Zoom commands act on the frame on screen; the `zoom` interval ends when the scaled frame is presented.
     func setZoom(_ level: ZoomLevel) {
-        guard isActive, let canvas, canvas.window != nil else { return }
+        guard isActive, let canvas, canvas.window != nil, !presented.isVideo else { return }
         expectZoomPhrase()
         canvas.setZoom(level, token: Perf.begin(.zoom))
     }
 
     func stepZoom(_ direction: ZoomDirection) {
-        guard isActive, let canvas, canvas.window != nil else { return }
+        guard isActive, let canvas, canvas.window != nil, !presented.isVideo else { return }
         expectZoomPhrase()
         canvas.stepZoom(direction, token: Perf.begin(.zoom))
     }
@@ -1126,12 +1155,12 @@ final class LoupeController {
     }
 
     func pan(_ direction: PanDirection, page: Bool) {
-        guard isActive, let canvas, canvas.window != nil else { return }
+        guard isActive, let canvas, canvas.window != nil, !presented.isVideo else { return }
         canvas.pan(direction, page: page)
     }
 
     func toggleZoom() {
-        guard isActive, let canvas, canvas.window != nil else { return }
+        guard isActive, let canvas, canvas.window != nil, !presented.isVideo else { return }
         expectZoomPhrase()
         canvas.toggleZoom(token: Perf.begin(.zoom))
     }

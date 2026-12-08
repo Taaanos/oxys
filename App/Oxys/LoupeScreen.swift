@@ -23,6 +23,19 @@ struct LoupeScreen: View {
                         },
                         onSwipe: { delta in model.commands.perform(delta > 0 ? "nav.next" : "nav.previous") },
                         onPinchToGrid: { model.commands.perform("view.grid") })
+            if case .video(let videoPhoto) = loupe.presented {
+                LoupeVideoStage(
+                    photo: videoPhoto,
+                    video: loupe.video,
+                    onContextMenu: { model.photoContextMenu() },
+                    onBeginFileDrag: { event, view in
+                        guard let url = folder.currentURL else { return false }
+                        return model.beginPhotoDrag(targets: [url], event: event, in: view)
+                    },
+                    onSwipe: { delta in model.commands.perform(delta > 0 ? "nav.next" : "nav.previous") },
+                    onPinchToGrid: { model.commands.perform("view.grid") }
+                )
+            }
             if let failure = loupe.failure {
                 ErrorTile(name: loupe.shown?.name ?? "", message: failure)
             }
@@ -56,6 +69,9 @@ struct LoupeScreen: View {
                             ClippingThresholdsPopover { loupe.showClippingPopover = false }
                         }
                 }
+                if active, loupe.presented.isVideo, !loupe.video.state.isUnsupported, !model.focus.isOn {
+                    VideoScrubBar(video: loupe.video)
+                }
                 if active, model.showBurstStrip, !model.filmStripVisible {
                     let burstPhotos = folder.currentBurstPhotos
                     if !burstPhotos.isEmpty {
@@ -65,6 +81,7 @@ struct LoupeScreen: View {
                 if model.infoVisible {
                     let multi = folder.folders.count >= 2
                     InfoStrip(photo: loupe.shown, decision: loupe.shown.flatMap { folder.decision(for: $0.url) }, zoom: loupe.zoomInfo,
+                              videoDuration: loupe.presented.isVideo ? loupe.video.state.duration : nil,
                               truth: loupe.showTruthBadge ? loupe.truthBadge : nil,
                               burst: loupe.shown.flatMap { folder.burstMember(for: $0.url) },
                               folderLabel: multi ? loupe.shown.map { folder.folderLabel(for: $0) } : nil,
@@ -149,6 +166,7 @@ struct InfoStrip: View {
     let photo: Photo?
     let decision: Decision?
     let zoom: ZoomInfo?
+    var videoDuration: VideoDuration? = nil
     let truth: TruthBadge?
     /// The photo's place in its burst, when burst grouping is on and the burst has at least two frames.
     var burst: BurstMember? = nil
@@ -199,6 +217,9 @@ struct InfoStrip: View {
         if let zoom {
             Text(zoom.level.isFit ? "Fit \(zoom.percent)%" : zoom.isActualSize ? "1:1" : "\(zoom.percent)%").foregroundStyle(Plate.secondary)
                 .monospacedDigit()
+        } else if let videoDuration {
+            Text(videoDuration.badgeText).foregroundStyle(Plate.secondary)
+                .monospacedDigit()
         }
     }
 
@@ -208,7 +229,7 @@ struct InfoStrip: View {
     }
 
     private func spoken(_ photo: Photo) -> String {
-        ([photo.name, folderLabel, photo.isPair ? "RAW and JPEG" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken
+        ([photo.name, folderLabel, photo.isPair ? "RAW and JPEG" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken + (videoDuration.map { ", \($0.spokenSummary)" } ?? "")
     }
 
     /// Two glass capsules (D-11): the photo's state at the leading edge and the truth badge at the trailing edge, so only

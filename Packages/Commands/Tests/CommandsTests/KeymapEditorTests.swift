@@ -169,8 +169,8 @@ private func press(_ key: PhysicalKey, _ keymap: Keymap, mods: KeyModifiers = []
     guard case .reserved(let reason) = editor.assign(k(.q, [.command]), to: "cull.reject") else { Issue.record("not reserved"); return }
     #expect(!reason.isEmpty)
     #expect(editor.file == before)
-    // Space is the pan key in Loupe. A Grid-only command is not refused for it; it clashes with Open in Loupe instead.
-    if case .reserved = editor.check(k(.space), for: "zoom.toggle") {} else { Issue.record("Space in Loupe") }
+    // Space in Loupe conflicts with Play / Pause and in Compare with Open in Loupe; in Grid it conflicts with Open in Loupe.
+    #expect(Set(conflictIDs(editor.check(k(.space), for: "zoom.toggle"))) == ["view.loupe", "video.playPause"])
     #expect(conflictIDs(editor.check(k(.space), for: "nav.up")) == ["view.loupe"])
 }
 

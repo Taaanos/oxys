@@ -173,7 +173,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(press(.return, .grid, at: 2) == [.perform("view.loupe")])
     #expect(press(.space, .grid, at: 3) == [.perform("view.loupe")])
     #expect(press(.return, .loupe, at: 4).isEmpty)
-    #expect(press(.space, .loupe, at: 4.5).isEmpty)  // M-13/Q2: tapping Space in Loupe does nothing
+    #expect(press(.space, .loupe, at: 4.5) == [.perform("video.playPause")])  // B-33: Space toggles play/pause in Loupe
     #expect(press(.g, .loupe, at: 5) == [.perform("view.grid")])
     #expect(press(.g, .grid, at: 6).isEmpty)
     #expect(press(.minus, .grid, at: 7, character: "-") == [.perform("grid.smaller")])
@@ -695,4 +695,45 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
         return nil
     }.first
     #expect(mediaSubmenu?.map { $0.map(\.id) } == [mediaIDs])
+}
+
+@Test func videoPlaybackCommandsRouteInLoupeOnlyAndKeepArrowsForNavigation() {
+    let table = CommandTable.standard
+    let videoIDs: [CommandID] = ["video.playPause", "video.seekBackward", "video.seekForward"]
+
+    for id in videoIDs {
+        let command = table[id]
+        #expect(command != nil, "\(id.rawValue)")
+        #expect(command?.modes == [.loupe], "\(id.rawValue)")
+        #expect(command?.menu?.menu == .view, "\(id.rawValue)")
+        #expect(command?.menu?.group == 7, "\(id.rawValue)")
+        #expect(command?.cheatGroup == .playback, "\(id.rawValue)")
+        #expect(command?.isEnabled(in: CommandContext(mode: .grid, hasPhotos: true, hasWindow: true)) == false)
+        #expect(command?.isEnabled(in: CommandContext(mode: .compare, hasPhotos: true, hasWindow: true)) == false)
+        #expect(command?.isEnabled(in: CommandContext(mode: .loupe, hasPhotos: false, hasWindow: true)) == false)
+        #expect(command?.isEnabled(in: CommandContext(mode: .loupe, hasPhotos: true, hasWindow: true)) == true)
+    }
+
+    var router = KeyRouter(keymap: resolve(nil).keymap)
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.space.rawValue, timestamp: 0), mode: .loupe, focus: .canvas).actions == [.perform("video.playPause")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.space.rawValue, isRepeat: true, timestamp: 0.2), mode: .loupe, focus: .canvas).actions.isEmpty)
+    _ = router.handle(KeyInput(keyCode: PhysicalKey.space.rawValue, isDown: false, timestamp: 0.3), mode: .loupe, focus: .canvas)
+
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.j.rawValue, timestamp: 1), mode: .loupe, focus: .canvas).actions == [.perform("video.seekBackward")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.j.rawValue, isRepeat: true, timestamp: 1.2), mode: .loupe, focus: .canvas).actions == [.perform("video.seekBackward")])
+    _ = router.handle(KeyInput(keyCode: PhysicalKey.j.rawValue, isDown: false, timestamp: 1.3), mode: .loupe, focus: .canvas)
+
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.l.rawValue, timestamp: 2), mode: .loupe, focus: .canvas).actions == [.perform("video.seekForward")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.l.rawValue, isRepeat: true, timestamp: 2.2), mode: .loupe, focus: .canvas).actions == [.perform("video.seekForward")])
+    _ = router.handle(KeyInput(keyCode: PhysicalKey.l.rawValue, isDown: false, timestamp: 2.3), mode: .loupe, focus: .canvas)
+
+    // Inactive in Grid and Compare (Space opens Loupe in Grid/Compare; J/L are unbound).
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.space.rawValue, timestamp: 3), mode: .grid, focus: .canvas).actions == [.perform("view.loupe")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.space.rawValue, timestamp: 4), mode: .compare, focus: .canvas).actions == [.perform("view.loupe")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.j.rawValue, timestamp: 5), mode: .grid, focus: .canvas).actions.isEmpty)
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.l.rawValue, timestamp: 6), mode: .compare, focus: .canvas).actions.isEmpty)
+
+    // Left/Right arrows remain item navigation in Loupe.
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.leftArrow.rawValue, timestamp: 7), mode: .loupe, focus: .canvas).actions == [.perform("nav.previous")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.rightArrow.rawValue, timestamp: 8), mode: .loupe, focus: .canvas).actions == [.perform("nav.next")])
 }

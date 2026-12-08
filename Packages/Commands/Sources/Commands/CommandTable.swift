@@ -446,6 +446,17 @@ public struct CommandTable: Sendable {
         Command("help.cheatsheet", "Command Bar…", menu: .init(.help),
                 keys: [Shortcut(.position(.k), [.command]), Shortcut(.character("?"))],
                 aliases: ["shortcuts", "keys", "palette", "launcher", "search", "cheat", "sheet", "help"]),
+
+        // Video playback in Loupe (B-33, ADR-017). Space toggles play/pause on videos (photos pass Space through to pan).
+        Command("video.playPause", "Play / Pause", menu: .init(.view, group: 7), modes: loupe, requires: .photos,
+                symbol: "playpause", keys: [Shortcut(.position(.space))],
+                aliases: ["video", "play", "pause", "playback", "clip", "movie"]),
+        Command("video.seekBackward", "Seek Backward 5s", menu: .init(.view, group: 7), modes: loupe, requires: .photos,
+                kind: .action(.repeating), symbol: "gobackward.5", keys: [Shortcut(.position(.j))],
+                aliases: ["video", "rewind", "back", "scrub", "playback", "clip"]),
+        Command("video.seekForward", "Seek Forward 5s", menu: .init(.view, group: 7), modes: loupe, requires: .photos,
+                kind: .action(.repeating), symbol: "goforward.5", keys: [Shortcut(.position(.l))],
+                aliases: ["video", "forward", "skip", "scrub", "playback", "clip"]),
     ])
 
     private static let grid: Set<ViewMode> = [.grid]

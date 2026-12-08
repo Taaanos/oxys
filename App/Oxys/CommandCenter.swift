@@ -24,6 +24,8 @@ final class CommandCenter {
     @ObservationIgnored var inspectorKey: (UInt16, Bool, Bool) -> Bool = { _, _, _ in false }
     /// Offered `⌘C` before `file.copyOriginals` when an Inspector row or EXIF field has keyboard focus.
     @ObservationIgnored var contextualCopy: () -> Bool = { false }
+    /// True when `Space` in Loupe should pass through to `LoupeView` for Space-drag panning (photos, not videos).
+    @ObservationIgnored var shouldPassThroughSpace: () -> Bool = { false }
     /// Called for every key-down the window gets, held keys included (the film strip, V-20, waits for keys to stop).
     @ObservationIgnored var keyActivity: () -> Void = {}
     /// True while an in-window overlay (the command bar or editor chooser) owns the keyboard.
@@ -256,6 +258,12 @@ final class CommandCenter {
         if event.type == .keyDown, focus == .canvas,
            input.modifiers == [.command], PhysicalKey(rawValue: input.keyCode) == .c,
            contextualCopy() { return true }
+        if event.type == .keyDown, focus == .canvas, mode == .loupe,
+           input.keyCode == PhysicalKey.space.rawValue, input.modifiers.isEmpty,
+           keymap.command(for: input, mode: mode) == "video.playPause",
+           shouldPassThroughSpace() {
+            return false
+        }
         let result = router.handle(input, mode: mode, focus: focus)
         apply(result.actions)
         return result.consumed

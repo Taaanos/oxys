@@ -69,10 +69,6 @@ public enum ReservedShortcuts {
     /// Nil when `shortcut` is free to use. `modes` are the modes of the command that would get it (empty = all).
     public static func reason(for shortcut: Shortcut, modes: Set<ViewMode>) -> String? {
         if let text = system[normalized(shortcut)] { return text }
-        // Held Space pans the photo in Loupe. The image view handles it, so a command on Space would take it away.
-        if normalized(shortcut) == Shortcut(.position(.space)), modes.isEmpty || modes.contains(.loupe) {
-            return "Holding Space pans the photo in Loupe."
-        }
         return nil
     }
 

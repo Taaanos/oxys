@@ -340,12 +340,19 @@ final class CompareController {
     // MARK: entering and leaving
 
     /// `C`. From Grid, two selected photos compare those two; otherwise (and from Loupe) the active photo and the
-    /// next. False when the folder has fewer than two photos shown.
+    /// next. False when the folder has fewer than two photos shown or when a video is active/selected.
     func begin(from mode: ViewMode) -> Bool {
-        let urls = folder.visible.map(\.url)
+        guard MediaActionPolicy.canEnterCompare(
+            inGrid: mode == .grid,
+            current: folder.currentPhoto,
+            selection: folder.selection.urls,
+            visible: folder.visible
+        ) else {
+            return false
+        }
+        let urls = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
         let selected = mode == .grid ? urls.filter { folder.selection.contains($0) } : []
         guard let started = ComparePair.start(selected: selected, current: folder.currentURL, in: urls) else {
-            announce("Compare needs at least two photos")
             return false
         }
         pair = started
@@ -386,7 +393,7 @@ final class CompareController {
     /// `←` `→` `Home` `End`: the active side moves on.
     func step(_ step: FolderModel.Step) {
         guard var next = pair else { return }
-        let urls = folder.visible.map(\.url)
+        let urls = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
         let token = Perf.begin(.keyToFrame)
         if next.step(step, in: urls) {
             direction = step == .previous || step == .first ? .backward : .forward
@@ -401,7 +408,7 @@ final class CompareController {
     /// `⌥⌘←` / `⌥⌘→`: jumps the active side to the next or previous burst run in `folder.visible`, avoiding the other pane.
     func stepBurst(direction stepDirection: Int) {
         guard folder.isBurstGroupingEnabled, folder.filter.sortKey == .captureTime, var next = pair else { return }
-        let shown = folder.visible
+        let shown = folder.visible.filter { !$0.isVideo }
         let urls = shown.map(\.url)
         guard let from = urls.firstIndex(of: next.activeURL) else { return }
         let to = BurstGrouping.step(in: shown, current: from, direction: stepDirection,
@@ -446,7 +453,7 @@ final class CompareController {
     func advance() {
         guard var next = pair else { return }
         let token = Perf.begin(.keyToFrame)
-        if next.advance(in: folder.visible.map(\.url)) {
+        if next.advance(in: MediaActionPolicy.compareCandidateURLs(in: folder.visible)) {
             direction = .forward
             commit(next, token: token)
             announce("Next pair. Select \(name(of: next.select)), candidate \(name(of: next.candidate))")
@@ -461,7 +468,7 @@ final class CompareController {
     func cull(_ action: CullAction, advance: Bool) {
         guard let current = pair else { return }
         let token = Perf.begin(.cullFeedback)
-        let urls = folder.visible.map(\.url)
+        let urls = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
         let url = current.activeURL
         let destination = advance ? current.destination(.next, in: urls) : nil
         guard let decision = folder.apply(action, toAll: [url]) else {
@@ -472,8 +479,9 @@ final class CompareController {
         confirm(side: current.active,
                 phrase: "\(current.active.title), \(photoName), \(decision.summary)", token: token)
         var next = current
-        if advance, let destination { next.show(destination, in: folder.visible.map(\.url)); direction = .forward }
-        commit(next.reconciled(in: folder.visible.map(\.url)) ?? next, token: nil)
+        let updatedURLs = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
+        if advance, let destination { next.show(destination, in: updatedURLs); direction = .forward }
+        commit(next.reconciled(in: updatedURLs) ?? next, token: nil)
         if advance { announceActive() }
     }
 
@@ -490,7 +498,7 @@ final class CompareController {
 
     private func restored(_ verb: String, url: URL?) {
         guard let url, var next = pair, let photo = folder.photos.first(where: { $0.url == url }) else { return }
-        let urls = folder.visible.map(\.url)
+        let urls = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
         if url == next.url(of: next.active.other) { next.switchSide() } else { next.show(url, in: urls) }
         commit(next, token: nil)
         confirm(side: next.active,
@@ -500,7 +508,7 @@ final class CompareController {
     /// The filter, the sort or the folder changed under the panes.
     func listChanged() {
         guard let current = pair else { return }
-        guard let fixed = current.reconciled(in: folder.visible.map(\.url)) else {
+        guard let fixed = current.reconciled(in: MediaActionPolicy.compareCandidateURLs(in: folder.visible)) else {
             // Fewer than two photos are left: Compare has nothing to compare.
             announce("Fewer than two photos are shown")
             return
@@ -619,7 +627,7 @@ final class CompareController {
     }
 
     private func load(_ photo: Photo, in pane: ComparePane, other: URL, token: Perf.Token?) {
-        let visible = folder.visible
+        let visible = folder.visible.filter { !$0.isVideo }
         let index = visible.firstIndex { $0.url == photo.url }
         let neighbors = (index.map { plan.indices(current: $0, count: visible.count, direction: direction, slow: false) } ?? [])
             .map { FrameLoader.compareKey(for: visible[$0]) }

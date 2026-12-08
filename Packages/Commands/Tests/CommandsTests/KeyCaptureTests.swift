@@ -91,8 +91,8 @@ func aNonLatinLayoutRecordsTheSameShortcutsAsTheLatinOne(id: String) throws {
     #expect(ReservedShortcuts.reason(for: Shortcut(.position(.q), [.command]), modes: []) != nil)
     #expect(ReservedShortcuts.reason(for: Shortcut(.character("?"), [.command]), modes: []) != nil)
     #expect(ReservedShortcuts.reason(for: Shortcut(.position(.q)), modes: []) == nil)
-    #expect(ReservedShortcuts.reason(for: Shortcut(.position(.space)), modes: [.loupe]) != nil)
-    #expect(ReservedShortcuts.reason(for: Shortcut(.position(.space)), modes: []) != nil)
+    #expect(ReservedShortcuts.reason(for: Shortcut(.position(.space)), modes: [.loupe]) == nil)
+    #expect(ReservedShortcuts.reason(for: Shortcut(.position(.space)), modes: []) == nil)
     #expect(ReservedShortcuts.reason(for: Shortcut(.position(.space)), modes: [.grid, .compare]) == nil)
 }
 

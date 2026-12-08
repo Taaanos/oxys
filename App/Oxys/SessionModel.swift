@@ -823,7 +823,7 @@ final class SessionModel: Identifiable {
     }
 
     func exportPhotos() {
-        let sources = folder.cullTargets
+        let sources = MediaActionPolicy.exportablePhotoURLs(from: folder.cullTargets, in: folder.photos)
         guard !sources.isEmpty, !extract.isRunning else { return }
         let defaults = UserDefaults.standard
         let wanted = Set(sources)
@@ -1153,7 +1153,9 @@ final class SessionModel: Identifiable {
             let index = store.editors.defaultEditor.flatMap { d in list.firstIndex { $0.id == d.id } } ?? 0
             modalOverlay = .editorChooser(index: index)
         }
-        commands.register("file.extract", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && !extract.isRunning }) { [unowned self] _ in
+        commands.register("file.extract", isAvailable: { [unowned self] in
+            !extract.isRunning && MediaActionPolicy.allowsExport(targets: folder.cullTargets, in: folder.photos)
+        }) { [unowned self] _ in
             exportPhotos()
         }
         commands.register("file.extractCancel", isAvailable: { [unowned self] in extract.isShowing },
@@ -1201,7 +1203,14 @@ final class SessionModel: Identifiable {
         commands.register("window.separateTabs", isAvailable: { [unowned self] in folder.folders.count >= 2 }) { [unowned self] _ in
             store.separateTabs(from: self)
         }
-        commands.register("compare.enter") { [unowned self] _ in
+        commands.register("compare.enter", isAvailable: { [unowned self] in
+            MediaActionPolicy.canEnterCompare(
+                inGrid: commands.mode == .grid,
+                current: folder.currentPhoto,
+                selection: folder.selection.urls,
+                visible: folder.visible
+            )
+        }) { [unowned self] _ in
             if compare.begin(from: commands.mode) { commands.mode = .compare }
         }
         commands.register("compare.switchSide") { [unowned self] _ in compare.switchSide() }
@@ -1209,33 +1218,37 @@ final class SessionModel: Identifiable {
         commands.register("compare.advance") { [unowned self] _ in compare.advance() }
         commands.register("grid.smaller") { [unowned self] _ in grid.resize(by: -1) }
         commands.register("grid.larger") { [unowned self] _ in grid.resize(by: 1) }
-        commands.register("zoom.toggle", isOn: { [unowned self] in activeZoomInfo?.isActualSize == true }) { [unowned self] _ in
+        let allowsLoupeInspection: @MainActor () -> Bool = { [unowned self] in
+            commands.mode == .compare || MediaActionPolicy.allowsPhotoInspection(for: folder.currentPhoto)
+        }
+        commands.register("zoom.toggle", isOn: { [unowned self] in activeZoomInfo?.isActualSize == true },
+                          isAvailable: allowsLoupeInspection) { [unowned self] _ in
             if commands.mode == .compare { compare.toggleZoom() } else { loupe.toggleZoom() }
         }
-        commands.register("zoom.actual") { [unowned self] _ in
+        commands.register("zoom.actual", isAvailable: allowsLoupeInspection) { [unowned self] _ in
             if commands.mode == .compare { compare.setZoom(.actual) } else { loupe.setZoom(.actual) }
         }
-        commands.register("zoom.fit") { [unowned self] _ in
+        commands.register("zoom.fit", isAvailable: allowsLoupeInspection) { [unowned self] _ in
             if commands.mode == .compare { compare.setZoom(.fit) } else { loupe.setZoom(.fit) }
         }
-        commands.register("zoom.in") { [unowned self] _ in
+        commands.register("zoom.in", isAvailable: allowsLoupeInspection) { [unowned self] _ in
             if commands.mode == .compare { compare.stepZoom(.in) } else { loupe.stepZoom(.in) }
         }
-        commands.register("zoom.out") { [unowned self] _ in
+        commands.register("zoom.out", isAvailable: allowsLoupeInspection) { [unowned self] _ in
             if commands.mode == .compare { compare.stepZoom(.out) } else { loupe.stepZoom(.out) }
         }
         commands.register("zoom.link", isOn: { [unowned self] in compare.linked }) { [unowned self] _ in compare.toggleLink() }
         commands.register("zoom.raw", isOn: { [unowned self] in commands.mode == .compare ? compare.anyDeveloped : loupe.developState != .preview },
-                          isAvailable: { [unowned self] in loupe.canDevelop }) { [unowned self] _ in
+                          isAvailable: { [unowned self] in loupe.canDevelop && allowsLoupeInspection() }) { [unowned self] _ in
             if commands.mode == .compare { compare.toggleRaw() } else { loupe.toggleRaw() }
         }
         commands.register("zoom.rawAlways", isOn: { [unowned self] in loupe.rawMode == .always },
-                          isAvailable: { [unowned self] in loupe.canDevelop }) { [unowned self] _ in
+                          isAvailable: { [unowned self] in loupe.canDevelop && allowsLoupeInspection() }) { [unowned self] _ in
             loupe.toggleAlwaysRaw()
         }
         commands.register("zoom.lensCorrection", isOn: { LoupeController.lensCorrection },
-                          isAvailable: { [unowned self] in loupe.canDevelop }) { [unowned self] _ in
-            guard loupe.canDevelop else { return }
+                          isAvailable: { [unowned self] in loupe.canDevelop && allowsLoupeInspection() }) { [unowned self] _ in
+            guard loupe.canDevelop, allowsLoupeInspection() else { return }
             let next = !LoupeController.lensCorrection
             UserDefaults.standard.set(next, forKey: "rawLensCorrection")
             let phrase = next ? "Lens correction on" : "Lens correction off"
@@ -1249,28 +1262,34 @@ final class SessionModel: Identifiable {
         commands.register("zoom.sticky", isOn: { [unowned self] in loupe.stickyZoom }) { [unowned self] _ in
             loupe.stickyZoom.toggle()
         }
-        commands.register("overlay.peaking", isOn: { [unowned self] in loupe.peakingOn }) { [unowned self] _ in
+        commands.register("overlay.peaking", isOn: { [unowned self] in loupe.peakingOn },
+                          isAvailable: allowsLoupeInspection) { [unowned self] _ in
             loupe.togglePeaking()
         }
-        commands.register("overlay.peakingEdges", isOn: { [unowned self] in loupe.peakingOn && loupe.peakingMode == .edges }) { [unowned self] _ in
+        commands.register("overlay.peakingEdges", isOn: { [unowned self] in loupe.peakingOn && loupe.peakingMode == .edges },
+                          isAvailable: allowsLoupeInspection) { [unowned self] _ in
             loupe.setPeakingMode(.edges)
         }
-        commands.register("overlay.peakingDetail", isOn: { [unowned self] in loupe.peakingOn && loupe.peakingMode == .fineDetail }) { [unowned self] _ in
+        commands.register("overlay.peakingDetail", isOn: { [unowned self] in loupe.peakingOn && loupe.peakingMode == .fineDetail },
+                          isAvailable: allowsLoupeInspection) { [unowned self] _ in
             loupe.setPeakingMode(.fineDetail)
         }
-        commands.register("overlay.peakingMode") { [unowned self] _ in
+        commands.register("overlay.peakingMode", isAvailable: allowsLoupeInspection) { [unowned self] _ in
             loupe.switchPeakingMode()
         }
-        commands.register("overlay.highlights", isOn: { [unowned self] in loupe.highlightsOn }) { [unowned self] _ in
+        commands.register("overlay.highlights", isOn: { [unowned self] in loupe.highlightsOn },
+                          isAvailable: allowsLoupeInspection) { [unowned self] _ in
             loupe.toggleHighlights()
         }
-        commands.register("overlay.shadows", isOn: { [unowned self] in loupe.shadowsOn }) { [unowned self] _ in
+        commands.register("overlay.shadows", isOn: { [unowned self] in loupe.shadowsOn },
+                          isAvailable: allowsLoupeInspection) { [unowned self] _ in
             loupe.toggleShadows()
         }
-        commands.register("overlay.clippingThresholds") { [unowned self] _ in
+        commands.register("overlay.clippingThresholds", isAvailable: allowsLoupeInspection) { [unowned self] _ in
             loupe.toggleClippingPopover()
         }
-        commands.register("overlay.focusPoints", isOn: { [unowned self] in loupe.focusPointsOn }) { [unowned self] phase in
+        commands.register("overlay.focusPoints", isOn: { [unowned self] in loupe.focusPointsOn },
+                          isAvailable: allowsLoupeInspection) { [unowned self] phase in
             loupe.toggleFocusPoints(isReleaseHold: phase == .releaseHold)
         }
         commands.register("info.level.off", isOn: { [unowned self] in !infoVisible }) { [unowned self] _ in
@@ -1317,9 +1336,23 @@ final class SessionModel: Identifiable {
             ("pan.pageLeft", .left, true), ("pan.pageRight", .right, true), ("pan.pageUp", .up, true), ("pan.pageDown", .down, true),
         ]
         for (id, direction, page) in pans {
-            commands.register(CommandID(rawValue: id)) { [unowned self] _ in
+            commands.register(CommandID(rawValue: id), isAvailable: allowsLoupeInspection) { [unowned self] _ in
                 if commands.mode == .compare { compare.pan(direction, page: page) } else { loupe.pan(direction, page: page) }
             }
+        }
+        let allowsVideoPlayback: @MainActor () -> Bool = { [unowned self] in
+            commands.mode == .loupe && folder.currentPhoto?.isVideo == true && !loupe.video.state.isUnsupported
+        }
+        commands.register("video.playPause",
+                          isAvailable: allowsVideoPlayback,
+                          title: { [unowned self] in loupe.video.state.isPlaying ? "Pause" : "Play" }) { [unowned self] _ in
+            loupe.video.togglePlayPause()
+        }
+        commands.register("video.seekBackward", isAvailable: allowsVideoPlayback) { [unowned self] _ in
+            loupe.video.seek(by: -VideoPlaybackState.seekStepSeconds)
+        }
+        commands.register("video.seekForward", isAvailable: allowsVideoPlayback) { [unowned self] _ in
+            loupe.video.seek(by: VideoPlaybackState.seekStepSeconds)
         }
         let cullActions: [(String, CullAction)] = [
             ("cull.rate.0", .setRating(0)), ("cull.rate.1", .setRating(1)), ("cull.rate.2", .setRating(2)),
@@ -1359,6 +1392,9 @@ final class SessionModel: Identifiable {
         commands.register("edit.redo", isAvailable: { [unowned self] in folder.redoName != nil },
                           title: { [unowned self] in folder.redoName.map { "Redo \($0)" } ?? "Redo" }) { [unowned self] _ in
             if commands.mode == .compare { compare.redo() } else { loupe.redo(folder: folder) }
+        }
+        commands.shouldPassThroughSpace = { [unowned self] in
+            !(folder.currentPhoto?.isVideo == true)
         }
         commands.inspectorKey = { [unowned self] code, shift, option in inspectorKey(code: code, shift: shift, option: option) }
         commands.contextualCopy = { [unowned self] in
