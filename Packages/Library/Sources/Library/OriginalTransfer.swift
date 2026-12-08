@@ -37,6 +37,9 @@ public enum OriginalTransfer {
                 if let companion = photo.companion {
                     appendUnique(companion.url)
                 }
+                if let livePhotoVideo = photo.livePhotoVideo {
+                    appendUnique(livePhotoVideo.url)
+                }
                 appendSidecars(for: photo.url)
                 if let companion = photo.companion {
                     appendSidecars(for: companion.url)

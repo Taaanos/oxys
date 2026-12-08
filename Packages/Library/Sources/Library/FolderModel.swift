@@ -79,6 +79,15 @@ public final class FolderModel {
     public private(set) var content: Content = .none
     public private(set) var isReadingCaptureTimes = false
     public private(set) var isReadingSidecars = false
+    public private(set) var livePhotoPairs: [URL: LivePhotoPair] = [:]
+    public private(set) var isResolvingLivePhotos = false
+
+    /// Returns the Live Photo pair for either the still URL or the paired MOV URL.
+    public func livePhotoPair(for url: URL) -> LivePhotoPair? {
+        if let direct = livePhotoPairs[url] { return direct }
+        guard let stillURL = stillURLByVideoURL[url] else { return nil }
+        return livePhotoPairs[stillURL]
+    }
 
     /// The configured naming style (PRD "Sidecar naming"). Reads fall back to the other style.
     public var sidecarNaming: SidecarNaming = .stem {
@@ -174,11 +183,21 @@ public final class FolderModel {
         for source in sources { source.retryAndFlush() }
     }
 
+    private struct ContentIDCacheKey: Hashable {
+        let url: URL
+        let fileSize: Int
+        let modificationDate: Date
+    }
+
     @ObservationIgnored public var onEmptyWithSubfolders: (([URL]) -> Void)?
     @ObservationIgnored private var injectedWriter: SidecarWriteQueue?
     @ObservationIgnored private var observerTokens: [(source: FolderSource, id: UUID)] = []
     @ObservationIgnored private var sourcesByFolder: [URL: FolderSource] = [:]
     @ObservationIgnored private var positionCache: [URL: Int] = [:]
+    @ObservationIgnored private var contentIdentifierCache: [ContentIDCacheKey: ContentIdentifier?] = [:]
+    @ObservationIgnored private var stillURLByVideoURL: [URL: URL] = [:]
+    @ObservationIgnored private var livePhotoResolutionTask: Task<Void, Never>?
+    @ObservationIgnored private var livePhotoGeneration = 0
 
     public init(registry: FolderSourceRegistry = FolderSourceRegistry(), writer: SidecarWriteQueue? = nil) {
         self.registry = registry
@@ -239,6 +258,12 @@ public final class FolderModel {
         photos = []
         listEpoch &+= 1
         positionCache.removeAll(keepingCapacity: true)
+        livePhotoResolutionTask?.cancel()
+        livePhotoResolutionTask = nil
+        livePhotoGeneration &+= 1
+        livePhotoPairs = [:]
+        stillURLByVideoURL = [:]
+        isResolvingLivePhotos = false
         currentURL = nil
         selection.removeAll()
         undoStack.removeAll()
@@ -359,6 +384,13 @@ public final class FolderModel {
         earlyRestoreApplied = false
         pendingFocusNames = []
         focusApplied = false
+        livePhotoResolutionTask?.cancel()
+        livePhotoResolutionTask = nil
+        livePhotoGeneration &+= 1
+        livePhotoPairs = [:]
+        stillURLByVideoURL = [:]
+        isResolvingLivePhotos = false
+        contentIdentifierCache.removeAll(keepingCapacity: true)
         for source in sources {
             source.reload()
         }
@@ -375,7 +407,32 @@ public final class FolderModel {
         case .photosUpdated(let updated):
             for photo in updated {
                 if let index = position(of: photo.url) {
-                    photos[index] = photo
+                    var nextPhoto = photo
+                    nextPhoto.livePhotoVideo = photos[index].livePhotoVideo
+                    photos[index] = nextPhoto
+                    if let existingPair = livePhotoPairs[photo.url] {
+                        livePhotoPairs[photo.url] = LivePhotoPair(
+                            still: nextPhoto,
+                            video: existingPair.video,
+                            contentIdentifier: existingPair.contentIdentifier
+                        )
+                    }
+                } else if let stillURL = stillURLByVideoURL[photo.url],
+                          let index = position(of: stillURL),
+                          let existingVideo = photos[index].livePhotoVideo {
+                    photos[index].livePhotoVideo = Photo.LivePhotoVideo(
+                        url: photo.url,
+                        format: photo.format,
+                        fileSize: photo.fileSize,
+                        modificationDate: photo.modificationDate,
+                        captureTime: photo.captureTime,
+                        contentIdentifier: existingVideo.contentIdentifier
+                    )
+                    livePhotoPairs[stillURL] = LivePhotoPair(
+                        still: photos[index],
+                        video: photo,
+                        contentIdentifier: existingVideo.contentIdentifier
+                    )
                 }
             }
             syncStatus()
@@ -386,7 +443,43 @@ public final class FolderModel {
     }
 
     private func rebuildPhotos(removed: Set<URL>) {
-        let merged = sources.flatMap(\.photos).sorted(by: Photo.isOrderedBefore)
+        let rawMerged = sources.flatMap(\.photos).sorted(by: Photo.isOrderedBefore)
+        let candidates = LivePhotoPairing.candidateFiles(in: rawMerged)
+        var identifiers: [URL: ContentIdentifier] = [:]
+        var uncached: [(key: ContentIDCacheKey, format: PhotoFormat)] = []
+        var seenUncached = Set<ContentIDCacheKey>()
+
+        for candidate in candidates {
+            let cacheKey = ContentIDCacheKey(
+                url: candidate.url,
+                fileSize: candidate.fileSize,
+                modificationDate: candidate.modificationDate
+            )
+            if let cached = contentIdentifierCache[cacheKey] {
+                if let id = cached {
+                    identifiers[candidate.url] = id
+                }
+            } else if seenUncached.insert(cacheKey).inserted {
+                uncached.append((cacheKey, candidate.format))
+            }
+        }
+
+        let paired = LivePhotoPairing.pair(rawMerged, identifiers: identifiers)
+        livePhotoPairs = paired.pairs
+        stillURLByVideoURL = paired.stillByVideoURL
+
+        if let current = currentURL, let mappedStill = paired.stillByVideoURL[current] {
+            currentURL = mappedStill
+        }
+        if !selection.isEmpty {
+            let remappedURLs = Set(selection.urls.map { paired.stillByVideoURL[$0] ?? $0 })
+            let remappedAnchor = selection.anchor.map { paired.stillByVideoURL[$0] ?? $0 }
+            if remappedURLs != selection.urls || remappedAnchor != selection.anchor {
+                selection = Selection(urls: remappedURLs, anchor: remappedAnchor)
+            }
+        }
+
+        let merged = paired.photos
         let oldIndex = currentIndex ?? 0
         photos = merged
         listEpoch &+= 1
@@ -396,6 +489,9 @@ public final class FolderModel {
         if merged.isEmpty {
             selection.removeAll()
             currentURL = nil
+            livePhotoResolutionTask?.cancel()
+            livePhotoResolutionTask = nil
+            isResolvingLivePhotos = false
             return
         }
 
@@ -411,6 +507,62 @@ public final class FolderModel {
             }
         } else {
             currentURL = shown.first?.url ?? merged.first?.url
+        }
+
+        if uncached.isEmpty {
+            livePhotoResolutionTask?.cancel()
+            livePhotoResolutionTask = nil
+            isResolvingLivePhotos = false
+        } else {
+            startLivePhotoResolution(for: uncached)
+        }
+    }
+
+    private func startLivePhotoResolution(for targets: [(key: ContentIDCacheKey, format: PhotoFormat)]) {
+        livePhotoResolutionTask?.cancel()
+        livePhotoGeneration &+= 1
+        let mine = livePhotoGeneration
+        isResolvingLivePhotos = true
+
+        livePhotoResolutionTask = Task(priority: .userInitiated) { [weak self] in
+            let token = Perf.begin(.livePhotoPairing)
+            let resolved = await withTaskGroup(of: (ContentIDCacheKey, ContentIdentifier?).self) { group in
+                var results: [(ContentIDCacheKey, ContentIdentifier?)] = []
+                results.reserveCapacity(targets.count)
+                var next = 0
+                let width = min(8, targets.count)
+
+                func addNext() {
+                    guard next < targets.count else { return }
+                    let target = targets[next]
+                    next += 1
+                    group.addTask {
+                        let id = await GatedRead.contentIdentifier(of: target.key.url, format: target.format)
+                        return (target.key, id)
+                    }
+                }
+
+                for _ in 0..<width { addNext() }
+                while let item = await group.next() {
+                    if Task.isCancelled {
+                        group.cancelAll()
+                        return results
+                    }
+                    results.append(item)
+                    addNext()
+                }
+                return results
+            }
+            Perf.end(token)
+
+            guard let self, mine == livePhotoGeneration, !Task.isCancelled else { return }
+            for (key, id) in resolved {
+                contentIdentifierCache[key] = id
+            }
+            isResolvingLivePhotos = false
+            rebuildPhotos(removed: [])
+            syncStatus()
+            applyPendingRestoreAndFocusIfNeeded()
         }
     }
 
@@ -521,7 +673,7 @@ public final class FolderModel {
             case .photos, .empty, .failed: true
             }
         }
-        if allScanned, !isReadingCaptureTimes, !isReadingSidecars {
+        if allScanned, !isReadingCaptureTimes, !isReadingSidecars, !isResolvingLivePhotos {
             if let session = pendingSession {
                 restoreLate(session)
             } else {

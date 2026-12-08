@@ -88,7 +88,9 @@ public struct OpenTarget: Sendable, Equatable {
         var seen = Set<URL>()
         for name in names {
             let exact = photos.first { photo in
-                photo.name == name || photo.companion?.url.lastPathComponent == name
+                photo.name == name
+                    || photo.companion?.url.lastPathComponent == name
+                    || photo.livePhotoVideo?.url.lastPathComponent == name
             }
             let found: Photo?
             if let exact {
@@ -96,7 +98,9 @@ public struct OpenTarget: Sendable, Equatable {
             } else {
                 let lowered = name.lowercased()
                 found = photos.first { photo in
-                    photo.name.lowercased() == lowered || photo.companion?.url.lastPathComponent.lowercased() == lowered
+                    photo.name.lowercased() == lowered
+                        || photo.companion?.url.lastPathComponent.lowercased() == lowered
+                        || photo.livePhotoVideo?.url.lastPathComponent.lowercased() == lowered
                 }
             }
             if let found, seen.insert(found.url).inserted {

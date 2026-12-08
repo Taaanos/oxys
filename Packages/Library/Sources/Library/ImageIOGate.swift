@@ -99,4 +99,16 @@ enum GatedRead {
             SidecarReader.read(photo: url, embeddedFallback: format.hasEmbeddedXMP, index: index, naming: naming)
         }
     }
+
+    static func contentIdentifier(of url: URL, format: PhotoFormat) async -> ContentIdentifier? {
+        let raw: String? = switch format {
+        case .heic, .jpeg:
+            LivePhotoMetadata.readStillContentIdentifier(from: url)
+        case .mov:
+            await LivePhotoMetadata.readVideoContentIdentifier(from: url)
+        case .arw, .cr2, .cr3, .nef, .raf, .dng, .orf, .rw2, .pef, .tiff, .jxl, .mp4, .m4v:
+            nil
+        }
+        return raw.flatMap(ContentIdentifier.init)
+    }
 }

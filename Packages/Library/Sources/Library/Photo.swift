@@ -88,6 +88,34 @@ public struct Photo: Sendable, Identifiable, Hashable {
         public let modificationDate: Date
     }
 
+    /// The short MOV paired with a Live Photo still (ADR-018, B-34).
+    public var livePhotoVideo: LivePhotoVideo?
+
+    public struct LivePhotoVideo: Sendable, Hashable {
+        public let url: URL
+        public let format: PhotoFormat
+        public let fileSize: Int
+        public let modificationDate: Date
+        public let captureTime: Date?
+        public let contentIdentifier: ContentIdentifier
+
+        public init(
+            url: URL,
+            format: PhotoFormat,
+            fileSize: Int,
+            modificationDate: Date,
+            captureTime: Date?,
+            contentIdentifier: ContentIdentifier
+        ) {
+            self.url = url
+            self.format = format
+            self.fileSize = fileSize
+            self.modificationDate = modificationDate
+            self.captureTime = captureTime
+            self.contentIdentifier = contentIdentifier
+        }
+    }
+
     public var id: URL { url }
     public var name: String { url.lastPathComponent }
     public var mediaKind: MediaKind { format.mediaKind }
@@ -96,6 +124,7 @@ public struct Photo: Sendable, Identifiable, Hashable {
     public var folderURL: URL { url.deletingLastPathComponent().standardizedFileURL }
 
     public var isPair: Bool { companion != nil }
+    public var isLivePhoto: Bool { livePhotoVideo != nil }
     /// The file whose pixels Loupe, Compare and Grid show: the companion of a pair, else the photo itself.
     public var shownURL: URL { companion?.url ?? url }
     public var shownFormat: PhotoFormat { companion?.format ?? format }
@@ -103,8 +132,13 @@ public struct Photo: Sendable, Identifiable, Hashable {
     public var shownModificationDate: Date { companion?.modificationDate ?? modificationDate }
     /// True when the pixels on screen come from a RAW container (a pair shows its JPEG, so it does not).
     public var showsRaw: Bool { shownFormat.isRaw }
-    /// Every file of the frame, for Reveal in Finder: the RAW, then the companion.
-    public var files: [URL] { companion.map { [url, $0.url] } ?? [url] }
+    /// Every file of the frame, for Reveal in Finder: the primary file, then any paired companion or Live Photo MOV.
+    public var files: [URL] {
+        var result = [url]
+        if let companion { result.append(companion.url) }
+        if let livePhotoVideo { result.append(livePhotoVideo.url) }
+        return result
+    }
 
     /// The time the photo sorts by: capture time, else the file's modification date (screenshots, exported JPEGs).
     public var sortDate: Date { captureTime ?? modificationDate }

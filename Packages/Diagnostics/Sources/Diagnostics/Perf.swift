@@ -57,6 +57,8 @@ public enum PerfInterval: String, CaseIterable, Sendable {
     case exportEncode = "export-encode"
     /// Trial-encoding sample photos in the background to estimate export size (V-39).
     case exportEstimate = "export-estimate"
+    /// Resolving Live Photo still-and-video pairs across open folders (B-34).
+    case livePhotoPairing = "live-photo-pairing"
     /// Giving the allocator's free pages back to the system once the frame pipeline is idle (P-04).
     case memoryRelief = "memory-relief"
 
@@ -89,6 +91,7 @@ public enum PerfInterval: String, CaseIterable, Sendable {
         case .exportDevelop: "export-develop"
         case .exportEncode: "export-encode"
         case .exportEstimate: "export-estimate"
+        case .livePhotoPairing: "live-photo-pairing"
         case .memoryRelief: "memory-relief"
         }
     }

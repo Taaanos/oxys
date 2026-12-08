@@ -5,6 +5,16 @@ All notable changes to Oxys. The format follows [Keep a Changelog](https://keepa
 ## [Unreleased]
 
 ### Added
+- Video culling: Grid shows video thumbnails with a duration badge and a media type filter. Loupe plays videos with scrub controls. Photo-only actions are blocked on videos.
+- Multiple folders: open folders in native tabs, merge tabs into one view, and separate them again. A safe selector picks nested folders. Drag several folders to open them. Export keeps the merged layout. Oxys asks to restore earlier sessions.
+- Bursts: Grid collapses capture-time bursts into stacks, and Loupe shows a mini film strip. `Reject Rest of Burst` and `⌥⌘B` (jump between bursts) help you cull fast. Stacking supports custom gap units and calendar-day grouping.
+- Autofocus point overlay for Sony and Nikon Z cameras.
+- JPEG XL still images: view them and read their metadata and embedded XMP.
+- Photo Mechanic `ColorClass` 1 to 5 is read as a color label when no other label exists.
+- Copy Originals (`⌘C`, context menu) and copy-only drag and drop to Finder.
+- Open folders and photos by Dock drop, Open With, and the Services menu.
+- Export shows an estimated file size. A maximum file size caps JPEG and HEIC output.
+- Command Bar and Settings > Keys find commands by intent, not only by exact name.
 - Command Bar (`⌘K`, or `?` alias): search and run any enabled command for the current view, and inspect your current shortcuts.
 - Right-click context menu on photos in Grid, Loupe, Compare, and the film strip: Rate, Reject, Label, Reveal in Finder, Copy Path, native macOS Share submenu, Edit in External Editor / Edit In, and Export.
 - Copy Path (`⌥⌘C`) copies newline-separated file paths for the selection or active photo.
@@ -21,6 +31,13 @@ All notable changes to Oxys. The format follows [Keep a Changelog](https://keepa
 - HIG polish across menus, overlays, and chrome: `Peaking Mode` and `Info Overlay` submenus, SF Symbols on menu items, Liquid Glass `Select by Rating or Label…` (`⌥⌘A`) floating palette, inline search fields, transient clipping thresholds popover, and native empty states and quit alert.
 
 ### Fixed
+- Export replaces an existing XMP sidecar when it writes developed or embedded JPEGs.
+- The Services menu item is on by default.
+- The burst badge moves to the top-left of the thumbnail.
+- A folder dropped on the Dock focuses the existing full-screen window.
+- Oxys keeps running in the Dock after you close the main window.
+- Editors that need command-line arguments start through Launch Services.
+- Zero-length and truncated JPEG files no longer break SOF parsing.
 - Opening a new folder resets filter and sort.
 - Standard text editing and defocus behavior in the filter bar search field.
 - `XMPPatcher` apostrophe escaping, `KeyRouter` unowned auto-repeat handling, `FocusMode` saved-off panel restoration, and `RawFrameCache` inflight cancellation.
