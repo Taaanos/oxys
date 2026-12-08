@@ -316,10 +316,12 @@ public enum BurstCellState: Sendable, Equatable {
 public struct BurstGridEntry: Sendable, Equatable {
     public let photo: Photo
     public let burst: BurstCellState?
+    public let livePhoto: LivePhotoCellState?
 
-    public init(photo: Photo, burst: BurstCellState?) {
+    public init(photo: Photo, burst: BurstCellState?, livePhoto: LivePhotoCellState? = nil) {
         self.photo = photo
         self.burst = burst
+        self.livePhoto = livePhoto
     }
 
     public func contains(_ url: URL) -> Bool {

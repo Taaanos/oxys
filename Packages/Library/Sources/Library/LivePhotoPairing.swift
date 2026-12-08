@@ -65,6 +65,8 @@ public enum LivePhotoPairing {
         public let photos: [Photo]
         public let pairs: [URL: LivePhotoPair]
         public let stillByVideoURL: [URL: URL]
+        public let splitPairs: [URL: LivePhotoPair]
+        public let splitStillByVideoURL: [URL: URL]
     }
 
     private struct FolderGroupKey: Hashable {
@@ -110,7 +112,12 @@ public enum LivePhotoPairing {
 
     /// Pairs eligible stills with eligible MOVs by stem and Content Identifier.
     /// Same-folder 1-to-1 matches resolve first, then cross-folder 1-to-1 matches.
-    public static func pair(_ photos: [Photo], identifiers: [URL: ContentIdentifier]) -> Result {
+    /// Pairs whose still URL is in `splitStillURLs` stay separated as plain items while recording `splitPairs`.
+    public static func pair(
+        _ photos: [Photo],
+        identifiers: [URL: ContentIdentifier],
+        splitStillURLs: Set<URL> = []
+    ) -> Result {
         var sameFolderStills: [FolderGroupKey: [Int]] = [:]
         var sameFolderVideos: [FolderGroupKey: [Int]] = [:]
 
@@ -179,19 +186,39 @@ public enum LivePhotoPairing {
                 copy.livePhotoVideo = nil
                 return copy
             }
-            return Result(photos: cleared, pairs: [:], stillByVideoURL: [:])
+            return Result(photos: cleared, pairs: [:], stillByVideoURL: [:], splitPairs: [:], splitStillByVideoURL: [:])
+        }
+
+        var activeVideoForStill: [Int: Int] = [:]
+        var activeIDForStill: [Int: ContentIdentifier] = [:]
+        var splitVideoForStill: [Int: Int] = [:]
+        var splitIDForStill: [Int: ContentIdentifier] = [:]
+        var activeUsedVideos = Set<Int>()
+
+        for (stillIndex, videoIndex) in matchedVideoForStill {
+            guard let id = matchedIDForStill[stillIndex] else { continue }
+            if splitStillURLs.contains(photos[stillIndex].url) {
+                splitVideoForStill[stillIndex] = videoIndex
+                splitIDForStill[stillIndex] = id
+            } else {
+                activeVideoForStill[stillIndex] = videoIndex
+                activeIDForStill[stillIndex] = id
+                activeUsedVideos.insert(videoIndex)
+            }
         }
 
         var resultPhotos: [Photo] = []
-        resultPhotos.reserveCapacity(photos.count - usedVideos.count)
+        resultPhotos.reserveCapacity(photos.count - activeUsedVideos.count)
         var pairs: [URL: LivePhotoPair] = [:]
         var stillByVideoURL: [URL: URL] = [:]
+        var splitPairs: [URL: LivePhotoPair] = [:]
+        var splitStillByVideoURL: [URL: URL] = [:]
 
         for (index, photo) in photos.enumerated() {
-            if usedVideos.contains(index) { continue }
+            if activeUsedVideos.contains(index) { continue }
             var copy = photo
-            if let videoIndex = matchedVideoForStill[index],
-               let id = matchedIDForStill[index] {
+            if let videoIndex = activeVideoForStill[index],
+               let id = activeIDForStill[index] {
                 let video = photos[videoIndex]
                 copy.livePhotoVideo = Photo.LivePhotoVideo(
                     url: video.url,
@@ -207,10 +234,24 @@ public enum LivePhotoPairing {
                 }
             } else {
                 copy.livePhotoVideo = nil
+                if let videoIndex = splitVideoForStill[index],
+                   let id = splitIDForStill[index] {
+                    let video = photos[videoIndex]
+                    if let pair = LivePhotoPair(still: copy, video: video, contentIdentifier: id) {
+                        splitPairs[copy.url] = pair
+                        splitStillByVideoURL[video.url] = copy.url
+                    }
+                }
             }
             resultPhotos.append(copy)
         }
 
-        return Result(photos: resultPhotos, pairs: pairs, stillByVideoURL: stillByVideoURL)
+        return Result(
+            photos: resultPhotos,
+            pairs: pairs,
+            stillByVideoURL: stillByVideoURL,
+            splitPairs: splitPairs,
+            splitStillByVideoURL: splitStillByVideoURL
+        )
     }
 }

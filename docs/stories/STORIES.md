@@ -152,8 +152,8 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-33 | Loupe video playback, scrub controls, and photo-only action guards | B-32, M-03, M-05, M-06 | done |
 | **Phase 3** | **Live Photo pairs** | | |
 | B-34 | Live Photo pair model and cross-folder pairing | B-31 | done |
-| B-35 | Grid badge, expand setting, and Loupe autoplay | B-34, B-32, B-33 | todo |
-| B-36 | Delete dialog, Split, and Rejoin | B-34, B-35 | todo |
+| B-35 | Grid badge, expand setting, and Loupe autoplay | B-34, B-32, B-33 | done |
+| B-36 | Delete dialog, Split, and Rejoin | B-34, B-35 | done |
 
 
 

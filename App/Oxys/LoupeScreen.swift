@@ -22,7 +22,17 @@ struct LoupeScreen: View {
                             return model.beginPhotoDrag(targets: [url], event: event, in: view)
                         },
                         onSwipe: { delta in model.commands.perform(delta > 0 ? "nav.next" : "nav.previous") },
-                        onPinchToGrid: { model.commands.perform("view.grid") })
+                        onPinchToGrid: { model.commands.perform("view.grid") },
+                        acceptsLongPress: {
+                            loupe.shown?.isLivePhoto == true && !loupe.presented.isVideo && loupe.failure == nil
+                        },
+                        onLongPressBegan: { loupe.livePhoto.beginHoldReplay() },
+                        onLongPressEnded: { loupe.livePhoto.endHoldReplay() })
+            if active, loupe.shown?.isLivePhoto == true, !loupe.presented.isVideo {
+                LoupeLivePhotoOverlay(livePhoto: loupe.livePhoto)
+                    .opacity(loupe.livePhoto.isOverlayVisible ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
             if case .video(let videoPhoto) = loupe.presented {
                 LoupeVideoStage(
                     photo: videoPhoto,
@@ -41,6 +51,17 @@ struct LoupeScreen: View {
             }
             if model.exifVisible, let exif = loupe.exif, loupe.failure == nil {
                 ExifPanel(info: exif, focused: Bindable(loupe).focusedExifField)
+            }
+            if active, loupe.shown?.isLivePhoto == true, !loupe.presented.isVideo,
+               loupe.failure == nil, !model.exifVisible, !model.focus.isOn {
+                LoupeLivePhotoBadge(
+                    isPlaying: loupe.livePhoto.state.isPlaying,
+                    onBeginHold: { loupe.livePhoto.beginHoldReplay() },
+                    onEndHold: { loupe.livePhoto.endHoldReplay() },
+                    onCommandReplay: { loupe.replayLivePhoto() }
+                )
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             // The inspector has its own Histogram section, so the corner one steps aside while it is open.
             if model.histogramVisible, !model.inspectorVisible, let histogram = loupe.histogram, loupe.failure == nil {
@@ -110,6 +131,9 @@ private struct LoupeCanvas: NSViewRepresentable {
     let onBeginFileDrag: @MainActor (NSEvent, NSView) -> Bool
     let onSwipe: @MainActor (Int) -> Void
     let onPinchToGrid: @MainActor () -> Void
+    let acceptsLongPress: @MainActor () -> Bool
+    let onLongPressBegan: @MainActor () -> Void
+    let onLongPressEnded: @MainActor () -> Void
 
     func makeNSView(context: Context) -> LoupeView {
         let view = LoupeView()
@@ -118,6 +142,9 @@ private struct LoupeCanvas: NSViewRepresentable {
         view.onBeginFileDrag = onBeginFileDrag
         view.onSwipe = onSwipe
         view.onPinchToGrid = onPinchToGrid
+        view.acceptsLongPress = acceptsLongPress
+        view.onLongPressBegan = onLongPressBegan
+        view.onLongPressEnded = onLongPressEnded
         return view
     }
 
@@ -126,6 +153,9 @@ private struct LoupeCanvas: NSViewRepresentable {
         view.onBeginFileDrag = onBeginFileDrag
         view.onSwipe = onSwipe
         view.onPinchToGrid = onPinchToGrid
+        view.acceptsLongPress = acceptsLongPress
+        view.onLongPressBegan = onLongPressBegan
+        view.onLongPressEnded = onLongPressEnded
     }
 }
 
@@ -204,6 +234,10 @@ struct InfoStrip: View {
             Text("RAW+JPEG").font(.caption.weight(.semibold)).foregroundStyle(Plate.secondary)
                 .help("\(photo.name) and \(companion.url.lastPathComponent) are one frame; the decision goes to both")
         }
+        if let liveVideo = photo.livePhotoVideo {
+            Text("LIVE").font(.caption.weight(.semibold)).foregroundStyle(Plate.secondary)
+                .help("\(photo.name) and \(liveVideo.url.lastPathComponent) are a Live Photo pair; the sidecar goes next to \(photo.name)")
+        }
         if let burst {
             Text(burst.badgeText).font(.callout.monospacedDigit()).foregroundStyle(Plate.secondary).lineLimit(1)
         }
@@ -229,7 +263,7 @@ struct InfoStrip: View {
     }
 
     private func spoken(_ photo: Photo) -> String {
-        ([photo.name, folderLabel, photo.isPair ? "RAW and JPEG" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken + (videoDuration.map { ", \($0.spokenSummary)" } ?? "")
+        ([photo.name, folderLabel, photo.isPair ? "RAW and JPEG" : nil, photo.isLivePhoto ? "Live Photo" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken + (videoDuration.map { ", \($0.spokenSummary)" } ?? "")
     }
 
     /// Two glass capsules (D-11): the photo's state at the leading edge and the truth badge at the trailing edge, so only

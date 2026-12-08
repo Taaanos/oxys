@@ -105,6 +105,8 @@ final class LoupeController {
 
     private(set) var presented: PresentedContent = .empty
     let video = LoupeVideoController()
+    let livePhoto = LoupeLivePhotoController()
+    static var livePhotoAutoplay: Bool { LivePhotoSettings.autoplayInLoupe }
 
     /// The photo on screen and the error (if any) that replaced its image. Updated together with the frame,
     /// so the info strip never describes a different photo than the one shown.
@@ -239,6 +241,7 @@ final class LoupeController {
         guard canPeak else { return }
         let token = Perf.begin(.peaking)
         peakingOn.toggle()
+        if peakingOn { livePhoto.cancelPlayback() }
         paint(token: token) { $0.setPeaking(peakingOn ? PeakingSettings.style : nil, token: $1) }
         announce(peakingOn ? "Focus peaking on, \(peakingMode.title)" : "Focus peaking off")
     }
@@ -255,6 +258,7 @@ final class LoupeController {
         peakingMode = mode
         PeakingSettings.setMode(mode)
         peakingOn = true
+        livePhoto.cancelPlayback()
         paint(token: token) { $0.setPeaking(PeakingSettings.style, token: $1) }
         announce("Focus peaking on, \(mode.title)")
     }
@@ -278,6 +282,7 @@ final class LoupeController {
         guard canPeak else { return }
         let token = Perf.begin(.focusPoints)
         focusPointsOn.toggle()
+        if focusPointsOn { livePhoto.cancelPlayback() }
         paint(token: token) { $0.setShowFocusPoints(focusPointsOn, token: $1) }
         let compare = compareCanvases()
         let hasMarks = compare.isEmpty ? !(canvas?.focusMarks.isEmpty ?? true) : compare.contains { !$0.focusMarks.isEmpty }
@@ -364,6 +369,7 @@ final class LoupeController {
         guard canClip else { return }
         let token = Perf.begin(.clipping)
         highlightsOn.toggle()
+        if highlightsOn { livePhoto.cancelPlayback() }
         applyClipping(token: token)
         announce(clippingPhrase("Highlight clipping", on: highlightsOn, stats: clippingStats?.highlightText))
     }
@@ -373,6 +379,7 @@ final class LoupeController {
         guard canClip else { return }
         let token = Perf.begin(.clipping)
         shadowsOn.toggle()
+        if shadowsOn { livePhoto.cancelPlayback() }
         applyClipping(token: token)
         announce(clippingPhrase("Shadow clipping", on: shadowsOn, stats: clippingStats?.shadowText))
     }
@@ -473,6 +480,7 @@ final class LoupeController {
             canvas?.onZoomChange = { [weak self] info in
                 self?.zoomInfo = info
                 self?.sayZoom(info)
+                self?.livePhoto.zoomChanged(isFit: info?.level.isFit ?? true)
                 if self?.showingScreenSize == true, info?.level.isFit == false { self?.wantsFullSizeNow = true }
                 self?.developAtActualSizeIfNeeded()
             }
@@ -509,6 +517,7 @@ final class LoupeController {
             restoreTask = nil
             stopDeveloping()
             video.clear()
+            livePhoto.clear()
             presented = .empty
             setExif(nil, loaded: false, redrawMarks: false)
             canvas?.show(nil)
@@ -523,6 +532,7 @@ final class LoupeController {
         earlyQuick = nil
         stopDeveloping()
         video.clear()
+        livePhoto.clear()
         presented = .empty
         canvas?.show(nil)
         canvas?.releaseIdleMasks()
@@ -640,6 +650,7 @@ final class LoupeController {
         earlyQuick = nil
         stopDeveloping()
         video.clear()
+        livePhoto.clear()
         rawWanted = []
         previewHeld = []
         rawNeighbors = []
@@ -691,6 +702,7 @@ final class LoupeController {
         if photo.isVideo {
             earlyQuick?.task.cancel()
             earlyQuick = nil
+            livePhoto.clear()
             canvas.show(nil)
             presented = .video(photo: photo)
             zoomInfo = nil
@@ -723,6 +735,7 @@ final class LoupeController {
             lastPreviewLongSide = CGFloat(max(developed.width, developed.height))
             canvas.setAccessibilityLabel("\(photo.name), RAW, \(developed.width) by \(developed.height) pixels")
             FrameLog.record(cursor: folder.currentURL, displayed: photo.url, kind: "raw")
+            livePhoto.select(photo: photo, autoplay: Self.livePhotoAutoplay, isFit: zoomInfo?.level.isFit ?? true)
             developNeighbors(after: photo)
             return
         }
@@ -752,6 +765,7 @@ final class LoupeController {
                 lastPreviewLongSide = CGFloat(max(quick.width, quick.height))
                 wantsFullSizeNow = false
                 canvas.setAccessibilityLabel("\(photo.name), \(quick.width) by \(quick.height) pixels")
+                livePhoto.select(photo: photo, autoplay: Self.livePhotoAutoplay, isFit: zoomInfo?.level.isFit ?? true)
                 // Wait for the cursor to stay, or for a zoom that needs the real pixels.
                 var waited = Duration.zero
                 while waited < Self.dwellBeforeFullSize, !wantsFullSizeNow, !Task.isCancelled {
@@ -807,6 +821,7 @@ final class LoupeController {
         // The full-size frame replaces the screen-size one in place: same picture, more pixels, the view stays put.
         canvas.show(frame.image, keyToFrame: token, sameZoom: same, keepView: quickShown)
         FrameLog.record(cursor: folder.currentURL, displayed: photo.url, kind: "preview")
+        livePhoto.select(photo: photo, autoplay: Self.livePhotoAutoplay, isFit: zoomInfo?.level.isFit ?? true)
         // Back on a photo that was in RAW mode: its decode is still cached, or the mode lapses (V-02/Q1).
         // In Always mode every RAW is wanted, unless sent back to the preview with `R` (V-03).
         let always = rawMode == .always && photo.showsRaw && !previewHeld.contains(photo.url)
@@ -991,9 +1006,18 @@ final class LoupeController {
         !Task.isCancelled && isDecodingAllowed && folder.currentURL == photo.url
     }
 
+    func replayLivePhoto() {
+        guard isActive, let photo = shown, photo.isLivePhoto, !presented.isVideo, failure == nil else { return }
+        if zoomInfo?.level.isFit == false {
+            canvas?.setZoom(.fit, token: Perf.begin(.zoom))
+        }
+        livePhoto.triggerCommandReplay()
+    }
+
     private func showFailure(_ error: any Error, photo: Photo, canvas: LoupeView) {
         let token = takeToken()
         let message = (error as? PreviewError)?.localizedDescription ?? error.localizedDescription
+        livePhoto.clear()
         presented = .failed(photo: photo, message: message)
         updateExif(for: photo, redrawMarks: false)
         canvas.setAccessibilityLabel("\(photo.name). \(message)")

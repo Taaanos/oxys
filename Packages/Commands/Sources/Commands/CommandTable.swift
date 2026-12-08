@@ -430,6 +430,9 @@ public struct CommandTable: Sendable {
         Command("file.extract", "Export…", menu: .init(.photo, group: 4), requires: .photos,
                 symbol: "square.and.arrow.down", keys: [Shortcut(.position(.e), [.command, .shift])],
                 aliases: ["save", "jpeg", "heic", "jpg", "extract", "develop", "convert"]),
+        Command("file.moveToTrash", "Move to Trash", menu: .init(.photo, group: 4), modes: cull, requires: .photos,
+                symbol: "trash", keys: [Shortcut(.position(.delete), [.command])],
+                aliases: ["delete", "remove", "bin", "toss", "live"]),
         Command("file.extractCancel", "Cancel Export", menu: .init(.photo, group: 5), requiresWindow: false,
                 keys: [Shortcut(.position(.period), [.command])], aliases: ["stop", "abort"]),
 
@@ -457,6 +460,26 @@ public struct CommandTable: Sendable {
         Command("video.seekForward", "Seek Forward 5s", menu: .init(.view, group: 7), modes: loupe, requires: .photos,
                 kind: .action(.repeating), symbol: "goforward.5", keys: [Shortcut(.position(.l))],
                 aliases: ["video", "forward", "skip", "scrub", "playback", "clip"]),
+
+        // Live Photos (B-35, ADR-018): Grid expand/collapse and silent Loupe autoplay/replay.
+        Command("video.livePhotoAutoplay", "Autoplay Live Photos", menu: .init(.view, group: 7, submenu: "Live Photos"),
+                kind: .toggle, symbol: "livephoto.play",
+                aliases: ["live", "photo", "motion", "silent", "autoplay"]),
+        Command("video.livePhotoReplay", "Replay Live Photo", menu: .init(.view, group: 7, submenu: "Live Photos"), modes: loupe, requires: .photos,
+                symbol: "livephoto.play", keys: [Shortcut(.position(.space), [.option])],
+                aliases: ["live", "photo", "play", "motion", "replay"]),
+        Command("view.livePhotoToggleExpand", "Expand Live Photo", menu: .init(.view, group: 7, submenu: "Live Photos"), modes: grid, requires: .photos,
+                symbol: "livephoto", keys: [Shortcut(.position(.l), [.command, .option])],
+                aliases: ["live", "photo", "pair", "collapse", "mov"]),
+        Command("view.livePhotoExpandAll", "Expand All Live Photos", menu: .init(.view, group: 7, submenu: "Live Photos"), modes: grid, requires: .photos,
+                symbol: "rectangle.expand.vertical", keys: [Shortcut(.position(.l), [.command, .option, .shift])],
+                aliases: ["live", "photo", "pair", "collapse", "all"]),
+        Command("photo.livePhotoSplit", "Split Live Photo", menu: .init(.view, group: 7, submenu: "Live Photos"), modes: cull, requires: .photos,
+                symbol: "rectangle.split.2x1",
+                aliases: ["live", "photo", "pair", "separate", "unpair", "mov", "video"]),
+        Command("photo.livePhotoRejoin", "Rejoin Live Photo", menu: .init(.view, group: 7, submenu: "Live Photos"), modes: cull, requires: .photos,
+                symbol: "link",
+                aliases: ["live", "photo", "pair", "merge", "combine", "mov", "video"]),
     ])
 
     private static let grid: Set<ViewMode> = [.grid]

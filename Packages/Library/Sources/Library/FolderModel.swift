@@ -80,6 +80,8 @@ public final class FolderModel {
     public private(set) var isReadingCaptureTimes = false
     public private(set) var isReadingSidecars = false
     public private(set) var livePhotoPairs: [URL: LivePhotoPair] = [:]
+    public private(set) var splitLivePhotoStills: Set<URL> = []
+    public private(set) var splitLivePhotoPairs: [URL: LivePhotoPair] = [:]
     public private(set) var isResolvingLivePhotos = false
 
     /// Returns the Live Photo pair for either the still URL or the paired MOV URL.
@@ -111,6 +113,9 @@ public final class FolderModel {
 
     /// Collapsed/expanded state for bursts in Grid.
     public var burstExpansion = BurstExpansionState()
+
+    /// Collapsed/expanded state for Live Photo pairs in Grid (ADR-018, B-35).
+    public var livePhotoExpansion = LivePhotoExpansionState()
 
     /// The filter and sort bar's settings (M-20).
     public private(set) var filter = PhotoFilter() { didSet { visibleVersion &+= 1 } }
@@ -196,6 +201,7 @@ public final class FolderModel {
     @ObservationIgnored private var positionCache: [URL: Int] = [:]
     @ObservationIgnored private var contentIdentifierCache: [ContentIDCacheKey: ContentIdentifier?] = [:]
     @ObservationIgnored private var stillURLByVideoURL: [URL: URL] = [:]
+    @ObservationIgnored private var splitStillURLByVideoURL: [URL: URL] = [:]
     @ObservationIgnored private var livePhotoResolutionTask: Task<Void, Never>?
     @ObservationIgnored private var livePhotoGeneration = 0
 
@@ -263,12 +269,16 @@ public final class FolderModel {
         livePhotoGeneration &+= 1
         livePhotoPairs = [:]
         stillURLByVideoURL = [:]
+        splitLivePhotoStills = []
+        splitLivePhotoPairs = [:]
+        splitStillURLByVideoURL = [:]
         isResolvingLivePhotos = false
         currentURL = nil
         selection.removeAll()
         undoStack.removeAll()
         filter = PhotoFilter()
         burstExpansion.resetOverrides()
+        livePhotoExpansion.resetOverrides()
         newFileCount = 0
         isReadOnly = false
         unsavedCount = 0
@@ -378,6 +388,7 @@ public final class FolderModel {
         undoStack.removeAll()
         filter = PhotoFilter()
         burstExpansion.resetOverrides()
+        livePhotoExpansion.resetOverrides()
         savedCopy = nil
         isBannerDismissed = false
         pendingSession = saved
@@ -389,6 +400,9 @@ public final class FolderModel {
         livePhotoGeneration &+= 1
         livePhotoPairs = [:]
         stillURLByVideoURL = [:]
+        splitLivePhotoStills = []
+        splitLivePhotoPairs = [:]
+        splitStillURLByVideoURL = [:]
         isResolvingLivePhotos = false
         contentIdentifierCache.removeAll(keepingCapacity: true)
         for source in sources {
@@ -464,16 +478,41 @@ public final class FolderModel {
             }
         }
 
-        let paired = LivePhotoPairing.pair(rawMerged, identifiers: identifiers)
+        if !removed.isEmpty {
+            for url in removed {
+                splitLivePhotoStills.remove(url)
+                if let stillURL = splitStillURLByVideoURL[url] {
+                    splitLivePhotoStills.remove(stillURL)
+                }
+                livePhotoExpansion.removeOverride(url)
+                if let stillURL = stillURLByVideoURL[url] {
+                    livePhotoExpansion.removeOverride(stillURL)
+                }
+            }
+        }
+
+        let paired = LivePhotoPairing.pair(
+            rawMerged,
+            identifiers: identifiers,
+            splitStillURLs: splitLivePhotoStills
+        )
         livePhotoPairs = paired.pairs
         stillURLByVideoURL = paired.stillByVideoURL
+        splitLivePhotoPairs = paired.splitPairs
+        splitStillURLByVideoURL = paired.splitStillByVideoURL
 
-        if let current = currentURL, let mappedStill = paired.stillByVideoURL[current] {
+        if let current = currentURL, let mappedStill = paired.stillByVideoURL[current], !livePhotoExpansion.isExpanded(mappedStill) {
             currentURL = mappedStill
         }
         if !selection.isEmpty {
-            let remappedURLs = Set(selection.urls.map { paired.stillByVideoURL[$0] ?? $0 })
-            let remappedAnchor = selection.anchor.map { paired.stillByVideoURL[$0] ?? $0 }
+            let remappedURLs = Set(selection.urls.map { url in
+                guard let mappedStill = paired.stillByVideoURL[url], !livePhotoExpansion.isExpanded(mappedStill) else { return url }
+                return mappedStill
+            })
+            let remappedAnchor = selection.anchor.map { url in
+                guard let mappedStill = paired.stillByVideoURL[url], !livePhotoExpansion.isExpanded(mappedStill) else { return url }
+                return mappedStill
+            }
             if remappedURLs != selection.urls || remappedAnchor != selection.anchor {
                 selection = Selection(urls: remappedURLs, anchor: remappedAnchor)
             }
@@ -496,13 +535,14 @@ public final class FolderModel {
         }
 
         let shown = visible
-        selection.retain(shown)
+        let selectablePhotos = gridEntries.map(\.photo)
+        selection.retain(selectablePhotos)
         if !removed.isEmpty {
-            if let currentURL, removed.contains(currentURL) || !shown.contains(where: { $0.url == currentURL }) {
+            if let currentURL, removed.contains(currentURL) || !selectablePhotos.contains(where: { $0.url == currentURL }) {
                 self.currentURL = shown.isEmpty ? nil : shown[min(oldIndex, shown.count - 1)].url
             }
         } else if let currentURL {
-            if !merged.contains(where: { $0.url == currentURL }) {
+            if !selectablePhotos.contains(where: { $0.url == currentURL }) {
                 self.currentURL = shown.first?.url ?? merged.first?.url
             }
         } else {
@@ -767,11 +807,22 @@ public final class FolderModel {
     }
 
     public func decision(for url: URL) -> Decision? {
-        guard let i = position(of: url) else { return nil }
+        let canonical = stillURLByVideoURL[url] ?? url
+        guard let i = position(of: canonical) else { return nil }
         return photos[i].decision
     }
 
-    public var currentPhoto: Photo? { currentIndex.map { visible[$0] } }
+    public var currentPhoto: Photo? {
+        if let i = currentIndex { return visible[i] }
+        guard let currentURL,
+              let stillURL = stillURLByVideoURL[currentURL],
+              let pair = livePhotoPairs[stillURL],
+              let stillIndex = position(of: stillURL) else { return nil }
+        var video = pair.video
+        video.decision = photos[stillIndex].decision
+        video.sidecar = photos[stillIndex].sidecar
+        return video
+    }
 
     // MARK: bursts
 
@@ -802,17 +853,193 @@ public final class FolderModel {
     /// Visual burst connection marks for `displayed`. Empty (all nil) when burst grouping is off or not sorted by capture time.
     public func burstMarks(for displayed: [Photo]) -> [BurstMark?] {
         guard stackRule.isEnabled, filter.sortKey == .captureTime else { return Array(repeating: nil, count: displayed.count) }
-        return BurstGrouping.marks(for: displayed, members: burstMembers)
+        var members = burstMembers
+        if !livePhotoPairs.isEmpty {
+            for (videoURL, stillURL) in stillURLByVideoURL {
+                if let member = members[stillURL] {
+                    members[videoURL] = member
+                }
+            }
+        }
+        return BurstGrouping.marks(for: displayed, members: members)
     }
 
     /// True when bursts can be grouped and collapsed in Grid.
     public var canCollapseBursts: Bool { stackRule.isEnabled && filter.sortKey == .captureTime }
 
-    /// Grid cells after folding collapsed multi-frame bursts into their cover photo.
+    /// Grid cells after folding collapsed multi-frame bursts and expanding any expanded Live Photo pairs.
     public var gridEntries: [BurstGridEntry] {
         let shown = visible
-        guard canCollapseBursts else { return shown.map { BurstGridEntry(photo: $0, burst: nil) } }
-        return BurstGrouping.gridEntries(from: shown, members: burstMembers, expansion: burstExpansion)
+        let base = canCollapseBursts
+            ? BurstGrouping.gridEntries(from: shown, members: burstMembers, expansion: burstExpansion)
+            : shown.map { BurstGridEntry(photo: $0, burst: nil) }
+        let allowExpandedVideo = !(filter.isNarrowing && filter.mediaType == .photos)
+        return LivePhotoGridProjection.expand(
+            entries: base,
+            pairs: livePhotoPairs,
+            expansion: livePhotoExpansion,
+            allowExpandedVideo: allowExpandedVideo
+        )
+    }
+
+    /// Still URL for `url` when it belongs to a Live Photo pair (still or paired MOV), else nil.
+    public func livePhotoStillURL(for url: URL) -> URL? {
+        if livePhotoPairs[url] != nil { return url }
+        return stillURLByVideoURL[url]
+    }
+
+    /// Distinct Live Photo still URLs currently visible as expandable cells in Grid (excludes collapsed burst covers).
+    public var visibleLivePhotoStillURLs: Set<URL> {
+        var result = Set<URL>()
+        for entry in gridEntries where entry.burst?.isCollapsed != true {
+            if let livePhoto = entry.livePhoto {
+                result.insert(livePhoto.stillURL)
+            }
+        }
+        return result
+    }
+
+    /// True when every visible Live Photo in Grid is expanded (or default mode is expanded when none are visible).
+    public var areAllLivePhotosExpanded: Bool {
+        livePhotoExpansion.areAllExpanded(in: visibleLivePhotoStillURLs)
+    }
+
+    /// Toggles a single Live Photo pair between collapsed (1 cell) and expanded (2 cells) in Grid.
+    public func toggleLivePhoto(_ stillURL: URL) {
+        livePhotoExpansion.toggle(stillURL)
+        normalizeSelectionForCollapsedLivePhotos()
+    }
+
+    /// Expands or collapses the given Live Photo pairs together in Grid.
+    public func toggleLivePhotos(_ stillURLs: Set<URL>) {
+        guard !stillURLs.isEmpty else { return }
+        let allExpanded = stillURLs.allSatisfy { livePhotoExpansion.isExpanded($0) }
+        for stillURL in stillURLs {
+            if allExpanded {
+                livePhotoExpansion.setCollapsed(stillURL)
+            } else {
+                livePhotoExpansion.setExpanded(stillURL)
+            }
+        }
+        normalizeSelectionForCollapsedLivePhotos()
+    }
+
+    /// Switches all Live Photo pairs between collapsed and expanded, returning the new default mode.
+    @discardableResult
+    public func toggleAllLivePhotos() -> LivePhotoExpansionState.DefaultMode {
+        let mode = livePhotoExpansion.toggleAll(in: visibleLivePhotoStillURLs)
+        normalizeSelectionForCollapsedLivePhotos()
+        return mode
+    }
+
+    /// Applies a new global default Live Photo Grid expansion mode.
+    public func setLivePhotoDefaultExpansionMode(_ mode: LivePhotoExpansionState.DefaultMode) {
+        livePhotoExpansion.setAll(mode)
+        normalizeSelectionForCollapsedLivePhotos()
+    }
+
+    /// Still URL for `url` when it belongs to a currently split Live Photo pair, else nil.
+    public func splitLivePhotoStillURL(for url: URL) -> URL? {
+        if splitLivePhotoPairs[url] != nil { return url }
+        return splitStillURLByVideoURL[url]
+    }
+
+    /// Paired Live Photo still URLs among `targets` that can be split into separate items.
+    public func splittableLivePhotoStillURLs(for targets: [URL]) -> Set<URL> {
+        Set(targets.compactMap { livePhotoStillURL(for: $0) })
+    }
+
+    /// Split Live Photo still URLs among `targets` that can be rejoined into pairs.
+    public func rejoinableLivePhotoStillURLs(for targets: [URL]) -> Set<URL> {
+        Set(targets.compactMap { splitLivePhotoStillURL(for: $0) })
+    }
+
+    /// Splits paired Live Photos into separate still and MOV items in the current session,
+    /// copying existing metadata to both sidecars without modifying original files (ADR-018, B-36).
+    @discardableResult
+    public func splitLivePhotos(_ stillURLs: Set<URL>) -> Int {
+        var splitCount = 0
+        for stillURL in stillURLs {
+            guard let pair = livePhotoPairs[stillURL],
+                  let stillIndex = position(of: stillURL) else { continue }
+            let still = photos[stillIndex]
+            let shouldCopyMetadata = !still.decision.isUndecided
+                || still.sidecar.file != nil
+                || still.sidecar.labelPreservation != .managed
+            if shouldCopyMetadata {
+                source(for: still.url)?.applyDecision(
+                    still.decision,
+                    labelPreservation: still.sidecar.labelPreservation,
+                    to: still.url
+                )
+                source(for: pair.video.url)?.applyDecision(
+                    still.decision,
+                    labelPreservation: still.sidecar.labelPreservation,
+                    to: pair.video.url
+                )
+            }
+            splitLivePhotoStills.insert(stillURL)
+            livePhotoExpansion.removeOverride(stillURL)
+            splitCount += 1
+        }
+        guard splitCount > 0 else { return 0 }
+        rebuildPhotos(removed: [])
+        return splitCount
+    }
+
+    /// Rejoins previously split Live Photo pairs in the current session (ADR-018, B-36).
+    @discardableResult
+    public func rejoinLivePhotos(_ stillURLs: Set<URL>) -> Int {
+        var rejoinedCount = 0
+        for stillURL in stillURLs {
+            if splitLivePhotoStills.remove(stillURL) != nil {
+                rejoinedCount += 1
+            }
+        }
+        guard rejoinedCount > 0 else { return 0 }
+        rebuildPhotos(removed: [])
+        return rejoinedCount
+    }
+
+    /// Builds a trash plan for `targets`, keeping paired Live Photo files together (ADR-018, B-36).
+    public func trashPlan(for targets: [URL]) -> LivePhotoTrashPlan {
+        LivePhotoTrashPlan.plan(
+            targets: targets,
+            photos: photos,
+            livePhotoPairs: livePhotoPairs,
+            stillURLByVideoURL: stillURLByVideoURL
+        )
+    }
+
+    /// Removes files that were moved to the Trash from their owning folder sources.
+    public func removeTrashedURLs(_ urls: Set<URL>) {
+        guard !urls.isEmpty else { return }
+        for source in sources {
+            source.removeTrashed(urls)
+        }
+    }
+
+    private func normalizeSelectionForCollapsedLivePhotos() {
+        let entries = gridEntries
+        let shownPhotos = entries.map(\.photo)
+        let shownURLs = Set(shownPhotos.map(\.url))
+        if let currentURL, !shownURLs.contains(currentURL), let stillURL = stillURLByVideoURL[currentURL], shownURLs.contains(stillURL) {
+            self.currentURL = stillURL
+        }
+        if !selection.isEmpty {
+            let remappedURLs = Set(selection.urls.map { url -> URL in
+                if !shownURLs.contains(url), let stillURL = stillURLByVideoURL[url] { return stillURL }
+                return url
+            })
+            let remappedAnchor = selection.anchor.map { url -> URL in
+                if !shownURLs.contains(url), let stillURL = stillURLByVideoURL[url] { return stillURL }
+                return url
+            }
+            if remappedURLs != selection.urls || remappedAnchor != selection.anchor {
+                selection = Selection(urls: remappedURLs, anchor: remappedAnchor)
+            }
+            selection.retain(shownPhotos)
+        }
     }
 
     /// Multi-frame burst IDs currently visible in Grid.
@@ -1011,7 +1238,14 @@ public final class FolderModel {
     public func move(_ step: Step) -> Bool {
         let shown = visible
         guard !shown.isEmpty else { return false }
-        let from = currentIndex ?? 0
+        let from: Int = if let idx = currentIndex {
+            idx
+        } else if let currentURL, let stillURL = stillURLByVideoURL[currentURL],
+                  let idx = shown.firstIndex(where: { $0.url == stillURL }) {
+            idx
+        } else {
+            0
+        }
         let to = switch step {
         case .next: min(from + 1, shown.count - 1)
         case .previous: max(from - 1, 0)
@@ -1026,7 +1260,8 @@ public final class FolderModel {
     /// Makes the photo at `url` the current one (a click in Grid, an arrow key). Ignored for a URL not in the folder.
     @discardableResult
     public func setCurrent(_ url: URL) -> Bool {
-        guard url != currentURL, visible.contains(where: { $0.url == url }) else { return false }
+        guard url != currentURL,
+              visible.contains(where: { $0.url == url }) || gridEntries.contains(where: { $0.photo.url == url }) else { return false }
         currentURL = url
         return true
     }
@@ -1064,7 +1299,11 @@ public final class FolderModel {
     /// The photos a cull key acts on in Grid: the selection in screen order, or the current photo alone when
     /// nothing is selected (G-5). Loupe and Compare always use the current photo.
     public var cullTargets: [URL] {
-        selection.isEmpty ? currentURL.map { [$0] } ?? [] : visible.filter { selection.contains($0.url) }.map(\.url)
+        guard !selection.isEmpty else { return currentURL.map { [$0] } ?? [] }
+        if !livePhotoPairs.isEmpty && (livePhotoExpansion.defaultMode == .expanded || !livePhotoExpansion.overrides.isEmpty) {
+            return gridEntries.map(\.photo.url).filter { selection.contains($0) }
+        }
+        return visible.filter { selection.contains($0.url) }.map(\.url)
     }
 
     public func selectAll() { selection.selectAll(visible) }
@@ -1150,7 +1389,10 @@ public final class FolderModel {
         var changes: [DecisionChange] = []
         var first: Decision?
         var name = ""
-        for url in urls {
+        var seenCanonical = Set<URL>()
+        for rawURL in urls {
+            let url = stillURLByVideoURL[rawURL] ?? rawURL
+            guard seenCanonical.insert(url).inserted else { continue }
             guard let index = position(of: url), let owner = source(for: url) else { continue }
             let before = photos[index].decision
             let decision = action.applied(to: before)
@@ -1206,8 +1448,14 @@ public final class FolderModel {
 
     /// Where the next write for `photo` goes: the sidecar it has, else the configured naming style's file (M-18).
     public func sidecarTarget(for photo: Photo) -> URL? {
-        source(for: photo.url)?.sidecarTarget(for: photo)
-            ?? photo.sidecar.file
-            ?? photo.folderURL.appendingPathComponent(sidecarNaming.fileName(for: photo.name))
+        let canonicalPhoto: Photo
+        if let stillURL = stillURLByVideoURL[photo.url], let idx = position(of: stillURL) {
+            canonicalPhoto = photos[idx]
+        } else {
+            canonicalPhoto = photo
+        }
+        return source(for: canonicalPhoto.url)?.sidecarTarget(for: canonicalPhoto)
+            ?? canonicalPhoto.sidecar.file
+            ?? canonicalPhoto.folderURL.appendingPathComponent(sidecarNaming.fileName(for: canonicalPhoto.name))
     }
 }

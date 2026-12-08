@@ -36,9 +36,9 @@ Test fixtures: `IMG_9353.HEIC/.MOV` and `IMG_9355.HEIC/.MOV`. Each pair shares o
 - Follow ADR-016 for new commands and settings.
 
 **Acceptance criteria**
-- [ ] The Grid shows one cell for each pair by default.
-- [ ] Autoplay runs once and is silent. The setting disables it.
-- [ ] Press and hold replays the video.
+- [x] The Grid shows one cell for each pair by default.
+- [x] Autoplay runs once and is silent. The setting disables it.
+- [x] Press and hold replays the video.
 
 ---
 
@@ -54,6 +54,6 @@ Test fixtures: `IMG_9353.HEIC/.MOV` and `IMG_9355.HEIC/.MOV`. Each pair shares o
 - "Move Photo Only to Trash" keeps the MOV as a plain video item.
 
 **Acceptance criteria**
-- [ ] Both files never separate by accident.
-- [ ] Split and Rejoin change no file content.
-- [ ] The dialog default follows the saved setting.
+- [x] Both files never separate by accident.
+- [x] Split and Rejoin change no file content.
+- [x] The dialog default follows the saved setting.

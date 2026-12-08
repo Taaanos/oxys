@@ -171,6 +171,7 @@ final class SessionModel: Identifiable {
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
         folder.stackRule = BurstSettings.configuredRule
         folder.burstExpansion = BurstExpansionState(defaultMode: BurstSettings.defaultExpansionMode)
+        folder.livePhotoExpansion = LivePhotoExpansionState(defaultMode: LivePhotoSettings.defaultExpansionMode)
         folder.onEmptyWithSubfolders = { [weak self] urls in
             self?.presentSubfolderSelector(for: urls, mode: .replaceOrTabs)
         }
@@ -198,6 +199,10 @@ final class SessionModel: Identifiable {
                 }
                 let rule = BurstSettings.configuredRule
                 if self.folder.stackRule != rule { self.folder.stackRule = rule }
+                let livePhotoMode = LivePhotoSettings.defaultExpansionMode
+                if self.folder.livePhotoExpansion.defaultMode != livePhotoMode {
+                    self.folder.setLivePhotoDefaultExpansionMode(livePhotoMode)
+                }
             }
         }
 
@@ -997,6 +1002,86 @@ final class SessionModel: Identifiable {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
+    private func moveToTrashSelectedPhotos() {
+        let targets = copyTargetPhotos
+        let plan = folder.trashPlan(for: targets)
+        guard !plan.isEmpty else { return }
+
+        let action: LivePhotoDeleteAction
+        let preference = LivePhotoSettings.deletePreference
+        if plan.needsPrompt(preference: preference) {
+            guard let chosen = confirmLivePhotoDelete(plan: plan, currentPreference: preference) else { return }
+            action = chosen
+        } else {
+            action = plan.resolvedAction(preference: preference) ?? .both
+        }
+
+        let urlsToTrash = plan.urlsToTrash(livePhotoAction: action)
+        guard !urlsToTrash.isEmpty else { return }
+        let trashSet = Set(urlsToTrash)
+        if let shownURL = loupe.shown?.url, trashSet.contains(shownURL) || loupe.shown?.livePhotoVideo.map({ trashSet.contains($0.url) }) == true {
+            loupe.livePhoto.cancelPlayback()
+            loupe.video.clear()
+        }
+
+        var trashedURLs = Set<URL>()
+        var firstError: Error?
+        for url in urlsToTrash {
+            do {
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                trashedURLs.insert(url)
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+
+        if !trashedURLs.isEmpty {
+            folder.removeTrashedURLs(trashedURLs)
+            let itemCount = plan.totalItemCount
+            let phrase = itemCount == 1 ? "Moved to Trash" : "Moved \(itemCount.formatted()) items to Trash"
+            HUD.shared.show(phrase)
+            announce(phrase)
+        }
+        if let firstError {
+            let alert = NSAlert(error: firstError)
+            alert.runModal()
+        }
+    }
+
+    private func confirmLivePhotoDelete(
+        plan: LivePhotoTrashPlan,
+        currentPreference: LivePhotoDeletePreference
+    ) -> LivePhotoDeleteAction? {
+        let copy = LivePhotoDeleteDialogCopy(plan: plan)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = copy.messageText
+        alert.informativeText = copy.informativeText
+        alert.addButton(withTitle: copy.moveBothTitle)
+        alert.addButton(withTitle: copy.movePhotoOnlyTitle)
+        let cancelButton = alert.addButton(withTitle: copy.cancelTitle)
+        cancelButton.keyEquivalent = "\u{1b}"
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = copy.dontAskAgainTitle
+
+        let response = alert.runModal()
+        let choice: LivePhotoDeleteDialogCopy.Choice = switch response {
+        case .alertFirstButtonReturn: .moveBoth
+        case .alertSecondButtonReturn: .movePhotoOnly
+        default: .cancel
+        }
+        let dontAskAgain = alert.suppressionButton?.state == .on
+        let resolution = LivePhotoDeleteDialogCopy.resolve(
+            choice: choice,
+            dontAskAgain: dontAskAgain,
+            currentPreference: currentPreference
+        )
+        if resolution.nextPreference != currentPreference {
+            LivePhotoSettings.setDeletePreference(resolution.nextPreference)
+        }
+        return resolution.action
+    }
+
     private func announce(_ phrase: String) {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
@@ -1200,6 +1285,9 @@ final class SessionModel: Identifiable {
         }) { [unowned self] _ in
             exportPhotos()
         }
+        commands.register("file.moveToTrash", isAvailable: { [unowned self] in !copyTargetPhotos.isEmpty }) { [unowned self] _ in
+            moveToTrashSelectedPhotos()
+        }
         commands.register("file.extractCancel", isAvailable: { [unowned self] in extract.isShowing },
                           title: { [unowned self] in extract.isRunning ? "Cancel Export" : "Close Export Summary" }) { [unowned self] _ in
             if extract.isRunning { extract.cancel() } else { extract.dismiss() }
@@ -1395,6 +1483,80 @@ final class SessionModel: Identifiable {
         }
         commands.register("video.seekForward", isAvailable: allowsVideoPlayback) { [unowned self] _ in
             loupe.video.seek(by: VideoPlaybackState.seekStepSeconds)
+        }
+        commands.register("video.livePhotoAutoplay", isOn: { LivePhotoSettings.autoplayInLoupe }) { [unowned self] _ in
+            let next = !LivePhotoSettings.autoplayInLoupe
+            LivePhotoSettings.setAutoplayInLoupe(next)
+            let phrase = next ? "Live Photo autoplay on" : "Live Photo autoplay off"
+            HUD.shared.show(phrase)
+            announce(phrase)
+        }
+        commands.register("video.livePhotoReplay", isAvailable: { [unowned self] in
+            commands.mode == .loupe && folder.currentPhoto?.isLivePhoto == true && !loupe.presented.isVideo && loupe.failure == nil
+        }) { [unowned self] _ in
+            loupe.replayLivePhoto()
+        }
+        let targetLivePhotoStillURLs: @MainActor () -> Set<URL> = { [unowned self] in
+            let visibleExpandable = folder.visibleLivePhotoStillURLs
+            return Set(folder.cullTargets.compactMap { url in
+                guard let still = folder.livePhotoStillURL(for: url), visibleExpandable.contains(still) else { return nil }
+                return still
+            })
+        }
+        commands.register("view.livePhotoToggleExpand",
+                          isAvailable: { !targetLivePhotoStillURLs().isEmpty },
+                          title: { [unowned self] in
+                              let targets = targetLivePhotoStillURLs()
+                              let allExpanded = !targets.isEmpty && targets.allSatisfy { folder.livePhotoExpansion.isExpanded($0) }
+                              if targets.count > 1 {
+                                  return allExpanded ? "Collapse Live Photos" : "Expand Live Photos"
+                              }
+                              return allExpanded ? "Collapse Live Photo" : "Expand Live Photo"
+                          }) { [unowned self] _ in
+            let targets = targetLivePhotoStillURLs()
+            guard !targets.isEmpty else { return }
+            let allExpanded = targets.allSatisfy { folder.livePhotoExpansion.isExpanded($0) }
+            folder.toggleLivePhotos(targets)
+            let phrase = allExpanded
+                ? (targets.count == 1 ? "Collapsed Live Photo" : "Collapsed \(targets.count) Live Photos")
+                : (targets.count == 1 ? "Expanded Live Photo" : "Expanded \(targets.count) Live Photos")
+            HUD.shared.show(phrase)
+            announce(phrase)
+        }
+        commands.register("view.livePhotoExpandAll",
+                          isAvailable: { [unowned self] in !folder.visibleLivePhotoStillURLs.isEmpty },
+                          title: { [unowned self] in folder.areAllLivePhotosExpanded ? "Collapse All Live Photos" : "Expand All Live Photos" }) { [unowned self] _ in
+            let next = folder.toggleAllLivePhotos()
+            LivePhotoSettings.setDefaultExpansionMode(next)
+            let phrase = next == .expanded ? "Expanded all Live Photos" : "Collapsed all Live Photos"
+            HUD.shared.show(phrase)
+            announce(phrase)
+        }
+        commands.register("photo.livePhotoSplit",
+                          isAvailable: { [unowned self] in !folder.splittableLivePhotoStillURLs(for: copyTargetPhotos).isEmpty },
+                          title: { [unowned self] in
+                              let count = folder.splittableLivePhotoStillURLs(for: copyTargetPhotos).count
+                              return count > 1 ? "Split Live Photos" : "Split Live Photo"
+                          }) { [unowned self] _ in
+            let stills = folder.splittableLivePhotoStillURLs(for: copyTargetPhotos)
+            let count = folder.splitLivePhotos(stills)
+            guard count > 0 else { return }
+            let phrase = count == 1 ? "Split Live Photo" : "Split \(count) Live Photos"
+            HUD.shared.show(phrase)
+            announce(phrase)
+        }
+        commands.register("photo.livePhotoRejoin",
+                          isAvailable: { [unowned self] in !folder.rejoinableLivePhotoStillURLs(for: copyTargetPhotos).isEmpty },
+                          title: { [unowned self] in
+                              let count = folder.rejoinableLivePhotoStillURLs(for: copyTargetPhotos).count
+                              return count > 1 ? "Rejoin Live Photos" : "Rejoin Live Photo"
+                          }) { [unowned self] _ in
+            let stills = folder.rejoinableLivePhotoStillURLs(for: copyTargetPhotos)
+            let count = folder.rejoinLivePhotos(stills)
+            guard count > 0 else { return }
+            let phrase = count == 1 ? "Rejoined Live Photo" : "Rejoined \(count) Live Photos"
+            HUD.shared.show(phrase)
+            announce(phrase)
         }
         let cullActions: [(String, CullAction)] = [
             ("cull.rate.0", .setRating(0)), ("cull.rate.1", .setRating(1)), ("cull.rate.2", .setRating(2)),

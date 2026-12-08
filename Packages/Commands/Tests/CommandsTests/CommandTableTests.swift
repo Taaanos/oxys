@@ -737,3 +737,42 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(router.handle(KeyInput(keyCode: PhysicalKey.leftArrow.rawValue, timestamp: 7), mode: .loupe, focus: .canvas).actions == [.perform("nav.previous")])
     #expect(router.handle(KeyInput(keyCode: PhysicalKey.rightArrow.rawValue, timestamp: 8), mode: .loupe, focus: .canvas).actions == [.perform("nav.next")])
 }
+
+@Test func livePhotoCommandsLiveInViewSubmenuWithConflictFreeShortcuts() {
+    let table = CommandTable.standard
+    let ids: [CommandID] = [
+        "video.livePhotoAutoplay",
+        "video.livePhotoReplay",
+        "view.livePhotoToggleExpand",
+        "view.livePhotoExpandAll",
+        "photo.livePhotoSplit",
+        "photo.livePhotoRejoin",
+    ]
+    for id in ids {
+        let cmd = table[id]
+        #expect(cmd != nil, "\(id.rawValue)")
+        #expect(cmd?.menu?.menu == .view, "\(id.rawValue)")
+        #expect(cmd?.menu?.submenu == "Live Photos", "\(id.rawValue)")
+        #expect(cmd?.menu?.group == 7, "\(id.rawValue)")
+    }
+
+    let viewNodes = table.menuNodes(in: .view).flatMap { $0 }
+    let liveSubmenu = viewNodes.compactMap { node -> [[Command]]? in
+        if case .submenu(let title, let groups) = node, title == "Live Photos" { return groups }
+        return nil
+    }.first
+    #expect(liveSubmenu?.map { $0.map(\.id) } == [
+        ["video.livePhotoAutoplay"],
+        ["video.livePhotoReplay", "view.livePhotoToggleExpand", "view.livePhotoExpandAll", "photo.livePhotoSplit", "photo.livePhotoRejoin"],
+    ])
+
+    let trash = table["file.moveToTrash"]
+    #expect(trash?.menu?.menu == .photo)
+    #expect(trash?.menu?.group == 4)
+
+    var router = KeyRouter(keymap: resolve(nil).keymap)
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.space.rawValue, modifiers: [.option], timestamp: 0), mode: .loupe, focus: .canvas).actions == [.perform("video.livePhotoReplay")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.l.rawValue, modifiers: [.command, .option], timestamp: 1), mode: .grid, focus: .canvas).actions == [.perform("view.livePhotoToggleExpand")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.l.rawValue, modifiers: [.command, .option, .shift], timestamp: 2), mode: .grid, focus: .canvas).actions == [.perform("view.livePhotoExpandAll")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.delete.rawValue, modifiers: [.command], timestamp: 3), mode: .grid, focus: .canvas).actions == [.perform("file.moveToTrash")])
+}

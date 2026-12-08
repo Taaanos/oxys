@@ -44,6 +44,11 @@ struct InspectorView: View {
                     if let companion = photo.companion {
                         Text("RAW+JPEG with \(companion.url.lastPathComponent)").font(.callout).foregroundStyle(.secondary)
                     }
+                    if let liveVideo = photo.livePhotoVideo {
+                        Text("Live Photo with \(liveVideo.url.lastPathComponent)").font(.callout).foregroundStyle(.secondary)
+                    } else if let pair = folder.livePhotoPair(for: photo.url), photo.url == pair.video.url {
+                        Text("Live Photo video for \(pair.still.name)").font(.callout).foregroundStyle(.secondary)
+                    }
                     if let burst = folder.burstMember(for: photo.url) {
                         Text("Stack \(burst.position + 1) of \(burst.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                     }

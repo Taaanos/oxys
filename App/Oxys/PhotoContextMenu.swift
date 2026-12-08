@@ -60,6 +60,26 @@ final class PhotoContextMenu: NSObject {
         menu.addItem(commandItem("file.copyOriginals"))
         menu.addItem(commandItem("file.copyPath"))
 
+        if inGrid {
+            let toggleItem = commandItem("view.livePhotoToggleExpand")
+            if toggleItem.isEnabled {
+                menu.addItem(toggleItem)
+            }
+        } else if model.commands.mode == .loupe {
+            let replayItem = commandItem("video.livePhotoReplay")
+            if replayItem.isEnabled {
+                menu.addItem(replayItem)
+            }
+        }
+        let splitItem = commandItem("photo.livePhotoSplit")
+        if splitItem.isEnabled {
+            menu.addItem(splitItem)
+        }
+        let rejoinItem = commandItem("photo.livePhotoRejoin")
+        if rejoinItem.isEnabled {
+            menu.addItem(rejoinItem)
+        }
+
         let targets = model.folder.cullTargets
         if targets.isEmpty {
             sharePicker = nil
@@ -98,6 +118,8 @@ final class PhotoContextMenu: NSObject {
             menu.addItem(.separator())
             menu.addItem(commandItem("file.extract"))
         }
+        menu.addItem(.separator())
+        menu.addItem(commandItem("file.moveToTrash"))
         return menu
     }
 

@@ -97,6 +97,12 @@ public final class LoupeView: NSView {
     /// ``apply(_:)``, so two linked canvases do not answer each other.
     /// Called on a click, before a drag starts. Compare uses it to make the clicked pane the active one.
     public var onClick: (@MainActor () -> Void)?
+    /// Returns true when pressing and holding at Fit should trigger a Live Photo replay (B-35).
+    public var acceptsLongPress: (@MainActor () -> Bool)?
+    /// Called when a stationary press at Fit passes the hold threshold.
+    public var onLongPressBegan: (@MainActor () -> Void)?
+    /// Called when an active long press ends on mouse up, menu open, zoom, or focus loss.
+    public var onLongPressEnded: (@MainActor () -> Void)?
     /// Called on a right-click to provide a context menu for the photo shown in this canvas (V-32).
     public var onContextMenu: (@MainActor () -> NSMenu?)?
     /// Called at Fit when a pointer drag passes the threshold to start a copy-only file drag.
@@ -345,7 +351,28 @@ public final class LoupeView: NSView {
     /// Switches to `level` at once, scaling the frame on screen. Zooming keeps the image point under the
     /// pointer there, or about the middle of the view when the pointer is not over the image. `token` (a `zoom`
     /// interval) ends when the result is presented.
+    private enum LongPressState {
+        case idle
+        case pending(Task<Void, Never>)
+        case active
+    }
+    private var longPressState: LongPressState = .idle
+
+    private func endLongPress() {
+        switch longPressState {
+        case .idle:
+            break
+        case .pending(let task):
+            task.cancel()
+            longPressState = .idle
+        case .active:
+            longPressState = .idle
+            onLongPressEnded?()
+        }
+    }
+
     public func setZoom(_ level: ZoomLevel, token: Perf.Token? = nil) {
+        if level != .fit { endLongPress() }
         if let image, window != nil, level != zoom {
             if let stale = pendingToken { Perf.end(stale) }
             pendingToken = token
@@ -632,6 +659,7 @@ public final class LoupeView: NSView {
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         onClick?()
+        endLongPress()
         if event.clickCount == 2 {
             endDrag()
             setZoom(zoom == .fit ? .actual : .fit, token: Perf.begin(.zoom))
@@ -645,17 +673,35 @@ public final class LoupeView: NSView {
             at: point
         )
         apply(actions)
+        if event.clickCount == 1, zoom == .fit, !spaceHeld, acceptsLongPress?() == true {
+            let task = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self, case .pending = self.longPressState else { return }
+                self.dragTracker.cancelFileDrag()
+                self.longPressState = .active
+                self.onLongPressBegan?()
+            }
+            longPressState = .pending(task)
+        }
     }
 
     public override func mouseDragged(with event: NSEvent) {
+        if case .active = longPressState { return }
         let point = convert(event.locationInWindow, from: nil)
         let actions = dragTracker.mouseDragged(to: point, delta: CGPoint(x: event.deltaX, y: event.deltaY))
+        if !actions.isEmpty {
+            endLongPress()
+        }
         apply(actions, event: event)
     }
 
-    public override func mouseUp(with event: NSEvent) { endDrag() }
+    public override func mouseUp(with event: NSEvent) {
+        endLongPress()
+        endDrag()
+    }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
+        endLongPress()
         endDrag()
         onClick?()
         return onContextMenu?()
@@ -699,6 +745,7 @@ public final class LoupeView: NSView {
 
     public override func resignFirstResponder() -> Bool {
         spaceHeld = false
+        endLongPress()
         endDrag()
         return super.resignFirstResponder()
     }

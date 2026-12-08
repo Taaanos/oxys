@@ -314,6 +314,8 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             _ = folder.selection
             _ = folder.stackRule
             _ = folder.burstExpansion
+            _ = folder.livePhotoExpansion
+            _ = folder.livePhotoPairs
             _ = folder.filter
         } onChange: { [weak self] in
             // Runs before the change lands; look at the folder once it has.
@@ -385,6 +387,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private var currentRevision: Int? {
         if folder.filter.isNarrowing || !folder.filter.isDefaultSort { return nil }
         if folder.canCollapseBursts && (folder.burstExpansion.defaultMode == .collapsed || !folder.burstExpansion.overrides.isEmpty) { return nil }
+        if !folder.livePhotoPairs.isEmpty && (folder.livePhotoExpansion.defaultMode == .expanded || !folder.livePhotoExpansion.overrides.isEmpty) { return nil }
         return folder.listRevision
     }
 
@@ -562,12 +565,17 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair)
         return .init(url: photo.url, surface: surface, status: status,
                      isCurrent: isCurrent, isSelected: folder.selection.contains(photo.url),
-                     label: label(for: entry), burst: entry.burst, isVideo: isVideo, videoDuration: duration)
+                     label: label(for: entry), burst: entry.burst, livePhoto: entry.livePhoto,
+                     isVideo: isVideo, videoDuration: duration)
     }
 
     private func label(for entry: BurstGridEntry) -> String {
         let duration = entry.photo.isVideo ? videoLoader.duration(for: FrameLoader.key(for: entry.photo)) : nil
-        let base = entry.photo.cellLabel(burst: folder.burstMember(for: entry.photo.url), videoDuration: duration)
+        let base = entry.photo.cellLabel(
+            burst: folder.burstMember(for: entry.photo.url),
+            videoDuration: duration,
+            livePhoto: entry.livePhoto
+        )
         if case .collapsed(_, let count, _) = entry.burst {
             return "\(base), collapsed stack of \(count) photos"
         }
@@ -578,6 +586,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let wasCollapsed = folder.burstExpansion.isCollapsed(burstID)
         folder.toggleBurst(burstID)
         announce(wasCollapsed ? "Expanded stack" : "Collapsed stack")
+    }
+
+    fileprivate func toggleLivePhoto(_ stillURL: URL) {
+        let wasExpanded = folder.livePhotoExpansion.isExpanded(stillURL)
+        folder.toggleLivePhoto(stillURL)
+        announce(wasExpanded ? "Collapsed Live Photo" : "Expanded Live Photo")
     }
 
     func cachedThumbnail(for photo: Photo) -> CGImage? {
@@ -656,11 +670,18 @@ extension Photo {
     /// What VoiceOver says for a cell: "name, RAW and JPEG, burst 2 of 5, 3 stars, red label" (Grid and the film strip).
     var cellLabel: String { cellLabel(burst: nil) }
 
-    func cellLabel(burst: BurstMember? = nil, videoDuration: VideoDuration? = nil) -> String {
-        [
+    func cellLabel(burst: BurstMember? = nil, videoDuration: VideoDuration? = nil, livePhoto: LivePhotoCellState? = nil) -> String {
+        let livePhrase: String? = switch livePhoto {
+        case .collapsed: "Live Photo"
+        case .expandedStill: "Live Photo, expanded"
+        case .expandedVideo: "Live Photo video"
+        case nil: isLivePhoto ? "Live Photo" : nil
+        }
+        return [
             name,
             isVideo ? "video" : nil,
             isVideo ? videoDuration?.spokenSummary : nil,
+            livePhrase,
             isPair ? "RAW and JPEG" : nil,
             burst?.spokenSummary,
             decision.isUndecided ? nil : decision.summary,
@@ -720,6 +741,7 @@ final class GridCellView: NSView {
         let isSelected: Bool
         let label: String
         var burst: BurstCellState? = nil
+        var livePhoto: LivePhotoCellState? = nil
         var isVideo: Bool = false
         var videoDuration: VideoDuration? = nil
     }
@@ -739,14 +761,17 @@ final class GridCellView: NSView {
     private let checkLayer = CATextLayer()
     private let badges = GridBadgeView()
     private let stackBadge = BurstStackBadgeView()
+    private let livePhotoBadge = LivePhotoBadgeView()
     private let videoBadge = VideoBadgeView()
     private(set) var url: URL?
     private var burstState: BurstCellState?
+    private var livePhotoState: LivePhotoCellState?
     private var pointerTracker = GridPointerTracker()
     private var isCellSelected = false
     private var onPointerAction: ((GridPointerTracker.Action, NSEvent, NSView) -> Bool)?
     private var onContextMenu: ((URL) -> NSMenu?)?
     private var onToggleBurst: ((Int) -> Void)?
+    private var onToggleLivePhoto: ((URL) -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -799,6 +824,8 @@ final class GridCellView: NSView {
             if let burstID = self?.burstState?.burstID { self?.onToggleBurst?(burstID) }
         }
         addSubview(stackBadge)
+        livePhotoBadge.isHidden = true
+        addSubview(livePhotoBadge)
         videoBadge.isHidden = true
         addSubview(videoBadge)
         setAccessibilityRole(.cell)
@@ -832,18 +859,25 @@ final class GridCellView: NSView {
         checkLayer.contentsScale = window?.backingScaleFactor ?? 2
         CATransaction.commit()
         badges.frame = NSRect(x: front.minX, y: front.minY + GridBadgeView.lift, width: front.width, height: GridBadgeView.height)
+        let pad: CGFloat = 5
+        var topLeftX = front.minX + pad
         if !stackBadge.isHidden {
             let badgeSize = stackBadge.intrinsicContentSize
-            let pad: CGFloat = 5
-            stackBadge.frame = NSRect(x: front.minX + pad,
+            stackBadge.frame = NSRect(x: topLeftX,
                                       y: front.maxY - badgeSize.height - pad,
                                       width: badgeSize.width, height: badgeSize.height)
+            topLeftX = stackBadge.frame.maxX + 4
+        }
+        if !livePhotoBadge.isHidden {
+            let badgeSize = livePhotoBadge.intrinsicContentSize
+            livePhotoBadge.frame = NSRect(x: topLeftX,
+                                          y: front.maxY - badgeSize.height - pad,
+                                          width: badgeSize.width, height: badgeSize.height)
+            topLeftX = livePhotoBadge.frame.maxX + 4
         }
         if !videoBadge.isHidden {
             let badgeSize = videoBadge.intrinsicContentSize
-            let pad: CGFloat = 5
-            let x = stackBadge.isHidden ? front.minX + pad : stackBadge.frame.maxX + 4
-            videoBadge.frame = NSRect(x: x,
+            videoBadge.frame = NSRect(x: topLeftX,
                                       y: front.maxY - badgeSize.height - pad,
                                       width: badgeSize.width, height: badgeSize.height)
         }
@@ -861,19 +895,24 @@ final class GridCellView: NSView {
             controller?.onContextMenu?(url)
         }, onToggleBurst: { [weak controller] burstID in
             controller?.toggleBurst(burstID)
+        }, onToggleLivePhoto: { [weak controller] stillURL in
+            controller?.toggleLivePhoto(stillURL)
         })
     }
 
     func configure(_ content: Content,
                    onPointerAction: @escaping (GridPointerTracker.Action, NSEvent, NSView) -> Bool,
                    onContextMenu: ((URL) -> NSMenu?)? = nil,
-                   onToggleBurst: ((Int) -> Void)? = nil) {
+                   onToggleBurst: ((Int) -> Void)? = nil,
+                   onToggleLivePhoto: ((URL) -> Void)? = nil) {
         if url != content.url { pointerTracker.cancel() }
         self.onPointerAction = onPointerAction
         self.onContextMenu = onContextMenu
         self.onToggleBurst = onToggleBurst
+        self.onToggleLivePhoto = onToggleLivePhoto
         url = content.url
         burstState = content.burst
+        livePhotoState = content.livePhoto
         isCellSelected = content.isSelected
         let isGlass = content.surface.isGlass
         let isCollapsed = content.burst?.isCollapsed == true
@@ -904,6 +943,22 @@ final class GridCellView: NSView {
             stackBadge.configure(count: count, collapsed: false)
         default:
             stackBadge.isHidden = true
+        }
+        if let livePhoto = content.livePhoto {
+            livePhotoBadge.isHidden = false
+            if onToggleLivePhoto != nil && !isCollapsed {
+                livePhotoBadge.onPress = { [weak self] in
+                    if let stillURL = self?.livePhotoState?.stillURL {
+                        self?.onToggleLivePhoto?(stillURL)
+                    }
+                }
+            } else {
+                livePhotoBadge.onPress = nil
+            }
+            livePhotoBadge.configure(state: livePhoto, compact: onToggleLivePhoto == nil)
+        } else {
+            livePhotoBadge.isHidden = true
+            livePhotoBadge.onPress = nil
         }
         if content.isVideo {
             videoBadge.isHidden = false

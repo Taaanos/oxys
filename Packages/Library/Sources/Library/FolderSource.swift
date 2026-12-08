@@ -567,6 +567,13 @@ public final class FolderSource {
         }
     }
 
+    /// Removes items that were explicitly moved to the Trash by the user.
+    func removeTrashed(_ urls: Set<URL>) {
+        let present = urls.filter { position(of: $0) != nil }
+        guard !present.isEmpty else { return }
+        remove(present)
+    }
+
     private func remove(_ urls: Set<URL>) {
         photos.removeAll { urls.contains($0.url) }
         positionCache.removeAll(keepingCapacity: true)

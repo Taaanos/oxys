@@ -24,7 +24,7 @@ public enum CheatGroup: Int, CaseIterable, Sendable, Comparable {
     static let prefixes: [String: CheatGroup] = [
         "cull": .cull, "nav": .navigation, "view": .navigation, "grid": .navigation, "window": .navigation,
         "compare": .compare, "video": .playback, "zoom": .zoom, "pan": .zoom, "overlay": .overlays, "info": .info, "select": .selection, "filter": .filter,
-        "file": .file, "edit": .file, "help": .help,
+        "file": .file, "edit": .file, "photo": .file, "help": .help,
     ]
 }
 

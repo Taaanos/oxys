@@ -53,6 +53,9 @@ private struct GeneralPane: View {
     @AppStorage("pairRawJpeg") private var pairRawJpeg = true
     @AppStorage("reopenLastFolder") private var reopenLastFolder = true
     @AppStorage("sidecarNaming") private var naming = SidecarNaming.stem.rawValue
+    @AppStorage(LivePhotoSettings.defaultExpansionModeKey) private var livePhotoGridMode = LivePhotoExpansionState.DefaultMode.collapsed.rawValue
+    @AppStorage(LivePhotoSettings.autoplayInLoupeKey) private var livePhotoAutoplay = true
+    @AppStorage(LivePhotoSettings.deletePreferenceKey) private var livePhotoDeletePreference = LivePhotoDeletePreference.ask.rawValue
 
     var body: some View {
         Form {
@@ -73,6 +76,22 @@ private struct GeneralPane: View {
                     label: "Stacking",
                     subtitle: "Groups photos by capture time. Use \(center.keyPhrase("cull.rejectBurstRest", menu: "Reject Rest of Stack in the Photo menu")) to reject unstarred frames in a stack."
                 )
+            }
+            Section("Live Photos") {
+                Picker("In Grid", selection: $livePhotoGridMode) {
+                    ForEach(LivePhotoExpansionState.DefaultMode.allCases, id: \.rawValue) { mode in
+                        Text(mode.title).tag(mode.rawValue)
+                    }
+                }
+                Toggle(isOn: $livePhotoAutoplay) {
+                    Text("Autoplay in Loupe")
+                    Text("Play the Live Photo video once silently when opened in Loupe. Press and hold to replay.")
+                }
+                Picker("When Deleting", selection: $livePhotoDeletePreference) {
+                    ForEach(LivePhotoDeletePreference.allCases, id: \.rawValue) { pref in
+                        Text(pref.title).tag(pref.rawValue)
+                    }
+                }
             }
             Section {
                 Picker("Sidecar name", selection: $naming) {

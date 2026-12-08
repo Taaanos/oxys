@@ -446,6 +446,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             url: photo.url, surface: surface, status: status,
             isCurrent: isCurrent, isSelected: false,
             label: isCurrent ? "\(baseLabel), current photo" : baseLabel,
+            livePhoto: photo.isLivePhoto ? .collapsed(stillURL: photo.url) : nil,
             isVideo: isVideo, videoDuration: duration)
         cell.configure(content, onPointerAction: { [weak self] action, event, view in
             guard let self else { return false }
