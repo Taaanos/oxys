@@ -119,15 +119,18 @@ struct FolderView: View {
 
     static func subtitle(_ folder: FolderModel, reloadKey: String) -> String {
         guard case .photos = folder.content else { return "" }
-        let total = folder.photos.count
-        let count = folder.filter.isNarrowing ? folder.visible.count : total
-        let photos = count < total ? "\(count.formatted()) of \(total.formatted()) shown"
-            : total == 1 ? "1 photo" : "\(total.formatted()) photos"
-        let selected = folder.selection.count
-        let head = selected > 0 ? "\(photos) · \(selected.formatted()) selected" : photos
-        let new = folder.newFileCount
-        guard new > 0 else { return head }
-        return "\(head) · \(new == 1 ? "1 new file" : "\(new.formatted()) new files") (\(reloadKey.isEmpty ? "reload from the File menu" : "\(reloadKey) to reload"))"
+        let totalVideos = folder.photos.reduce(0) { $0 + ($1.isVideo ? 1 : 0) }
+        let totalPhotos = folder.photos.count - totalVideos
+        let shownCount = folder.filter.isNarrowing ? folder.visible.count : folder.photos.count
+        let counts = TimelineSubtitle.Counts(
+            totalPhotos: totalPhotos,
+            totalVideos: totalVideos,
+            shownCount: shownCount,
+            isNarrowing: folder.filter.isNarrowing,
+            selectedCount: folder.selection.count,
+            newFileCount: folder.newFileCount
+        )
+        return TimelineSubtitle.format(counts, reloadKey: reloadKey)
     }
 }
 

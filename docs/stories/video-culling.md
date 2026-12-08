@@ -45,9 +45,9 @@ This feature adds quick video culling across two layers:
 - Verify smooth Grid scrolling and background tab memory shedding when mixed photo and video folders are open.
 
 **Acceptance criteria**
-- [ ] Video cells render poster thumbnails with a minimal play icon, duration label, and standard star/color/reject badges.
-- [ ] Filter Bar switches between `All`, `Photos`, and `Videos` immediately and updates the window subtitle count.
-- [ ] Grid scrolling stays smooth and respects memory limits without evicting photo caches unnecessarily.
+- [x] Video cells render poster thumbnails with a minimal play icon, duration label, and standard star/color/reject badges.
+- [x] Filter Bar switches between `All`, `Photos`, and `Videos` immediately and updates the window subtitle count.
+- [x] Grid scrolling stays smooth and respects memory limits without evicting photo caches unnecessarily.
 
 **Decisions**
 - **Decided:** Keep video thumbnail buffers separate from `AppStore`'s RAW/JPEG image cache (ADR-017).

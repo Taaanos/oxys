@@ -881,10 +881,11 @@ final class SessionModel: Identifiable {
 
     private func dragThumbnail(for url: URL, byURL: [URL: Photo]) -> NSImage? {
         guard let photo = byURL[url] else { return NSWorkspace.shared.icon(forFile: url.path) }
+        let diskCache = photo.isVideo ? VideoThumbnailLoader.sharedDiskCache : FrameLoader.sharedThumbnails
         let cached: CGImage? =
             grid.cachedThumbnail(for: photo)
             ?? filmStrip.cachedThumbnail(for: photo)
-            ?? FrameLoader.sharedThumbnails.thumbnail(
+            ?? diskCache.thumbnail(
                 path: photo.shownURL.path,
                 size: photo.shownFileSize,
                 modified: photo.shownModificationDate,
@@ -1393,7 +1394,7 @@ final class SessionModel: Identifiable {
             findRequest += 1
         }
         commands.register("filter.clear", isAvailable: { [unowned self] in folder.filter.hasCriteria }) { [unowned self] _ in
-            folder.updateFilter { $0.setMinimumStars(0); $0.labels = []; $0.noLabel = false; $0.rejects = .showAll; $0.search = ""; $0.folders = [] }
+            folder.updateFilter { $0.clearCriteria() }
             announceFilter("Filter cleared", hud: true)
         }
         for n in 0...5 {
@@ -1428,6 +1429,11 @@ final class SessionModel: Identifiable {
                 case .hideRejected: .onlyRejected
                 case .onlyRejected: .showAll
                 }
+            }
+        }
+        for (id, media) in [("all", MediaTypeFilter.all), ("photos", .photos), ("videos", .videos)] {
+            commands.register(CommandID(rawValue: "filter.media.\(id)"), isOn: { [unowned self] in folder.filter.mediaType == media }) { [unowned self] _ in
+                setFilter { $0.mediaType = media }
             }
         }
         commands.register("filter.sort.time", isOn: { [unowned self] in folder.filter.sortKey == .captureTime }) { [unowned self] _ in

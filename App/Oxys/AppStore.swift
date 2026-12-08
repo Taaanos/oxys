@@ -157,7 +157,7 @@ final class AppStore {
             }
         }
 
-        imageCache.onMemoryPressure = { [weak self] _ in
+        imageCache.onMemoryPressure = { [weak self] level in
             guard let self else { return }
             let keep = (activeSession?.loupe.shown).map(FrameLoader.key(for:))
             imageCache.rawCache.trim(keeping: keep)
@@ -166,6 +166,8 @@ final class AppStore {
                 for view in session.compare.canvases {
                     view.releaseIdleMasks()
                 }
+                session.grid.handleMemoryPressure(level)
+                session.filmStrip.handleMemoryPressure(level)
             }
         }
 

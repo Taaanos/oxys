@@ -19,10 +19,11 @@ struct FilterBar: View {
     var body: some View {
         let filter = model.folder.filter
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 14) {
+            HStack(spacing: 10) {
                 Toggle("Filter", isOn: Binding(get: { filter.isOn }, set: { _ in model.commands.perform("filter.enabled") }))
                     .toggleStyle(.switch).controlSize(.mini)
                     .help("Filtering on or off\(model.commands.hint("filter.enabled"))")
+                mediaType(filter)
                 stars(filter)
                 labels(filter)
                 Picker("Rejects", selection: Binding(
@@ -46,7 +47,7 @@ struct FilterBar: View {
                     onSubmit: { NSApp.keyWindow?.makeFirstResponder(nil) },
                     onBackslash: { model.commands.perform("filter.bar") }
                 )
-                .frame(width: 180)
+                .frame(minWidth: 140, maxWidth: 180)
             }
             if model.folder.folders.count >= 2 {
                 foldersRow(filter)
@@ -68,6 +69,20 @@ struct FilterBar: View {
                 DispatchQueue.main.async { searchFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) }
             }
         }
+    }
+
+    private func mediaType(_ filter: PhotoFilter) -> some View {
+        Picker("Media Type", selection: Binding(
+            get: { filter.mediaType },
+            set: { new in model.setFilter { $0.mediaType = new } }
+        )) {
+            ForEach(MediaTypeFilter.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help("Media type (All, Photos, or Videos)")
+        .accessibilityLabel("Media type")
     }
 
     private func stars(_ filter: PhotoFilter) -> some View {

@@ -672,3 +672,27 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(table["file.openInNewWindow"]?.defaultKeys == [Shortcut(.position(.o), [.command, .option])])
     #expect(table["file.addFolder"]?.defaultKeys.isEmpty == true)
 }
+
+@Test func mediaTypeFilterCommandsLiveInFilterSubmenuAndCheatGroup() {
+    let table = CommandTable.standard
+    let mediaIDs: [CommandID] = ["filter.media.all", "filter.media.photos", "filter.media.videos"]
+
+    for id in mediaIDs {
+        let command = table[id]
+        #expect(command != nil, "\(id.rawValue)")
+        #expect(command?.kind == .toggle, "\(id.rawValue)")
+        #expect(command?.menu?.menu == .filter, "\(id.rawValue)")
+        #expect(command?.menu?.submenu == "Media Type", "\(id.rawValue)")
+        #expect(command?.cheatGroup == .filter, "\(id.rawValue)")
+        #expect(command?.isEnabled(in: CommandContext(mode: .grid, hasPhotos: false, hasWindow: true)) == false)
+        #expect(command?.isEnabled(in: CommandContext(mode: .grid, hasPhotos: true, hasWindow: false)) == false)
+        #expect(command?.isEnabled(in: CommandContext(mode: .grid, hasPhotos: true, hasWindow: true)) == true)
+    }
+
+    let filterNodes = table.menuNodes(in: .filter).flatMap { $0 }
+    let mediaSubmenu = filterNodes.compactMap { node -> [[Command]]? in
+        if case .submenu(let title, let groups) = node, title == "Media Type" { return groups }
+        return nil
+    }.first
+    #expect(mediaSubmenu?.map { $0.map(\.id) } == [mediaIDs])
+}

@@ -128,6 +128,17 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         starAnchor = n > 0 ? n : nil
     }
 
+    /// Clears all narrowing criteria while preserving sort order and `isOn`.
+    public mutating func clearCriteria() {
+        setMinimumStars(0)
+        labels = []
+        noLabel = false
+        rejects = .showAll
+        search = ""
+        folders = []
+        mediaType = .all
+    }
+
     private var starsSummary: String { Self.summary(of: stars) }
 
     private static func summary(of stars: Set<Int>) -> String {

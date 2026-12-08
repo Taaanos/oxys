@@ -68,6 +68,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private let folder: FolderModel
     private let loupe: LoupeController
     private let loader = GridThumbnailLoader(store: FrameLoader.sharedThumbnails)
+    private let videoLoader = VideoThumbnailLoader()
     /// The active cell's glass lens (D-13).
     private let glass = GlassCellLens()
 
@@ -124,6 +125,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         self.loupe = loupe
         super.init()
         loader.onResolved = { [weak self] key in self?.resolved(key) }
+        videoLoader.onResolved = { [weak self] key in self?.resolved(key) }
     }
 
     // MARK: building
@@ -169,6 +171,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         }
         attached = AttachedView(scrollView: scroll, collectionView: collection, layout: layout, bands: bands, boundsObserver: observer)
         loader.batchHost = scroll
+        videoLoader.batchHost = scroll
         loupe.fallbackHost = scroll
 
         entries = folder.gridEntries
@@ -193,6 +196,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         if let attached { NotificationCenter.default.removeObserver(attached.boundsObserver) }
         attached = nil
         loader.batchHost = nil
+        videoLoader.batchHost = nil
         if let token = firstScreenToken { Perf.end(token) }
         firstScreenToken = nil
     }
@@ -202,6 +206,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         if let token = firstScreenToken { Perf.end(token) }
         firstScreenToken = Perf.begin(.gridFirstScreen)
         loader.reset()
+        videoLoader.reset()
         wantedRange = 0..<0
     }
 
@@ -423,14 +428,30 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let edge = edge
         // The first pass can run before the view has its size or a window and want nothing; a later layout
         // then finds the same range. When nothing is loading and something visible is missing, ask again.
-        let starved = loader.isIdle && !range.allSatisfy { loader.isResolved(key(for: photos[$0], edge: edge)) }
+        let photoStarved = loader.isIdle && !range.allSatisfy {
+            let p = photos[$0]
+            return p.isVideo || loader.isResolved(key(for: p, edge: edge))
+        }
+        let videoStarved = videoLoader.isIdle && !range.allSatisfy {
+            let p = photos[$0]
+            return !p.isVideo || videoLoader.isResolved(key(for: p, edge: edge))
+        }
+        let starved = photoStarved || videoStarved
         guard force || starved || range != wantedRange || edge != wantedEdge else { return }
         if range.lowerBound != lastLowerBound { direction = range.lowerBound > lastLowerBound ? .down : .up }
         lastLowerBound = range.lowerBound
         wantedRange = range
         wantedEdge = edge
         let order = GridPrefetch.order(visible: range, count: photos.count, columns: g.base.columns, direction: direction)
-        loader.want(order.map { key(for: photos[$0], edge: edge) })
+        var photoKeys: [GridThumbnailLoader.Key] = []
+        var videoKeys: [GridThumbnailLoader.Key] = []
+        for idx in order {
+            let p = photos[idx]
+            let k = key(for: p, edge: edge)
+            if p.isVideo { videoKeys.append(k) } else { photoKeys.append(k) }
+        }
+        loader.want(photoKeys)
+        videoLoader.want(videoKeys)
         checkFirstScreen()
     }
 
@@ -439,10 +460,15 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         checkFirstScreen()
     }
 
+    private func isResolved(_ photo: Photo, edge: Int) -> Bool {
+        let k = key(for: photo, edge: edge)
+        return photo.isVideo ? videoLoader.isResolved(k) : loader.isResolved(k)
+    }
+
     private func checkFirstScreen() {
         guard let token = firstScreenToken, !wantedRange.isEmpty else { return }
         let edge = wantedEdge
-        guard wantedRange.allSatisfy({ loader.isResolved(key(for: photos[$0], edge: edge)) }) else { return }
+        guard wantedRange.allSatisfy({ isResolved(photos[$0], edge: edge) }) else { return }
         Perf.end(token)
         firstScreenToken = nil
     }
@@ -471,7 +497,27 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         isDecodingAllowed = false
         wantedRange = 0..<0
         loader.shedMemory()
+        videoLoader.shedMemory()
         refreshAllVisible()
+    }
+
+    func handleMemoryPressure(_ level: MemoryPressure) {
+        if !isDecodingAllowed || level == .critical {
+            videoLoader.shedMemory()
+            if !isDecodingAllowed {
+                refreshAllVisible()
+            }
+            return
+        }
+        var keep: Set<GridThumbnailLoader.Key> = []
+        for item in visibleItems {
+            guard photos.indices.contains(item.index) else { continue }
+            let photo = photos[item.index]
+            if photo.isVideo {
+                keep.insert(key(for: photo, edge: edge))
+            }
+        }
+        videoLoader.trim(retaining: keep)
     }
 
     func restoreIfNeeded() {
@@ -487,9 +533,24 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let photo = entry.photo
         let primary = key(for: photo, edge: edge)
         let other = key(for: photo, edge: edge == 512 ? 1024 : 512)
-        let shownKey = loader.image(for: primary) != nil ? primary : loader.image(for: other) != nil ? other : nil
-        let plain = shownKey.flatMap { loader.image(for: $0) }
-        let failed = loader.isFailed(primary)
+        let isVideo = photo.isVideo
+        let shownKey: GridThumbnailLoader.Key?
+        let plain: CGImage?
+        let failed: Bool
+        if isVideo {
+            let primaryImg = videoLoader.image(for: primary)
+            let otherImg = primaryImg == nil ? videoLoader.image(for: other) : nil
+            shownKey = primaryImg != nil ? primary : otherImg != nil ? other : nil
+            plain = primaryImg ?? otherImg
+            failed = videoLoader.isFailed(primary)
+        } else {
+            let primaryImg = loader.image(for: primary)
+            let otherImg = primaryImg == nil ? loader.image(for: other) : nil
+            shownKey = primaryImg != nil ? primary : otherImg != nil ? other : nil
+            plain = primaryImg ?? otherImg
+            failed = loader.isFailed(primary)
+        }
+        let duration = isVideo ? videoLoader.duration(for: primary.frame) : nil
         let isCurrent = folder.currentURL.map { entry.contains($0) } ?? false
         let look = GlassCellLens.Look.bevel
         // A photo without a preview keeps "No preview" in the badge view, so its lens carries no marks.
@@ -501,11 +562,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair)
         return .init(url: photo.url, surface: surface, status: status,
                      isCurrent: isCurrent, isSelected: folder.selection.contains(photo.url),
-                     label: label(for: entry), burst: entry.burst)
+                     label: label(for: entry), burst: entry.burst, isVideo: isVideo, videoDuration: duration)
     }
 
     private func label(for entry: BurstGridEntry) -> String {
-        let base = entry.photo.cellLabel(burst: folder.burstMember(for: entry.photo.url))
+        let duration = entry.photo.isVideo ? videoLoader.duration(for: FrameLoader.key(for: entry.photo)) : nil
+        let base = entry.photo.cellLabel(burst: folder.burstMember(for: entry.photo.url), videoDuration: duration)
         if case .collapsed(_, let count, _) = entry.burst {
             return "\(base), collapsed stack of \(count) photos"
         }
@@ -519,8 +581,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     }
 
     func cachedThumbnail(for photo: Photo) -> CGImage? {
-        loader.image(for: key(for: photo, edge: edge))
-            ?? loader.image(for: key(for: photo, edge: edge == 512 ? 1024 : 512))
+        let k1 = key(for: photo, edge: edge)
+        let k2 = key(for: photo, edge: edge == 512 ? 1024 : 512)
+        if photo.isVideo {
+            return videoLoader.image(for: k1) ?? videoLoader.image(for: k2)
+        }
+        return loader.image(for: k1) ?? loader.image(for: k2)
     }
 
     fileprivate func dragTargets(startingAt anchorURL: URL) -> [URL] {
@@ -590,8 +656,15 @@ extension Photo {
     /// What VoiceOver says for a cell: "name, RAW and JPEG, burst 2 of 5, 3 stars, red label" (Grid and the film strip).
     var cellLabel: String { cellLabel(burst: nil) }
 
-    func cellLabel(burst: BurstMember?) -> String {
-        [name, isPair ? "RAW and JPEG" : nil, burst?.spokenSummary, decision.isUndecided ? nil : decision.summary].compactMap { $0 }.joined(separator: ", ")
+    func cellLabel(burst: BurstMember? = nil, videoDuration: VideoDuration? = nil) -> String {
+        [
+            name,
+            isVideo ? "video" : nil,
+            isVideo ? videoDuration?.spokenSummary : nil,
+            isPair ? "RAW and JPEG" : nil,
+            burst?.spokenSummary,
+            decision.isUndecided ? nil : decision.summary,
+        ].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
@@ -647,6 +720,8 @@ final class GridCellView: NSView {
         let isSelected: Bool
         let label: String
         var burst: BurstCellState? = nil
+        var isVideo: Bool = false
+        var videoDuration: VideoDuration? = nil
     }
 
     /// The tile behind a thumbnail, as a gray from 0 to 1.
@@ -664,6 +739,7 @@ final class GridCellView: NSView {
     private let checkLayer = CATextLayer()
     private let badges = GridBadgeView()
     private let stackBadge = BurstStackBadgeView()
+    private let videoBadge = VideoBadgeView()
     private(set) var url: URL?
     private var burstState: BurstCellState?
     private var pointerTracker = GridPointerTracker()
@@ -723,6 +799,8 @@ final class GridCellView: NSView {
             if let burstID = self?.burstState?.burstID { self?.onToggleBurst?(burstID) }
         }
         addSubview(stackBadge)
+        videoBadge.isHidden = true
+        addSubview(videoBadge)
         setAccessibilityRole(.cell)
         setAccessibilityElement(true)
     }
@@ -758,6 +836,14 @@ final class GridCellView: NSView {
             let badgeSize = stackBadge.intrinsicContentSize
             let pad: CGFloat = 5
             stackBadge.frame = NSRect(x: front.minX + pad,
+                                      y: front.maxY - badgeSize.height - pad,
+                                      width: badgeSize.width, height: badgeSize.height)
+        }
+        if !videoBadge.isHidden {
+            let badgeSize = videoBadge.intrinsicContentSize
+            let pad: CGFloat = 5
+            let x = stackBadge.isHidden ? front.minX + pad : stackBadge.frame.maxX + 4
+            videoBadge.frame = NSRect(x: x,
                                       y: front.maxY - badgeSize.height - pad,
                                       width: badgeSize.width, height: badgeSize.height)
         }
@@ -818,6 +904,12 @@ final class GridCellView: NSView {
             stackBadge.configure(count: count, collapsed: false)
         default:
             stackBadge.isHidden = true
+        }
+        if content.isVideo {
+            videoBadge.isHidden = false
+            videoBadge.configure(duration: content.videoDuration)
+        } else {
+            videoBadge.isHidden = true
         }
         needsLayout = true
         switch content.status {

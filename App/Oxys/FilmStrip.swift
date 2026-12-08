@@ -94,6 +94,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     private let loader = GridThumbnailLoader(store: FrameLoader.sharedThumbnails, concurrency: 2,
                                              priority: .utility, budget: 16 << 20,
                                              sourceAtLeast: 512)
+    private let videoLoader = VideoThumbnailLoader(concurrency: 2, priority: .utility, budget: 16 << 20)
     private var attached: AttachedView?
 
     private var photos: [Photo] = []
@@ -113,13 +114,15 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     var onBeginDrag: ((URL, NSEvent, NSView) -> Bool)?
 
     func cachedThumbnail(for photo: Photo) -> CGImage? {
-        loader.image(for: key(for: photo))
+        let k = key(for: photo)
+        return photo.isVideo ? videoLoader.image(for: k) : loader.image(for: k)
     }
 
     init(folder: FolderModel) {
         self.folder = folder
         super.init()
         loader.onResolved = { [weak self] key in self?.resolved(key) }
+        videoLoader.onResolved = { [weak self] key in self?.resolved(key) }
     }
 
     // MARK: building
@@ -162,7 +165,11 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         burstMarks = folder.burstMarks(for: photos)
         reindex()
         shownCurrent = folder.currentURL
-        if shownFolder != folder.folder { loader.reset(); shownFolder = folder.folder }
+        if shownFolder != folder.folder {
+            loader.reset()
+            videoLoader.reset()
+            shownFolder = folder.folder
+        }
         applyInsets()
         observe()
         DispatchQueue.main.async { [weak self] in
@@ -177,6 +184,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         resumeTask?.cancel()
         resumeTask = nil
         loader.setPaused(false)
+        videoLoader.setPaused(false)
         if let attached { NotificationCenter.default.removeObserver(attached.boundsObserver) }
         attached = nil
         if let token = refreshToken { Perf.end(token) }
@@ -191,11 +199,13 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     func keyPressed() {
         guard attached != nil else { return }
         loader.setPaused(true)
+        videoLoader.setPaused(true)
         resumeTask?.cancel()
         resumeTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.resumeDelay)
             guard !Task.isCancelled else { return }
             self?.loader.setPaused(false)
+            self?.videoLoader.setPaused(false)
         }
         if scrolledAway { recenter() }
     }
@@ -248,21 +258,42 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         .init(frame: FrameLoader.key(for: photo), edge: Self.edge)
     }
 
+    private func isResolved(_ photo: Photo) -> Bool {
+        let k = key(for: photo)
+        return photo.isVideo ? videoLoader.isResolved(k) : loader.isResolved(k)
+    }
+
     private func refreshWanted(force: Bool = false) {
         updateBurstBands()
         guard isDecodingAllowed, let scrollView = attached?.scrollView, !photos.isEmpty else { return }
         let g = geometry
         let range = g.visibleRange(offset: scrollView.contentView.bounds.origin.x, count: photos.count)
-        let starved = loader.isIdle && !range.allSatisfy { loader.isResolved(key(for: photos[$0])) }
+        let photoStarved = loader.isIdle && !range.allSatisfy {
+            let p = photos[$0]
+            return p.isVideo || loader.isResolved(key(for: p))
+        }
+        let videoStarved = videoLoader.isIdle && !range.allSatisfy {
+            let p = photos[$0]
+            return !p.isVideo || videoLoader.isResolved(key(for: p))
+        }
+        let starved = photoStarved || videoStarved
         guard force || starved || range != wantedRange else { return }
         wantedRange = range
         if let token = refreshToken { Perf.end(token) }
         refreshToken = Perf.begin(.filmstripRefresh)
         let center = scrolledAway ? (range.lowerBound + range.upperBound) / 2 : (folder.currentIndex ?? range.lowerBound)
         let order = g.order(visible: range, count: photos.count, center: center)
-        loader.want(order.map { key(for: photos[$0]) })
+        var photoKeys: [GridThumbnailLoader.Key] = []
+        var videoKeys: [GridThumbnailLoader.Key] = []
+        for idx in order {
+            let p = photos[idx]
+            let k = key(for: p)
+            if p.isVideo { videoKeys.append(k) } else { photoKeys.append(k) }
+        }
+        loader.want(photoKeys)
+        videoLoader.want(videoKeys)
         // Everything visible is cached already: the cells were drawn with the cut.
-        if range.allSatisfy({ loader.isResolved(key(for: photos[$0])) }) { endRefresh() }
+        if range.allSatisfy({ isResolved(photos[$0]) }) { endRefresh() }
     }
 
     private func endRefresh() {
@@ -301,7 +332,11 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         let newMarks = folder.burstMarks(for: new)
         let marksChanged = newMarks != burstMarks
         burstMarks = newMarks
-        if shownFolder != folder.folder { loader.reset(); shownFolder = folder.folder }
+        if shownFolder != folder.folder {
+            loader.reset()
+            videoLoader.reset()
+            shownFolder = folder.folder
+        }
         if !sameList {
             reindex()
             applyInsets()
@@ -363,7 +398,26 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         resumeTask?.cancel()
         resumeTask = nil
         loader.shedMemory()
+        videoLoader.shedMemory()
         refreshAllVisible()
+    }
+
+    func handleMemoryPressure(_ level: MemoryPressure) {
+        if !isDecodingAllowed || level == .critical {
+            videoLoader.shedMemory()
+            if !isDecodingAllowed {
+                refreshAllVisible()
+            }
+            return
+        }
+        var keep: Set<GridThumbnailLoader.Key> = []
+        for index in wantedRange where photos.indices.contains(index) {
+            let photo = photos[index]
+            if photo.isVideo {
+                keep.insert(key(for: photo))
+            }
+        }
+        videoLoader.trim(retaining: keep)
     }
 
     func restoreIfNeeded() {
@@ -375,20 +429,24 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     private func configure(_ cell: GridCellView, index: Int) {
         let photo = photos[index]
         let key = key(for: photo)
+        let isVideo = photo.isVideo
         let isCurrent = photo.url == folder.currentURL
-        let failed = loader.isFailed(key)
+        let image = isVideo ? videoLoader.image(for: key) : loader.image(for: key)
+        let failed = isVideo ? videoLoader.isFailed(key) : loader.isFailed(key)
+        let duration = isVideo ? videoLoader.duration(for: key.frame) : nil
         // A photo without a preview keeps "No preview" in the badge view, so its lens carries no marks.
         let lens = isCurrent ? glass.image(
-            plain: loader.image(for: key), imageKey: key, decision: failed ? .none : photo.decision, isPair: !failed && photo.isPair,
+            plain: image, imageKey: key, decision: failed ? .none : photo.decision, isPair: !failed && photo.isPair,
             points: FilmStripGeometry.cellSize, scale: Self.edgeScale, tile: LoupeView.canvasGray, look: .bevel,
             signpost: .glassLens) : nil
-        let surface: GridCellView.Surface = lens.map { .glass($0) } ?? .tile(loader.image(for: key))
+        let surface: GridCellView.Surface = lens.map { .glass($0) } ?? .tile(image)
         let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair)
-        let baseLabel = photo.cellLabel(burst: folder.burstMember(for: photo.url))
+        let baseLabel = photo.cellLabel(burst: folder.burstMember(for: photo.url), videoDuration: duration)
         let content = GridCellView.Content(
             url: photo.url, surface: surface, status: status,
             isCurrent: isCurrent, isSelected: false,
-            label: isCurrent ? "\(baseLabel), current photo" : baseLabel)
+            label: isCurrent ? "\(baseLabel), current photo" : baseLabel,
+            isVideo: isVideo, videoDuration: duration)
         cell.configure(content, onPointerAction: { [weak self] action, event, view in
             guard let self else { return false }
             switch action {

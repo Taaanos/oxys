@@ -203,7 +203,7 @@ final class GridThumbnailLoader {
 /// A display link that fires once, at the next refresh of the screen the view is on, and then stops, so nothing
 /// runs while no thumbnail is waiting (idle CPU stays at the P-09 value).
 @MainActor
-private final class FlushTicker: NSObject {
+final class FlushTicker: NSObject {
     private let action: @MainActor () -> Void
     private var link: CADisplayLink?
 
