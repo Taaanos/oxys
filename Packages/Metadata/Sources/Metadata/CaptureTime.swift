@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import ImageIO
 
@@ -52,12 +53,177 @@ public enum CaptureTime {
         return date.addingTimeInterval(fraction)
     }
 
+    /// QuickTime `mvhd` uses 1904-01-01 00:00:00 UTC as its epoch zero; timestamps at or before 1904-01-02 indicate unset dates.
+    private static let quickTimeEpochThreshold: TimeInterval = -2_082_758_400
+
+    /// Filters out unset QuickTime epoch-zero dates while preserving valid capture timestamps.
+    public static func normalizeVideoDate(_ date: Date) -> Date? {
+        guard date.timeIntervalSince1970.isFinite, date.timeIntervalSince1970 > quickTimeEpochThreshold else { return nil }
+        return date
+    }
+
+    /// Parses QuickTime ISO-8601 and user-data creation-date strings into a normalized `Date`.
+    /// Floating wall-clock strings without a time-zone offset use `timeZone`, matching EXIF `DateTimeOriginal`.
+    public static func parseVideoCreationDate(_ text: String, timeZone: TimeZone = .current) -> Date? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chars = Array(trimmed)
+        guard chars.count >= 19 else { return nil }
+
+        let dateSep = chars[4]
+        guard (dateSep == "-" || dateSep == ":"), chars[7] == dateSep else { return nil }
+        let dateTimeSep = chars[10]
+        guard dateTimeSep == "T" || dateTimeSep == "t" || dateTimeSep == " " else { return nil }
+        guard chars[13] == ":", chars[16] == ":" else { return nil }
+
+        guard let year = asciiInt(chars[0..<4]),
+              let month = asciiInt(chars[5..<7]),
+              let day = asciiInt(chars[8..<10]),
+              let hour = asciiInt(chars[11..<13]),
+              let minute = asciiInt(chars[14..<16]),
+              let second = asciiInt(chars[17..<19]) else { return nil }
+
+        guard year > 1904,
+              (1...12).contains(month),
+              (1...31).contains(day),
+              (0...23).contains(hour),
+              (0...59).contains(minute),
+              (0...59).contains(second) else { return nil }
+
+        var cursor = 19
+        var fraction: TimeInterval = 0
+        if cursor < chars.count, chars[cursor] == "." || chars[cursor] == "," {
+            cursor += 1
+            let fracStart = cursor
+            while cursor < chars.count, chars[cursor].isASCII, chars[cursor].isNumber {
+                cursor += 1
+            }
+            guard cursor > fracStart else { return nil }
+            let digits = String(chars[fracStart..<cursor])
+            guard let parsedFraction = Double("0." + digits) else { return nil }
+            fraction = parsedFraction
+        }
+
+        while cursor < chars.count, chars[cursor] == " " {
+            cursor += 1
+        }
+
+        let zone: TimeZone
+        if cursor < chars.count {
+            let offsetText = String(chars[cursor...])
+            guard let seconds = secondsFromGMT(offsetText),
+                  let resolved = TimeZone(secondsFromGMT: seconds) else { return nil }
+            zone = resolved
+        } else {
+            zone = timeZone
+        }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = hour
+        components.minute = minute
+        components.second = second
+        guard let baseDate = calendar.date(from: components) else { return nil }
+
+        let roundTrip = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: baseDate)
+        guard roundTrip.year == year,
+              roundTrip.month == month,
+              roundTrip.day == day,
+              roundTrip.hour == hour,
+              roundTrip.minute == minute,
+              roundTrip.second == second else { return nil }
+
+        return normalizeVideoDate(baseDate.addingTimeInterval(fraction))
+    }
+
+    /// Normalizes video capture time, preferring QuickTime `creationdate` string over the `mvhd` container date.
+    public static func normalize(
+        quickTimeCreationDate: String?,
+        containerCreationDate: Date?,
+        timeZone: TimeZone = .current
+    ) -> Date? {
+        if let quickTimeCreationDate,
+           let parsed = parseVideoCreationDate(quickTimeCreationDate, timeZone: timeZone) {
+            return parsed
+        }
+        if let containerCreationDate,
+           let normalized = normalizeVideoDate(containerCreationDate) {
+            return normalized
+        }
+        return nil
+    }
+
+    /// Reads the normalized capture time of a video file without decoding video frames.
+    public static func readVideo(from url: URL, timeZone: TimeZone = .current) async -> Date? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
+
+        if let qtItems = try? await asset.loadMetadata(for: .quickTimeMetadata) {
+            for item in qtItems where item.identifier == .quickTimeMetadataCreationDate || item.commonKey == .commonKeyCreationDate {
+                if let date = await normalizedDate(from: item, timeZone: timeZone) {
+                    return date
+                }
+            }
+        }
+
+        if let commonItems = try? await asset.load(.commonMetadata) {
+            for item in commonItems where item.commonKey == .commonKeyCreationDate {
+                if let date = await normalizedDate(from: item, timeZone: timeZone) {
+                    return date
+                }
+            }
+        }
+
+        if let creationItem = try? await asset.load(.creationDate),
+           let date = await normalizedDate(from: creationItem, timeZone: timeZone) {
+            return date
+        }
+
+        return nil
+    }
+
+    private static func normalizedDate(from item: AVMetadataItem, timeZone: TimeZone) async -> Date? {
+        if let text = try? await item.load(.stringValue),
+           let parsed = parseVideoCreationDate(text, timeZone: timeZone) {
+            return parsed
+        }
+        if let date = try? await item.load(.dateValue),
+           let normalized = normalizeVideoDate(date) {
+            return normalized
+        }
+        return nil
+    }
+
+    private static func asciiInt(_ slice: ArraySlice<Character>) -> Int? {
+        guard !slice.isEmpty, slice.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return Int(String(slice))
+    }
+
     static func secondsFromGMT(_ offset: String) -> Int? {
         let text = offset.trimmingCharacters(in: .whitespaces)
+        if text == "Z" || text == "z" { return 0 }
         guard let sign = text.first, sign == "+" || sign == "-" else { return nil }
-        let fields = text.dropFirst().split(separator: ":")
-        guard fields.count == 2, let hours = Int(fields[0]), let minutes = Int(fields[1]),
-              hours <= 14, minutes < 60 else { return nil }
+        let rest = text.dropFirst()
+        let hours: Int
+        let minutes: Int
+        if rest.contains(":") {
+            let fields = rest.split(separator: ":", omittingEmptySubsequences: false)
+            guard fields.count == 2,
+                  fields[0].count == 2, fields[1].count == 2,
+                  let h = Int(fields[0]), let m = Int(fields[1]) else { return nil }
+            hours = h
+            minutes = m
+        } else if rest.count == 4, rest.allSatisfy({ $0.isASCII && $0.isNumber }) {
+            guard let h = Int(rest.prefix(2)), let m = Int(rest.suffix(2)) else { return nil }
+            hours = h
+            minutes = m
+        } else {
+            return nil
+        }
+        guard hours <= 14, minutes < 60 else { return nil }
         let total = hours * 3600 + minutes * 60
         return sign == "-" ? -total : total
     }

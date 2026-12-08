@@ -35,6 +35,7 @@ private struct TreeSeededRNG {
         try root.add("02026/zv1/photos/raw/DSC00004.ARW")
         try root.add("02026/zv1/photos/raw/DSC00005.JPEG")
         try root.add("02026/video/clip.mp4")
+        try root.add("02026/docs/notes.txt")
         try FileManager.default.createDirectory(
             at: root.url.appendingPathComponent("02026/empty"),
             withIntermediateDirectories: true
@@ -47,13 +48,20 @@ private struct TreeSeededRNG {
         let result = try await FolderTreeScanner.scan(root: root.url)
         #expect(result.totalRawCount == 3)
         #expect(result.totalNonRawCount == 2)
+        #expect(result.totalVideoCount == 1)
         #expect(result.totalPhotoCount == 5)
+        #expect(result.totalMediaCount == 6)
         #expect(result.children.map(\.name) == ["02026"])
 
         let year = try #require(result.children.first)
-        #expect(year.children?.map(\.name) == ["a7c", "zv1"])
+        #expect(year.children?.map(\.name) == ["a7c", "video", "zv1"])
         #expect(year.totalRawCount == 3)
         #expect(year.totalNonRawCount == 2)
+        #expect(year.totalVideoCount == 1)
+
+        let videoFolder = try #require(year.children?[1])
+        #expect(videoFolder.directVideoCount == 1)
+        #expect(videoFolder.directPhotoCount == 0)
 
         let a7cPhotos = try #require(year.children?[0].children?.first)
         #expect(a7cPhotos.children?.map(\.name) == ["non-raw", "raw"])
@@ -64,6 +72,10 @@ private struct TreeSeededRNG {
         #expect(a7cRaw.directRawCount == 2)
         #expect(a7cRaw.directNonRawCount == 0)
         #expect(a7cRaw.children == nil)
+
+        let zv1Root = try #require(year.children?[2])
+        #expect(zv1Root.totalRawCount == 1)
+        #expect(zv1Root.totalNonRawCount == 1)
     }
 
     @Test func skipsSymlinkLoopsAndSymlinkedFiles() async throws {
@@ -144,7 +156,8 @@ private struct TreeSeededRNG {
         let zv1Raw = FolderTreeNode(
             url: URL(fileURLWithPath: "/shoot/2026/zv1/photos/raw"),
             directRawCount: 80,
-            directNonRawCount: 10
+            directNonRawCount: 10,
+            directVideoCount: 3
         )
         let zv1Photos = FolderTreeNode(
             url: URL(fileURLWithPath: "/shoot/2026/zv1/photos"),
@@ -201,7 +214,7 @@ private struct TreeSeededRNG {
         let rawFiltered = selector.filteredNodes(from: tree)
         #expect(selector.selectedFolders(in: rawFiltered) == [a7cRaw.url, zv1Raw.url])
         let counts = selector.selectedCounts(in: rawFiltered)
-        #expect(counts == (folders: 2, raw: 200, nonRaw: 0))
+        #expect(counts == (folders: 2, raw: 200, nonRaw: 0, video: 0))
 
         selector.rawOnly = false
         selector.searchQuery = "a7c -non-raw"
@@ -222,13 +235,15 @@ private struct TreeSeededRNG {
                     let children = depth < 2 ? buildTree(prefix: path, depth: depth + 1) : []
                     let directRaw = (children.isEmpty || rng.bool()) ? rng.int(in: 0..<25) : 0
                     let directNonRaw = (children.isEmpty || rng.bool()) ? rng.int(in: 0..<15) : 0
-                    if directRaw + directNonRaw > 0 || !children.isEmpty {
+                    let directVideo = (children.isEmpty || rng.bool()) ? rng.int(in: 0..<10) : 0
+                    if directRaw + directNonRaw + directVideo > 0 || !children.isEmpty {
                         nodes.append(
                             FolderTreeNode(
                                 url: URL(fileURLWithPath: path),
                                 name: name,
                                 directRawCount: directRaw,
                                 directNonRawCount: directNonRaw,
+                                directVideoCount: directVideo,
                                 children: children
                             )
                         )
@@ -274,6 +289,7 @@ private struct TreeSeededRNG {
                 let visibleMap = Dictionary(uniqueKeysWithValues: allNodes.map { ($0.url, $0) })
                 var sumRaw = 0
                 var sumNonRaw = 0
+                var sumVideo = 0
                 for url in selected {
                     guard let node = visibleMap[url], node.directCount(rawOnly: selector.rawOnly) > 0 else {
                         Issue.record("failing seed: \(seed) selected invalid node \(url.path)")
@@ -281,10 +297,11 @@ private struct TreeSeededRNG {
                     }
                     sumRaw += node.directRawCount
                     sumNonRaw += selector.rawOnly ? 0 : node.directNonRawCount
+                    sumVideo += selector.rawOnly ? 0 : node.directVideoCount
                 }
                 let counts = selector.selectedCounts(in: visible)
-                if counts != (folders: selected.count, raw: sumRaw, nonRaw: sumNonRaw) {
-                    Issue.record("failing seed: \(seed) count mismatch \(counts) vs \((selected.count, sumRaw, sumNonRaw))")
+                if counts != (folders: selected.count, raw: sumRaw, nonRaw: sumNonRaw, video: sumVideo) {
+                    Issue.record("failing seed: \(seed) count mismatch \(counts) vs \((selected.count, sumRaw, sumNonRaw, sumVideo))")
                     return
                 }
             }

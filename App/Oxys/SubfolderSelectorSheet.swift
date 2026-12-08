@@ -131,9 +131,9 @@ struct SubfolderSelectorSheet: View {
     }
 
     @ViewBuilder
-    private func footer(selectedURLs: [URL], counts: (folders: Int, raw: Int, nonRaw: Int)) -> some View {
+    private func footer(selectedURLs: [URL], counts: (folders: Int, raw: Int, nonRaw: Int, video: Int)) -> some View {
         HStack(spacing: 10) {
-            Text(Self.summaryText(folders: counts.folders, raw: counts.raw, nonRaw: counts.nonRaw))
+            Text(Self.summaryText(folders: counts.folders, raw: counts.raw, nonRaw: counts.nonRaw, video: counts.video))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
@@ -154,20 +154,23 @@ struct SubfolderSelectorSheet: View {
         }
     }
 
-    private static func summaryText(folders: Int, raw: Int, nonRaw: Int) -> String {
+    private static func summaryText(folders: Int, raw: Int, nonRaw: Int, video: Int) -> String {
         guard folders > 0 else { return "No folders selected" }
         let folderPart = folders == 1 ? "1 folder" : "\(folders.formatted()) folders"
-        let countPart = countLabel(raw: raw, nonRaw: nonRaw)
+        let countPart = countLabel(raw: raw, nonRaw: nonRaw, video: video)
         return countPart.isEmpty ? folderPart : "\(folderPart) · \(countPart)"
     }
 
-    static func countLabel(raw: Int, nonRaw: Int) -> String {
+    static func countLabel(raw: Int, nonRaw: Int, video: Int) -> String {
         var parts: [String] = []
         if raw > 0 {
             parts.append("\(raw.formatted()) RAW")
         }
         if nonRaw > 0 {
             parts.append("\(nonRaw.formatted()) non-RAW")
+        }
+        if video > 0 {
+            parts.append(video == 1 ? "1 video" : "\(video.formatted()) videos")
         }
         return parts.joined(separator: " · ")
     }
@@ -183,7 +186,8 @@ private struct SubfolderRow: View {
         let hasDirect = node.directCount(rawOnly: rawOnly) > 0
         let rawCount = hasDirect ? node.directRawCount : node.totalRawCount
         let nonRawCount = rawOnly ? 0 : (hasDirect ? node.directNonRawCount : node.totalNonRawCount)
-        let countsText = SubfolderSelectorSheet.countLabel(raw: rawCount, nonRaw: nonRawCount)
+        let videoCount = rawOnly ? 0 : (hasDirect ? node.directVideoCount : node.totalVideoCount)
+        let countsText = SubfolderSelectorSheet.countLabel(raw: rawCount, nonRaw: nonRawCount, video: videoCount)
 
         HStack(spacing: 8) {
             TriStateCheckbox(state: state, accessibilityLabel: node.name, onToggle: onToggle)

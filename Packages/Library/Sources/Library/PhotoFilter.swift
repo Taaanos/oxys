@@ -1,5 +1,27 @@
 import Foundation
 
+/// Filters the timeline by media kind (ADR-017).
+public enum MediaTypeFilter: String, Sendable, CaseIterable, Codable {
+    case all, photos, videos
+
+    public var title: String {
+        switch self {
+        case .all: "All"
+        case .photos: "Photos"
+        case .videos: "Videos"
+        }
+    }
+
+    public func matches(_ kind: MediaKind) -> Bool {
+        switch (self, kind) {
+        case (.all, _): true
+        case (.photos, .photo): true
+        case (.videos, .video): true
+        case (.photos, .video), (.videos, .photo): false
+        }
+    }
+}
+
 /// How rejects are treated by the filter (M-20).
 public enum RejectFilter: String, Sendable, CaseIterable, Codable {
     case showAll, hideRejected, onlyRejected
@@ -46,16 +68,17 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
     public var search = ""
     /// Source folders to include in merged views; empty includes all folders.
     public var folders: Set<URL> = []
+    public var mediaType: MediaTypeFilter = .all
     public var sortKey: SortKey = .captureTime
     public var ascending = true
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case isOn, stars, starAnchor, labels, noLabel, rejects, search, folders, sortKey, ascending
+        case isOn, stars, starAnchor, labels, noLabel, rejects, search, folders, mediaType, sortKey, ascending
     }
 
-    /// Sessions saved before `noLabel` or `folders` existed have no key for them.
+    /// Sessions saved before `noLabel`, `folders`, or `mediaType` existed have no key for them.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         isOn = try c.decode(Bool.self, forKey: .isOn)
@@ -66,13 +89,14 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         rejects = try c.decode(RejectFilter.self, forKey: .rejects)
         search = try c.decode(String.self, forKey: .search)
         folders = try c.decodeIfPresent(Set<URL>.self, forKey: .folders) ?? []
+        mediaType = try c.decodeIfPresent(MediaTypeFilter.self, forKey: .mediaType) ?? .all
         sortKey = try c.decode(SortKey.self, forKey: .sortKey)
         ascending = try c.decode(Bool.self, forKey: .ascending)
     }
 
     /// True when some filter setting would hide photos.
     public var hasCriteria: Bool {
-        !stars.isEmpty || !labels.isEmpty || noLabel || rejects != .showAll || !trimmedSearch.isEmpty || !folders.isEmpty
+        !stars.isEmpty || !labels.isEmpty || noLabel || rejects != .showAll || !trimmedSearch.isEmpty || !folders.isEmpty || mediaType != .all
     }
 
     /// True when the list is being narrowed right now.
@@ -123,6 +147,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
 
     public func matches(_ photo: Photo) -> Bool {
         guard isNarrowing else { return true }
+        if !mediaType.matches(photo.mediaKind) { return false }
         let d = photo.decision
         if !stars.isEmpty, d.isReject || !stars.contains(d.stars) { return false }
         if !labels.isEmpty || noLabel {
@@ -217,6 +242,11 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         }
         if !trimmedSearch.isEmpty { parts.append("name contains “\(trimmedSearch)”") }
         if !folders.isEmpty { parts.append(folders.count == 1 ? "1 folder" : "\(folders.count) folders") }
+        switch mediaType {
+        case .all: break
+        case .photos: parts.append("photos only")
+        case .videos: parts.append("videos only")
+        }
         return parts.isEmpty ? "no filter" : parts.joined(separator: ", ")
     }
 }

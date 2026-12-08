@@ -1,16 +1,18 @@
 import Diagnostics
 import Foundation
 
-/// A directory node discovered by `FolderTreeScanner`, holding direct and subtree photo counts.
+/// A directory node discovered by `FolderTreeScanner`, holding direct and subtree media counts.
 public struct FolderTreeNode: Sendable, Identifiable, Equatable, Hashable {
     public let id: URL
     public let url: URL
     public let name: String
     public let directRawCount: Int
     public let directNonRawCount: Int
+    public let directVideoCount: Int
     public let totalRawCount: Int
     public let totalNonRawCount: Int
-    /// Photo-bearing child folders, or `nil` when leaf-only (required by SwiftUI `OutlineGroup`).
+    public let totalVideoCount: Int
+    /// Media-bearing child folders, or `nil` when leaf-only (required by SwiftUI `OutlineGroup`).
     public let children: [FolderTreeNode]?
 
     public init(
@@ -18,8 +20,10 @@ public struct FolderTreeNode: Sendable, Identifiable, Equatable, Hashable {
         name: String? = nil,
         directRawCount: Int,
         directNonRawCount: Int,
+        directVideoCount: Int = 0,
         totalRawCount: Int? = nil,
         totalNonRawCount: Int? = nil,
+        totalVideoCount: Int? = nil,
         children: [FolderTreeNode]? = nil
     ) {
         let standardized = url.standardizedFileURL
@@ -28,24 +32,29 @@ public struct FolderTreeNode: Sendable, Identifiable, Equatable, Hashable {
         self.name = name ?? standardized.lastPathComponent
         self.directRawCount = directRawCount
         self.directNonRawCount = directNonRawCount
+        self.directVideoCount = directVideoCount
         let childRaw = children?.reduce(0) { $0 + $1.totalRawCount } ?? 0
         let childNonRaw = children?.reduce(0) { $0 + $1.totalNonRawCount } ?? 0
+        let childVideo = children?.reduce(0) { $0 + $1.totalVideoCount } ?? 0
         self.totalRawCount = totalRawCount ?? (directRawCount + childRaw)
         self.totalNonRawCount = totalNonRawCount ?? (directNonRawCount + childNonRaw)
+        self.totalVideoCount = totalVideoCount ?? (directVideoCount + childVideo)
         self.children = (children?.isEmpty == false) ? children : nil
     }
 
     public var directPhotoCount: Int { directRawCount + directNonRawCount }
     public var totalPhotoCount: Int { totalRawCount + totalNonRawCount }
-    public var hasDirectPhotos: Bool { directPhotoCount > 0 }
+    public var directMediaCount: Int { directRawCount + directNonRawCount + directVideoCount }
+    public var totalMediaCount: Int { totalRawCount + totalNonRawCount + totalVideoCount }
+    public var hasDirectPhotos: Bool { directMediaCount > 0 }
     public var hasDirectRawPhotos: Bool { directRawCount > 0 }
 
     public func directCount(rawOnly: Bool) -> Int {
-        rawOnly ? directRawCount : directPhotoCount
+        rawOnly ? directRawCount : directMediaCount
     }
 
     public func totalCount(rawOnly: Bool) -> Int {
-        rawOnly ? totalRawCount : totalPhotoCount
+        rawOnly ? totalRawCount : totalMediaCount
     }
 }
 
@@ -55,6 +64,7 @@ public struct FolderTreeScanResult: Sendable, Equatable {
     public let children: [FolderTreeNode]
     public let totalRawCount: Int
     public let totalNonRawCount: Int
+    public let totalVideoCount: Int
     public let scannedDirectoryCount: Int
 
     public init(
@@ -62,16 +72,19 @@ public struct FolderTreeScanResult: Sendable, Equatable {
         children: [FolderTreeNode],
         totalRawCount: Int,
         totalNonRawCount: Int,
+        totalVideoCount: Int = 0,
         scannedDirectoryCount: Int
     ) {
         self.rootURL = rootURL.standardizedFileURL
         self.children = children
         self.totalRawCount = totalRawCount
         self.totalNonRawCount = totalNonRawCount
+        self.totalVideoCount = totalVideoCount
         self.scannedDirectoryCount = scannedDirectoryCount
     }
 
     public var totalPhotoCount: Int { totalRawCount + totalNonRawCount }
+    public var totalMediaCount: Int { totalRawCount + totalNonRawCount + totalVideoCount }
     public var isEmpty: Bool { children.isEmpty }
 }
 
@@ -150,6 +163,7 @@ public enum FolderTreeScanner {
             children: rootCounts.children,
             totalRawCount: rootCounts.directRaw + rootCounts.children.reduce(0) { $0 + $1.totalRawCount },
             totalNonRawCount: rootCounts.directNonRaw + rootCounts.children.reduce(0) { $0 + $1.totalNonRawCount },
+            totalVideoCount: rootCounts.directVideo + rootCounts.children.reduce(0) { $0 + $1.totalVideoCount },
             scannedDirectoryCount: scannedDirectoryCount
         )
     }
@@ -157,6 +171,7 @@ public enum FolderTreeScanner {
     private struct DirectoryScan {
         let directRaw: Int
         let directNonRaw: Int
+        let directVideo: Int
         let children: [FolderTreeNode]
     }
 
@@ -179,11 +194,12 @@ public enum FolderTreeScanner {
             )
         } catch {
             if depth == 0 { throw error }
-            return DirectoryScan(directRaw: 0, directNonRaw: 0, children: [])
+            return DirectoryScan(directRaw: 0, directNonRaw: 0, directVideo: 0, children: [])
         }
 
         var directRaw = 0
         var directNonRaw = 0
+        var directVideo = 0
         var subdirs: [URL] = []
 
         for url in entries {
@@ -197,7 +213,9 @@ public enum FolderTreeScanner {
 
             if values.isRegularFile == true {
                 if let format = PhotoFormat(pathExtension: url.pathExtension) {
-                    if format.isRaw {
+                    if format.isVideo {
+                        directVideo += 1
+                    } else if format.isRaw {
                         directRaw += 1
                     } else {
                         directNonRaw += 1
@@ -223,7 +241,8 @@ public enum FolderTreeScanner {
             )
             let childTotalRaw = sub.directRaw + sub.children.reduce(0) { $0 + $1.totalRawCount }
             let childTotalNonRaw = sub.directNonRaw + sub.children.reduce(0) { $0 + $1.totalNonRawCount }
-            guard childTotalRaw + childTotalNonRaw > 0 else { continue }
+            let childTotalVideo = sub.directVideo + sub.children.reduce(0) { $0 + $1.totalVideoCount }
+            guard childTotalRaw + childTotalNonRaw + childTotalVideo > 0 else { continue }
 
             childNodes.append(
                 FolderTreeNode(
@@ -231,8 +250,10 @@ public enum FolderTreeScanner {
                     name: subdir.lastPathComponent,
                     directRawCount: sub.directRaw,
                     directNonRawCount: sub.directNonRaw,
+                    directVideoCount: sub.directVideo,
                     totalRawCount: childTotalRaw,
                     totalNonRawCount: childTotalNonRaw,
+                    totalVideoCount: childTotalVideo,
                     children: sub.children
                 )
             )
@@ -241,7 +262,7 @@ public enum FolderTreeScanner {
         childNodes.sort {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
-        return DirectoryScan(directRaw: directRaw, directNonRaw: directNonRaw, children: childNodes)
+        return DirectoryScan(directRaw: directRaw, directNonRaw: directNonRaw, directVideo: directVideo, children: childNodes)
     }
 
     private static func containsSubfolderPhoto(

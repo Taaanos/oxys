@@ -70,20 +70,27 @@ final class ImageIOGate: Sendable {
 }
 
 extension PhotoFormat {
-    /// True when ImageIO reads the file through Apple's RawCamera plugin. JPEG and HEIC have their own readers.
+    /// True when ImageIO reads the file through Apple's RawCamera plugin. JPEG, HEIC, JXL, and videos do not use it.
     /// TIFF is counted too: it costs one gate check and the plugin's cache is the thing we protect.
     var readsThroughRawCamera: Bool {
         switch self {
-        case .jpeg, .heic, .jxl: false
-        default: true
+        case .arw, .cr2, .cr3, .nef, .raf, .dng, .orf, .rw2, .pef, .tiff:
+            true
+        case .jpeg, .heic, .jxl, .mov, .mp4, .m4v:
+            false
         }
     }
 }
 
-/// The two ImageIO readers of a folder open, behind the shared gate.
+/// The metadata readers of a folder open; RAW and TIFF still reads share `ImageIOGate`.
 enum GatedRead {
     static func captureTime(of url: URL, format: PhotoFormat) async -> Date? {
-        await ImageIOGate.shared.run(if: format.readsThroughRawCamera) { CaptureTime.read(from: url) }
+        switch format.mediaKind {
+        case .photo:
+            await ImageIOGate.shared.run(if: format.readsThroughRawCamera) { CaptureTime.read(from: url) }
+        case .video:
+            await CaptureTime.readVideo(from: url)
+        }
     }
 
     /// Only a file without a sidecar whose format can hold XMP inside reaches ImageIO; the rest needs no slot.

@@ -107,13 +107,14 @@ public struct FolderTreeSelectorState: Equatable, Sendable {
         selectableURLs(in: roots).filter { !uncheckedURLs.contains($0) }
     }
 
-    /// Aggregate checked folder, RAW, and non-RAW counts across `roots`.
-    public func selectedCounts(in roots: [FolderTreeNode]) -> (folders: Int, raw: Int, nonRaw: Int) {
+    /// Aggregate checked folder, RAW, non-RAW photo, and video counts across `roots`.
+    public func selectedCounts(in roots: [FolderTreeNode]) -> (folders: Int, raw: Int, nonRaw: Int, video: Int) {
         var folders = 0
         var raw = 0
         var nonRaw = 0
-        accumulateSelectedCounts(in: roots, folders: &folders, raw: &raw, nonRaw: &nonRaw)
-        return (folders, raw, nonRaw)
+        var video = 0
+        accumulateSelectedCounts(in: roots, folders: &folders, raw: &raw, nonRaw: &nonRaw, video: &video)
+        return (folders, raw, nonRaw, video)
     }
 
     // MARK: - Private helpers
@@ -137,9 +138,10 @@ public struct FolderTreeSelectorState: Equatable, Sendable {
         let matchesInclude = query.includeTerms.allSatisfy { lowerPath.contains($0) }
         let directRaw = matchesInclude ? node.directRawCount : 0
         let directNonRaw = (matchesInclude && !rawOnly) ? node.directNonRawCount : 0
-        let hasMatchingDirectPhotos = (directRaw + directNonRaw) > 0
+        let directVideo = (matchesInclude && !rawOnly) ? node.directVideoCount : 0
+        let hasMatchingDirectMedia = (directRaw + directNonRaw + directVideo) > 0
 
-        guard !keptChildren.isEmpty || hasMatchingDirectPhotos else {
+        guard !keptChildren.isEmpty || hasMatchingDirectMedia else {
             return nil
         }
 
@@ -148,6 +150,7 @@ public struct FolderTreeSelectorState: Equatable, Sendable {
             name: node.name,
             directRawCount: directRaw,
             directNonRawCount: directNonRaw,
+            directVideoCount: directVideo,
             children: keptChildren
         )
     }
@@ -167,16 +170,18 @@ public struct FolderTreeSelectorState: Equatable, Sendable {
         in nodes: [FolderTreeNode],
         folders: inout Int,
         raw: inout Int,
-        nonRaw: inout Int
+        nonRaw: inout Int,
+        video: inout Int
     ) {
         for node in nodes {
             if node.directCount(rawOnly: rawOnly) > 0, !uncheckedURLs.contains(node.url) {
                 folders += 1
                 raw += node.directRawCount
                 nonRaw += rawOnly ? 0 : node.directNonRawCount
+                video += rawOnly ? 0 : node.directVideoCount
             }
             if let children = node.children {
-                accumulateSelectedCounts(in: children, folders: &folders, raw: &raw, nonRaw: &nonRaw)
+                accumulateSelectedCounts(in: children, folders: &folders, raw: &raw, nonRaw: &nonRaw, video: &video)
             }
         }
     }

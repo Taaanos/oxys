@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import Containers
@@ -93,5 +94,114 @@ import UniformTypeIdentifiers
         #expect(CaptureTime.dateTimeOriginalString(in: try tiff(.init(orientation: .right))) == nil)
         #expect(CaptureTime.dateTimeOriginalString(in: try tiff(.init(dateTimeOriginal: "0000:00:00 00:00:00"))) == nil)
         #expect(CaptureTime.dateTimeOriginalString(in: Data("garbage, not a TIFF".utf8)) == nil)
+    }
+}
+
+@Suite struct VideoCaptureTimeTests {
+    let utc = TimeZone(secondsFromGMT: 0)!
+
+    @Test func parsesQuickTimeOffsetsAndSubseconds() throws {
+        let withColon = try #require(CaptureTime.parseVideoCreationDate("2026-09-30T14:05:09+02:00"))
+        let withCompact = try #require(CaptureTime.parseVideoCreationDate("2026-09-30T14:05:09+0200"))
+        let asUTC = try #require(CaptureTime.parseVideoCreationDate("2026-09-30T12:05:09Z"))
+        let exif = try #require(CaptureTime.parse(dateTimeOriginal: "2026:09:30 14:05:09", offset: "+02:00"))
+
+        #expect(withColon == withCompact)
+        #expect(withColon == asUTC)
+        #expect(withColon == exif)
+
+        let fractional = try #require(CaptureTime.parseVideoCreationDate("2026-09-30T14:05:09.250+02:00"))
+        let exifSub = try #require(CaptureTime.parse(dateTimeOriginal: "2026:09:30 14:05:09", subseconds: "25", offset: "+02:00"))
+        #expect(abs(fractional.timeIntervalSince(exifSub)) < 1e-6)
+    }
+
+    @Test func floatingWallClockUsesGivenTimeZoneAndMatchesExif() throws {
+        let tokyo = try #require(TimeZone(secondsFromGMT: 9 * 3600))
+        let videoSpace = try #require(CaptureTime.parseVideoCreationDate("2026-09-30 14:05:09", timeZone: tokyo))
+        let videoExifStyle = try #require(CaptureTime.parseVideoCreationDate("2026:09:30 14:05:09", timeZone: tokyo))
+        let exif = try #require(CaptureTime.parse(dateTimeOriginal: "2026:09:30 14:05:09", timeZone: tokyo))
+        #expect(videoSpace == exif)
+        #expect(videoExifStyle == exif)
+    }
+
+    @Test(arguments: [
+        "",
+        "0000-00-00T00:00:00Z",
+        "1904-01-01T00:00:00Z",
+        "2026-02-30T10:00:00Z",
+        "2026-13-01T10:00:00Z",
+        "2026-09-30T14:05:09+15:00",
+        "2026-09-30T14:05:09+02:70",
+        "2026-09-30T14:05:09.",
+        "garbage"
+    ])
+    func rejectsUnsetOrMalformedVideoDates(_ text: String) {
+        #expect(CaptureTime.parseVideoCreationDate(text, timeZone: utc) == nil)
+    }
+
+    @Test func normalizesPrecedenceAndRejectsQuickTimeEpochZero() throws {
+        let qtEpochZero = Date(timeIntervalSince1970: -2_082_844_800)
+        #expect(CaptureTime.normalizeVideoDate(qtEpochZero) == nil)
+        #expect(CaptureTime.normalize(quickTimeCreationDate: "1904-01-01T00:00:00Z", containerCreationDate: qtEpochZero) == nil)
+
+        let validContainer = Date(timeIntervalSince1970: 1_790_777_109)
+        #expect(CaptureTime.normalize(quickTimeCreationDate: nil, containerCreationDate: validContainer) == validContainer)
+
+        let qtPreferred = try #require(
+            CaptureTime.normalize(
+                quickTimeCreationDate: "2026-09-30T14:05:09+02:00",
+                containerCreationDate: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        )
+        let expected = try #require(CaptureTime.parse(dateTimeOriginal: "2026:09:30 14:05:09", offset: "+02:00"))
+        #expect(qtPreferred == expected)
+    }
+
+    @Test func readsCaptureTimeFromSyntheticMovWithoutModifyingOriginal() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oxys-video-capturetime-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        try await writeSyntheticMov(at: url, creationDate: "2026-09-30T14:05:09+02:00")
+        let beforeBytes = try Data(contentsOf: url)
+
+        let actual = try #require(await CaptureTime.readVideo(from: url))
+        let expected = try #require(CaptureTime.parse(dateTimeOriginal: "2026:09:30 14:05:09", offset: "+02:00"))
+        #expect(abs(actual.timeIntervalSince(expected)) < 1e-6)
+
+        let afterBytes = try Data(contentsOf: url)
+        #expect(afterBytes == beforeBytes)
+    }
+
+    @Test func missingVideoFileReturnsNil() async {
+        #expect(await CaptureTime.readVideo(from: URL(fileURLWithPath: "/nonexistent/clip.mov")) == nil)
+    }
+
+    private func writeSyntheticMov(at url: URL, creationDate: String) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let item = AVMutableMetadataItem()
+        item.identifier = .quickTimeMetadataCreationDate
+        item.dataType = kCMMetadataBaseDataType_UTF8 as String
+        item.value = creationDate as NSString
+        writer.metadata = [item]
+
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.jpeg,
+            AVVideoWidthKey: 16,
+            AVVideoHeightKey: 16,
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
+        try writer.start()
+        writer.startSession(atSourceTime: .zero)
+
+        var pixelBuffer: CVPixelBuffer?
+        let status = CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, kCVPixelFormatType_32BGRA, nil, &pixelBuffer)
+        #expect(status == kCVReturnSuccess)
+        let buffer = try #require(pixelBuffer)
+        try await receiver.append(CVReadOnlyPixelBuffer(unsafeBuffer: buffer), with: .zero)
+        receiver.finish()
+        await writer.finishWriting()
+        #expect(writer.status == .completed)
     }
 }

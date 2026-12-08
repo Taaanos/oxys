@@ -45,17 +45,29 @@ struct TempFolder {
 @Suite struct FolderScannerTests {
     @Test func listsSupportedFormatsInAnyCase() throws {
         let folder = try TempFolder(); defer { folder.remove() }
-        for name in ["a.ARW", "b.cr2", "c.Cr3", "d.NEF", "e.raf", "f.DNG", "g.orf", "h.rw2", "i.pef", "j.jpg", "k.JPEG", "l.heic", "m.TIF", "n.tiff", "o.jxl", "p.JXL"] {
+        for name in ["a.ARW", "b.cr2", "c.Cr3", "d.NEF", "e.raf", "f.DNG", "g.orf", "h.rw2", "i.pef",
+                     "j.jpg", "k.JPEG", "l.heic", "m.TIF", "n.tiff", "o.jxl", "p.JXL",
+                     "q.mov", "r.MOV", "s.mp4", "t.MP4", "u.m4v", "v.M4V"] {
             try folder.add(name)
         }
         let result = try FolderScanner.scan(folder.url)
-        #expect(result.photos.count == 16)
+        #expect(result.photos.count == 22)
         #expect(result.photos.first { $0.name == "k.JPEG" }?.format == .jpeg)
         #expect(result.photos.first { $0.name == "c.Cr3" }?.format == .cr3)
         let jxl = try #require(result.photos.first { $0.name == "p.JXL" })
         #expect(jxl.format == .jxl)
         #expect(!jxl.format.isRaw)
         #expect(jxl.format.hasEmbeddedXMP)
+        #expect(jxl.mediaKind == .photo)
+
+        for (name, expectedFormat) in [("r.MOV", PhotoFormat.mov), ("t.MP4", .mp4), ("v.M4V", .m4v)] {
+            let video = try #require(result.photos.first { $0.name == name })
+            #expect(video.format == expectedFormat)
+            #expect(video.mediaKind == .video)
+            #expect(video.isVideo)
+            #expect(!video.format.isRaw)
+            #expect(!video.format.hasEmbeddedXMP)
+        }
     }
 
     @Test func skipsHiddenAppleDoubleSidecarsAndUnsupported() throws {
@@ -66,7 +78,7 @@ struct TempFolder {
         try folder.add("keep.ARW.xmp")
         try folder.add("keep.xmp")
         try folder.add("notes.txt")
-        try folder.add("movie.mov")
+        try folder.add("clip.avi")
         try folder.add("noextension")
         try FileManager.default.createDirectory(at: folder.url.appendingPathComponent("folder.ARW"), withIntermediateDirectories: false)
         let result = try FolderScanner.scan(folder.url)

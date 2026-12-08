@@ -1,21 +1,43 @@
 import Foundation
 
+/// Distinguishes still photographs from video clips across the library and timeline (ADR-017).
+public enum MediaKind: String, Sendable, Hashable, CaseIterable, Codable {
+    case photo
+    case video
+}
+
 public enum PhotoFormat: String, Sendable, CaseIterable {
     case arw, cr2, cr3, nef, raf, dng, orf, rw2, pef
     case jpeg, heic, tiff, jxl
+    case mov, mp4, m4v
+
+    public var mediaKind: MediaKind {
+        switch self {
+        case .arw, .cr2, .cr3, .nef, .raf, .dng, .orf, .rw2, .pef, .jpeg, .heic, .tiff, .jxl:
+            .photo
+        case .mov, .mp4, .m4v:
+            .video
+        }
+    }
+
+    public var isVideo: Bool { mediaKind == .video }
 
     public var isRaw: Bool {
         switch self {
-        case .jpeg, .heic, .tiff, .jxl: false
-        default: true
+        case .arw, .cr2, .cr3, .nef, .raf, .dng, .orf, .rw2, .pef:
+            true
+        case .jpeg, .heic, .tiff, .jxl, .mov, .mp4, .m4v:
+            false
         }
     }
 
     /// Formats whose files can carry XMP inside (Lightroom writes there instead of a sidecar, G-8).
     public var hasEmbeddedXMP: Bool {
         switch self {
-        case .jpeg, .heic, .tiff, .dng, .jxl: true
-        default: false
+        case .jpeg, .heic, .tiff, .dng, .jxl:
+            true
+        case .arw, .cr2, .cr3, .nef, .raf, .orf, .rw2, .pef, .mov, .mp4, .m4v:
+            false
         }
     }
 
@@ -68,6 +90,8 @@ public struct Photo: Sendable, Identifiable, Hashable {
 
     public var id: URL { url }
     public var name: String { url.lastPathComponent }
+    public var mediaKind: MediaKind { format.mediaKind }
+    public var isVideo: Bool { mediaKind == .video }
     /// Standardized directory URL containing this photo.
     public var folderURL: URL { url.deletingLastPathComponent().standardizedFileURL }
 

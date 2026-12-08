@@ -20,15 +20,15 @@ This feature adds quick video culling across two layers:
 - Add unit tests and a seeded property test in `LibraryTests` (printing the failing seed) for mixed-media sorting and filtering.
 
 **Acceptance criteria**
-- [ ] `FolderSource` discovers `.mov`, `.mp4`, and `.m4v` files automatically without modifying original video files.
-- [ ] Mixed photos and videos sort chronologically by normalized capture time across single and merged folders.
-- [ ] `SidecarWriter` and `UndoStack` write and revert `xmp:Rating` and `xmp:Label` for videos using the active sidecar naming rule.
-- [ ] `PhotoFilter` filters by `all`, `photos`, and `videos` cleanly.
-- [ ] `LibraryTests` passes unit and seeded property tests for `MediaKind`, capture-time normalization, and `MediaTypeFilter`.
+- [x] `FolderSource` discovers `.mov`, `.mp4`, and `.m4v` files automatically without modifying original video files.
+- [x] Mixed photos and videos sort chronologically by normalized capture time across single and merged folders.
+- [x] `SidecarWriter` and `UndoStack` write and revert `xmp:Rating` and `xmp:Label` for videos using the active sidecar naming rule.
+- [x] `PhotoFilter` filters by `all`, `photos`, and `videos` cleanly.
+- [x] `LibraryTests` passes unit and seeded property tests for `MediaKind`, capture-time normalization, and `MediaTypeFilter`.
 
 **Decisions**
 - **Decided:** Include `.mov`, `.mp4`, and `.m4v` automatically on folder open (ADR-017).
-- **Decided:** Never modify original video files; write decisions only to XMP sidecars.
+- **Decided:** Never modify original video files; write decisions only to XMP sidecars ([video-xmp-interop.md](../spikes/video-xmp-interop.md)).
 
 ---
 
