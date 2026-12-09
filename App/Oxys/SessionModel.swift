@@ -1,10 +1,12 @@
 import AppKit
 import Canvas
 import Commands
+import Diagnostics
 import Imaging
 import Library
 import Metadata
 import Observation
+import os
 import Sidecar
 import SwiftUI
 
@@ -342,6 +344,7 @@ final class SessionModel: Identifiable {
 
     private func handleMemoryEvent(_ event: SessionMemoryLifecycle.Event) {
         let effect = memoryLifecycle.handle(event)
+        OxysLog.navigation.info("memory lifecycle event=\(String(describing: event), privacy: .public) effect=\(String(describing: effect), privacy: .public)")
         switch effect {
         case .none:
             break
@@ -373,6 +376,7 @@ final class SessionModel: Identifiable {
     }
 
     private func windowWillClose() {
+        OxysLog.navigation.info("session window closing folders=\(self.folder.folders.count, privacy: .public)")
         isClosed = true
         watchTask?.cancel()
         watchTask = nil
@@ -435,6 +439,7 @@ final class SessionModel: Identifiable {
         saveSession()
         let session = store.sessions?.load(for: url)
         commands.mode = forcedMode ?? session.flatMap { ViewMode(rawValue: $0.mode) }.flatMap { $0 == .compare ? nil : $0 } ?? .grid
+        OxysLog.navigation.info("openFolder mode=\(self.commands.mode.rawValue, privacy: .public) folder=\(url.lastPathComponent)")
         grid.noteOpening()
         folder.open(url, restoring: session, focusing: focusedNames)
         store.sessions?.setLastFolder(FolderIdentity(url))
@@ -506,6 +511,7 @@ final class SessionModel: Identifiable {
         subfolderSelector = nil
         saveSession()
         commands.mode = .grid
+        OxysLog.navigation.info("openMerged folders=\(urls.count, privacy: .public)")
         grid.noteOpening()
         folder.open(urls)
         store.saveWorkspaceSession()

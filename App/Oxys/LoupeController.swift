@@ -7,6 +7,7 @@ import Imaging
 import Library
 import Metadata
 import Observation
+import os
 import Synchronization
 
 /// Drives Loupe: loads the current photo off the main thread, hands it to the canvas, and routes the
@@ -512,6 +513,7 @@ final class LoupeController {
     func setActive(_ active: Bool) {
         guard active != isActive else { return }
         isActive = active
+        OxysLog.loupe.info("setActive active=\(active, privacy: .public)")
         if !active {
             restoreTask?.cancel()
             restoreTask = nil
@@ -525,6 +527,7 @@ final class LoupeController {
     }
 
     func shedDecodedBuffers() {
+        OxysLog.loupe.info("shedDecodedBuffers")
         isDecodingAllowed = false
         restoreTask?.cancel()
         restoreTask = nil
@@ -540,6 +543,7 @@ final class LoupeController {
 
     func restoreIfNeeded(folder: FolderModel) {
         isDecodingAllowed = true
+        OxysLog.loupe.info("restoreIfNeeded active=\(self.isActive, privacy: .public)")
         guard isActive, canvas != nil, let photo = lastRequest?.photo ?? folder.currentPhoto else { return }
         let targetFolder = lastRequest?.folder ?? folder
         restoreTask?.cancel()
@@ -707,6 +711,7 @@ final class LoupeController {
         }
         lastRequest = (photo, folder)
         guard isDecodingAllowed, let canvas else { return }
+        OxysLog.loupe.debug("load start file=\(photo.name) isVideo=\(photo.isVideo, privacy: .public)")
         if inflightDevelop?.url != photo.url { stopDeveloping() }
         let index = folder.currentIndex
         let direction: PrefetchPlan.Direction = if let index, let last = lastIndex, index < last { .backward } else { .forward }
@@ -755,6 +760,7 @@ final class LoupeController {
                              lensCorrection: developed.lensCorrection ?? .off)
             updateExif(for: photo, redrawMarks: false)
             canvas.show(developed.image, keyToFrame: takeToken(), sameZoom: same)
+            OxysLog.loupe.debug("load raw-cache-hit file=\(photo.name) size=\(developed.width, privacy: .public)x\(developed.height, privacy: .public)")
             folder.setPreview(PreviewInfo(pixelWidth: developed.width, pixelHeight: developed.height), for: photo.url)
             lastPreviewLongSide = CGFloat(max(developed.width, developed.height))
             canvas.setAccessibilityLabel("\(photo.name), RAW, \(developed.width) by \(developed.height) pixels")
@@ -775,6 +781,7 @@ final class LoupeController {
                 let token = takeToken()
                 canvas.setFocusMarks(Self.focusMarks(from: exifCache.cached(photo.url)?.info), redraw: false)
                 canvas.show(quick.image, keyToFrame: token, sameZoom: same, zoomSizeFactor: quick.sizeFactor, isStandIn: true)
+                OxysLog.loupe.debug("load stand-in-screen file=\(photo.name) size=\(quick.width, privacy: .public)x\(quick.height, privacy: .public)")
                 FrameLog.record(cursor: folder.currentURL, displayed: photo.url, kind: "screen")
                 // The frame goes to the screen first; SwiftUI's update for the new photo waits one turn of the run
                 // loop, so it cannot hold up the frame's commit.
@@ -817,17 +824,22 @@ final class LoupeController {
                 let long = max(stand.displaySize.width, stand.displaySize.height)
                 let factor = lastPreviewLongSide.map { long > 0 ? $0 / long : 1 } ?? 1
                 canvas.show(stand, sameZoom: same, zoomSizeFactor: factor, isStandIn: true)
+                OxysLog.loupe.debug("load stand-in-thumbnail file=\(photo.name)")
                 FrameLog.record(cursor: folder.currentURL, displayed: photo.url, kind: "thumbnail")
             }
         }
         let result = await full.value
-        guard isCurrent(photo, in: folder) else { return }
+        guard isCurrent(photo, in: folder) else {
+            OxysLog.loupe.debug("load cancelled file=\(photo.name)")
+            return
+        }
         let frame: LoupeFrame
         switch result {
         case .failure(let error):
             showFailure(error, photo: photo, canvas: canvas)
             return
         case .success(nil):
+            OxysLog.loupe.debug("load superseded file=\(photo.name)")
             return   // superseded inside the pipeline
         case .success(let loaded?):
             frame = loaded
@@ -844,6 +856,7 @@ final class LoupeController {
         canvas.setAccessibilityLabel("\(photo.name), \(frame.width) by \(frame.height) pixels")
         // The full-size frame replaces the screen-size one in place: same picture, more pixels, the view stays put.
         canvas.show(frame.image, keyToFrame: token, sameZoom: same, keepView: quickShown)
+        OxysLog.loupe.debug("load full-preview file=\(photo.name) size=\(frame.width, privacy: .public)x\(frame.height, privacy: .public)")
         FrameLog.record(cursor: folder.currentURL, displayed: photo.url, kind: "preview")
         livePhoto.select(photo: photo, autoplay: Self.livePhotoAutoplay, isFit: zoomInfo?.level.isFit ?? true)
         // Back on a photo that was in RAW mode: its decode is still cached, or the mode lapses (V-02/Q1).
@@ -1041,6 +1054,7 @@ final class LoupeController {
     private func showFailure(_ error: any Error, photo: Photo, canvas: LoupeView) {
         let token = takeToken()
         let message = (error as? PreviewError)?.localizedDescription ?? error.localizedDescription
+        OxysLog.loupe.error("load failed file=\(photo.name): \(message, privacy: .public)")
         livePhoto.clear()
         presented = .failed(photo: photo, message: message)
         updateExif(for: photo, redrawMarks: false)

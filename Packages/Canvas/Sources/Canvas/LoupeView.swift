@@ -1,6 +1,7 @@
 import AppKit
 import Diagnostics
 import Metal
+import os
 import QuartzCore
 
 public enum PanDirection: Sendable { case left, right, up, down }
@@ -203,6 +204,8 @@ public final class LoupeView: NSView {
         }
         if clipping != nil { onClippingStats?(nil) }
         if !stickyZoom && !(sameZoom && image != nil) { resetZoom() }
+        let kind = image == nil ? "none" : (isStandIn ? "standIn" : "full")
+        OxysLog.canvas.debug("show kind=\(kind, privacy: .public) changed=\(changed, privacy: .public) sameZoom=\(sameZoom, privacy: .public) keepView=\(keepView, privacy: .public)")
         render(deferAnalysis: true)
     }
 
@@ -605,6 +608,8 @@ public final class LoupeView: NSView {
             NotificationCenter.default.addObserver(self, selector: #selector(displayChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         }
         window?.makeFirstResponder(self)
+        let attached = window != nil
+        OxysLog.canvas.debug("viewDidMoveToWindow attached=\(attached, privacy: .public) hasImage=\(self.image != nil, privacy: .public)")
         render()
         // A view that SwiftUI adds while the screen changes (Compare's panes, the first time) can be drawn before its
         // layer is in the tree; that frame never reaches the screen and a later layout of the same size would not
@@ -776,7 +781,14 @@ public final class LoupeView: NSView {
         lastDrawableSize = layer.drawableSize
         layer.presentsWithTransaction = inLiveResize || resized
 
-        guard let drawable = layer.nextDrawable(), let buffer = gpu.queue.makeCommandBuffer() else { return }
+        guard let drawable = layer.nextDrawable() else {
+            OxysLog.canvas.error("render failed: nextDrawable returned nil size=\(Int(pixelSize.width), privacy: .public)x\(Int(pixelSize.height), privacy: .public)")
+            return
+        }
+        guard let buffer = gpu.queue.makeCommandBuffer() else {
+            OxysLog.canvas.error("render failed: makeCommandBuffer returned nil")
+            return
+        }
         // The analysis is a compute pass, so it is encoded before the render pass and shares its command buffer:
         // turning peaking on costs no more than one frame.
         let peakingPass = image.map { self.peakingPass(for: $0, gpu: gpu, buffer: buffer, deferAnalysis: deferAnalysis) } ?? .none
@@ -791,7 +803,10 @@ public final class LoupeView: NSView {
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = MTLClearColor(red: Self.canvasGray, green: Self.canvasGray,
                                                             blue: Self.canvasGray, alpha: 1)
-        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else {
+            OxysLog.canvas.error("render failed: makeRenderCommandEncoder returned nil")
+            return
+        }
         if let image {
             let level = ZoomGeometry.normalized(zoom, imageSize: zoomSize(of: image), viewSize: pixelSize, oneToOne: oneToOneScale)
             if level != zoom {
@@ -832,10 +847,14 @@ public final class LoupeView: NSView {
         encoder.endEncoding()
         if image == nil { publishZoom(rect: nil) }
 
-        if let token = pendingToken {
-            pendingToken = nil
-            // Presented handlers run off the main thread; the token is a value and Perf.end is thread-safe.
-            drawable.addPresentedHandler { _ in Perf.end(token) }
+        let token = pendingToken
+        pendingToken = nil
+        let hadImage = image != nil
+        OxysLog.canvas.debug("render size=\(Int(pixelSize.width), privacy: .public)x\(Int(pixelSize.height), privacy: .public) hasImage=\(hadImage, privacy: .public) resized=\(resized, privacy: .public) transaction=\(layer.presentsWithTransaction, privacy: .public) deferred=\(needsDeferredAnalysis, privacy: .public)")
+        // Presented handlers run off the main thread; the token is a value and Perf.end is thread-safe.
+        drawable.addPresentedHandler { _ in
+            if let token { Perf.end(token) }
+            OxysLog.canvas.debug("presentedHandler completed hasImage=\(hadImage, privacy: .public)")
         }
         if layer.presentsWithTransaction {
             buffer.commit()

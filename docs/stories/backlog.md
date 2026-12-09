@@ -210,3 +210,37 @@ Most items are not broken into stories yet. The JXL items below include their de
 **Open questions**
 1. What cosine distance threshold best balances recall and noise for `NLEmbedding.wordEmbedding(for: .english)`? **Decided:** `0.56` on unit-normalized cosine distance (`1 - cosSimilarity`), recorded in `CosineDistanceThreshold.standard` and calibrated on `CommandTable.standard`.
 2. Should `NLEmbedding` run per word token or on whole command phrases (`sentenceEmbedding`)? **Decided:** use per-token word embeddings (`NLEmbedding.wordEmbedding(for: .english)`) with cached unit vectors and lexical-miss fallback.
+
+## Diagnostics and observability
+
+### B-48 · Unified logging (`os.Logger`) without disk overhead
+
+**Depends on:** F-02, M-03, M-04
+
+> As a developer, I want structured system logging across render, navigation, pipeline, and sidecar boundaries, so that I can diagnose runtime bugs without adding disk I/O.
+
+**Decisions**
+- Use Apple Unified Logging (`os.Logger`) with subsystem `com.thanosam.Oxys`. Do not write custom log files to disk during normal use.
+- Centralize `Logger` definitions in `Packages/Diagnostics` (`OxysLog`) alongside `Perf`.
+- Use `.debug` for high-frequency events (`render()`, `layout()`, `show(_:)`, `presentedHandler`). These messages stay inactive unless a log stream or debugger attaches.
+- Use `.info` for state transitions (mode switches, `setActive`, folder open/close, memory lifecycle events). These messages stay in the system RAM ring buffer.
+- Use `.error` and `.fault` for real failures (`nextDrawable()` returning `nil`, decode failures, sidecar write errors).
+- Never log inside per-cell Grid loops or continuous pointer-drag streams.
+- Keep `FrameLog` (`OXYS_FRAME_LOG`) intact for automated stale-frame verification.
+
+**Scope**
+- Add `OxysLog` in `Packages/Diagnostics` with categories: `canvas`, `loupe`, `navigation`, `pipeline`, `sidecar`, `commands`, and `export`.
+- Migrate the existing loggers in `KeymapStore` and `ExportSizeEstimator` to `OxysLog`.
+- Add `.debug` and `.error` logs in `LoupeView` (`render`, `show`, `viewDidMoveToWindow`, `nextDrawable` failure, and `presentedHandler`).
+- Add `.info` and `.debug` logs in `LoupeController` (`setActive`, `load`, stand-in vs full preview, cancellation, failure) and `SessionModel` (mode switches and memory lifecycle events).
+- Add `.info` and `.error` logs in `ImagePipeline` / `FramePipeline` and `SidecarWriter` for cache misses, decode failures, and write errors.
+- Document `log stream` and `log show` commands for capturing debug and info traces.
+
+**Acceptance criteria**
+- [x] `OxysLog` provides all category loggers from `Packages/Diagnostics` under subsystem `com.thanosam.Oxys`.
+- [x] Normal app usage produces zero custom log files and does not persist `.debug` or `.info` messages to disk.
+- [x] `log stream --predicate 'subsystem == "com.thanosam.Oxys"' --level debug` traces Grid-to-Loupe transitions, `LoupeView.render()`, and `presentedHandler` completion.
+- [x] `make check-boundaries`, `make build-debug`, `make test`, and `make build` pass with zero warnings.
+
+**Open questions**
+1. Should Oxys also add a Help menu action that exports recent in-memory logs via `OSLogStore(scope: .currentProcessIdentifier)`? **Decided:** defer to a follow-up enhancement if `log stream` and `log show` prove insufficient.

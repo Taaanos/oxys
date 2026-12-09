@@ -3,7 +3,7 @@ import Diagnostics
 import Foundation
 import ImageIO
 import Imaging
-import OSLog
+import os
 
 /// Selects representative RAW samples and extrapolates batch output size (V-39).
 public enum ExportSampleSelector {
@@ -41,8 +41,6 @@ public enum ExportSampleSelector {
 /// Estimates developed JPEG/HEIC export size by caching developed sample frames for the active format
 /// and running the exact `DevelopedExporter` encoding path in memory (V-39).
 public actor ExportSizeEstimator {
-    private static let logger = Logger(subsystem: "com.thanosam.Oxys", category: "Export")
-
     public enum Outcome: Sendable, Equatable {
         case estimated(ExportSizeEstimate)
         case noRawFiles
@@ -107,7 +105,7 @@ public actor ExportSizeEstimator {
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
-                    Self.logger.error("Estimate develop failed for \(url.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)")
+                    OxysLog.export.error("Estimate develop failed for \(url.lastPathComponent): \(String(describing: error), privacy: .public)")
                     failedSamples.insert(url)
                     continue
                 }
@@ -124,7 +122,7 @@ public actor ExportSizeEstimator {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                Self.logger.error("Estimate encode failed for \(url.lastPathComponent, privacy: .public): \(String(describing: error), privacy: .public)")
+                OxysLog.export.error("Estimate encode failed for \(url.lastPathComponent): \(String(describing: error), privacy: .public)")
             }
         }
 

@@ -53,6 +53,26 @@ import Testing
     }
 }
 
+@Suite struct OxysLogTests {
+    @Test func subsystemMatchesPerf() {
+        #expect(OxysLog.subsystem == Perf.subsystem)
+        #expect(OxysLog.subsystem == "com.thanosam.Oxys")
+    }
+
+    @Test func categoriesAreLowercaseAndComplete() {
+        let names = OxysLogCategory.allCases.map(\.rawValue)
+        #expect(Set(names) == ["canvas", "loupe", "navigation", "pipeline", "sidecar", "commands", "export"])
+        #expect(names.allSatisfy { !$0.isEmpty && $0 == $0.lowercased() && !$0.contains(" ") })
+    }
+
+    @Test func everyCategoryReturnsUsableLogger() {
+        for category in OxysLogCategory.allCases {
+            let logger = OxysLog.logger(for: category)
+            logger.debug("selftest \(category.rawValue, privacy: .public)")
+        }
+    }
+}
+
 @Suite struct LatencyTableTests {
     @Test func rendersAlignedRows() throws {
         let s = try #require(LatencyStats(samples: [1.234, 2, 3]))

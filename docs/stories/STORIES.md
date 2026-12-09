@@ -166,6 +166,8 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-45 | Esc clears EXIF field focus before leaving Loupe | M-16, M-18 | todo |
 | B-46 | Grid Auto-Advance respects collapsed stacks and selection | M-12, V-11 | todo |
 | B-47 | Post-stack navigation after Reject Rest of Stack | M-12, V-11 | todo |
+| **Phase 3** | **Diagnostics & observability** | | |
+| B-48 | Unified logging (`os.Logger`) without disk overhead | F-02, M-03, M-04 | done |
 
 
 

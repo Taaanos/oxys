@@ -1,5 +1,6 @@
 import AppKit
 import Commands
+import Diagnostics
 import Observation
 import os
 
@@ -30,7 +31,6 @@ final class KeymapStore {
     let url: URL
     /// Called with every new keymap, including the first read when the callback is set.
     @ObservationIgnored var onChange: (ResolvedKeymap) -> Void = { _ in }
-    @ObservationIgnored private static let log = Logger(subsystem: "com.thanosam.Oxys", category: "commands")
 
     /// `~/Library/Application Support/Oxys/Keymap.json` (M-05/Q1). `OXYS_KEYMAP` moves it in the Bench build.
     static var defaultURL: URL {
@@ -42,7 +42,7 @@ final class KeymapStore {
         self.url = url
         editor = KeymapEditor(table: table)
         readFile()
-        for problem in problems { Self.log.error("\(problem, privacy: .public)") }
+        for problem in problems { OxysLog.commands.error("\(problem, privacy: .public)") }
         // The app becomes active after the user edited the file in another program.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [unowned self] _ in
             MainActor.assumeIsolated { if reload() { publish() } }
@@ -144,7 +144,7 @@ final class KeymapStore {
         } catch {
             editor = previous
             state = .ready(writeError: "The shortcuts couldn’t be saved: \(error.localizedDescription)")
-            Self.log.error("Keymap write failed: \(error.localizedDescription, privacy: .public)")
+            OxysLog.commands.error("Keymap write failed: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }

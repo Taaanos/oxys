@@ -1,6 +1,7 @@
 import Diagnostics
 import Foundation
 import Darwin.malloc
+import os
 
 /// What the pipeline loads: one file at one size and modification date, so an edited file is never served stale.
 public struct FrameKey: Hashable, Sendable {
@@ -144,6 +145,9 @@ public actor FramePipeline<Frame: Sendable> {
     /// Memory pressure (P-04). On a warning the cache keeps the frame on screen and 2 of its neighbors, on critical
     /// the frame on screen only, and the prefetch window shrinks the same way until the pressure ends.
     public func setPressure(_ level: MemoryPressure) {
+        if pressure != level {
+            OxysLog.pipeline.info("memory pressure changed level=\(String(describing: level), privacy: .public)")
+        }
         pressure = level
         guard level != .normal else { return }
         let keep = Set(([lastTarget].compactMap { $0 }) + lastWindow.prefix(level.neighborsKept))
@@ -198,6 +202,8 @@ public actor FramePipeline<Frame: Sendable> {
             schedulePrefetch()
             return hit
         }
+        let wasInflight = inflight[target] != nil
+        OxysLog.pipeline.info("cache miss file=\(target.url.lastPathComponent) inflight=\(wasInflight, privacy: .public)")
         let task = inflight[target]?.task ?? start(target, priority: .userInitiated)
         schedulePrefetch()
         switch await task.value {
@@ -277,7 +283,10 @@ public actor FramePipeline<Frame: Sendable> {
             let seconds = started.duration(to: .now).seconds
             averageLoad = averageLoad == 0 ? seconds : averageLoad * 0.7 + seconds * 0.3
             return true
-        case .failure:
+        case .failure(let error):
+            if !(error is CancellationError) {
+                OxysLog.pipeline.error("frame decode failed file=\(key.url.lastPathComponent): \(error.localizedDescription, privacy: .public)")
+            }
             applyBudget()
             return false
         }

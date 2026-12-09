@@ -1,6 +1,7 @@
 import Darwin
 import Diagnostics
 import Foundation
+import os
 
 /// Where one photo's sidecar goes. The fallback is for a photo whose sidecar lookup has not finished: if the
 /// primary does not exist but the fallback does, the fallback is the existing sidecar and gets patched.
@@ -51,26 +52,42 @@ public enum SidecarWriter {
             // A sidecar that is a link is never replaced or written through (B-1, Q-5): refuse, leave it alone.
             var linkInfo = stat()
             if lstat(url.path, &linkInfo) == 0, (linkInfo.st_mode & S_IFMT) == S_IFLNK {
-                return (.refused(url, reason: "Sidecar is a link"), nil)
+                let reason = "Sidecar is a link"
+                OxysLog.sidecar.error("sidecar write refused file=\(url.lastPathComponent): \(reason, privacy: .public)")
+                return (.refused(url, reason: reason), nil)
             }
             // Check the type and size before reading: a FIFO must not block the queue, a huge file must not fill memory (B-5).
             let existing: Data?
             switch try SidecarReader.readBounded(url) {
             case .missing: existing = nil
             case .data(let data): existing = data
-            case .tooLarge: return (.refused(url, reason: "File is too large to be a sidecar"), nil)
-            case .notRegular: return (.refused(url, reason: "Sidecar is not a regular file"), nil)
+            case .tooLarge:
+                let reason = "File is too large to be a sidecar"
+                OxysLog.sidecar.error("sidecar write refused file=\(url.lastPathComponent): \(reason, privacy: .public)")
+                return (.refused(url, reason: reason), nil)
+            case .notRegular:
+                let reason = "Sidecar is not a regular file"
+                OxysLog.sidecar.error("sidecar write refused file=\(url.lastPathComponent): \(reason, privacy: .public)")
+                return (.refused(url, reason: reason), nil)
             }
             if let existing {
-                do { _ = try XMPReader.parse(existing) } catch let error as XMPParseError { return (.refused(url, reason: error.message), nil) }
+                do { _ = try XMPReader.parse(existing) } catch let error as XMPParseError {
+                    OxysLog.sidecar.error("sidecar write refused file=\(url.lastPathComponent): \(error.message, privacy: .public)")
+                    return (.refused(url, reason: error.message), nil)
+                }
             }
             let patched: Data
             do { patched = try XMPPatcher.patch(existing, edit: edit, date: now) }
-            catch let error as XMPPatchError { return (.refused(url, reason: error.message), nil) }
+            catch let error as XMPPatchError {
+                OxysLog.sidecar.error("sidecar write refused file=\(url.lastPathComponent): \(error.message, privacy: .public)")
+                return (.refused(url, reason: error.message), nil)
+            }
             if patched == existing { return (.written(url), patched) }
             try atomicWrite(patched, to: url)
+            OxysLog.sidecar.info("sidecar written file=\(url.lastPathComponent) bytes=\(patched.count, privacy: .public)")
             return (.written(url), patched)
         } catch {
+            OxysLog.sidecar.error("sidecar write failed file=\(url.lastPathComponent): \(error.localizedDescription, privacy: .public)")
             return (.failed(url, reason: error.localizedDescription), nil)
         }
     }

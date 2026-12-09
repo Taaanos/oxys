@@ -1,7 +1,9 @@
 import AppKit
 import Commands
+import Diagnostics
 import Library
 import Observation
+import os
 import SwiftUI
 
 /// Runs the command table: owns the keymap and router, installs the one key monitor, holds the handlers the
@@ -17,7 +19,12 @@ final class CommandCenter {
     private(set) var keymap: Keymap
     /// What was wrong with the user's keymap file, if anything.
     private(set) var keymapProblems: [String]
-    var mode: ViewMode = .loupe
+    var mode: ViewMode = .loupe {
+        didSet {
+            guard mode != oldValue else { return }
+            OxysLog.navigation.info("mode changed from=\(oldValue.rawValue, privacy: .public) to=\(self.mode.rawValue, privacy: .public)")
+        }
+    }
     /// Whether the main window is currently open (used to disable window-scoped menus after closing the window).
     var mainWindowOpen = true
     /// Offered every bare or `⌥` key first (M-18): code, shift, option. True when the inspector used the key.
