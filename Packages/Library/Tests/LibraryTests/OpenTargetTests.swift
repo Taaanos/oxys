@@ -35,6 +35,7 @@ private struct OpenTargetSplitMix64 {
     @Test func openTargetResolveCases() {
         let kinds: [URL: OpenTarget.EntryKind] = [
             URL(fileURLWithPath: "/Shoot/Day1"): .folder,
+            URL(fileURLWithPath: "/Shoot/Day2"): .folder,
             URL(fileURLWithPath: "/Shoot/App.app"): .other,
             URL(fileURLWithPath: "/Shoot/._IMG_0001.ARW"): .regularFile,
             URL(fileURLWithPath: "/Shoot/notes.txt"): .regularFile,

@@ -551,11 +551,13 @@ public final class FolderSource {
         updated.reserveCapacity(results.count)
         for (photoURL, result) in results {
             guard let i = position(of: photoURL) else { continue }
+            // An outside-change reload already read a newer state for this photo.
+            guard !photos[i].sidecar.isRead else { continue }
             var (info, decision) = SidecarInfo.resolve(result)
             if let decision, photos[i].decision.isUndecided {
                 photos[i].decision = decision
-            } else if !photos[i].decision.isUndecided {
-                // The photographer already decided: their label, not the file's custom or Photo Mechanic one, is what we keep.
+            } else if photos[i].decision.label != nil {
+                // The photographer already set a label: their label, not the file's custom or Photo Mechanic one, is what we keep.
                 info.labelPreservation = .managed
             }
             info.unsaved = photos[i].sidecar.unsaved
@@ -611,6 +613,7 @@ public final class FolderSource {
             // A sidecar that cannot be parsed keeps what is on screen; the problem stops further writes (M-08/Q3).
             let fresh = decision ?? (info.problem != nil ? photos[i].decision : .none)
             let target = photos[i].sidecar.file ?? primaryURL(for: photos[i])
+            if let target, writer.isOwnWrite(target) { continue }
             info.unsaved = photos[i].sidecar.unsaved
             if photos[i].sidecar.unsaved || target.map(writer.hasPendingWrite(for:)) == true {
                 // Our change is still queued and is the user's latest intent: it stays, and its write patches
