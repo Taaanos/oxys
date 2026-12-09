@@ -14,18 +14,21 @@ final class PhotoContextMenu: NSObject {
 
     /// Returns a populated context menu for `clickedURL` (or the active photo when nil).
     /// In Grid, right-clicking an unselected photo selects only that photo; right-clicking inside an existing
-    /// selection preserves the selection. In FilmStrip, it makes the clicked photo current.
+    /// selection preserves the selection. In FilmStrip, right-clicking inside `loupeSelection` preserves it;
+    /// otherwise it clears `loupeSelection` and makes the clicked photo current.
     func menu(clicking clickedURL: URL? = nil, inGrid: Bool = false) -> NSMenu? {
         if let clickedURL {
             if inGrid {
                 if !model.folder.selection.contains(clickedURL) {
                     model.folder.click(clickedURL, mode: .replace)
                 }
-            } else {
+            } else if !(model.filmStripVisible && model.folder.loupeSelection.contains(clickedURL)) {
+                model.folder.clearLoupeSelection()
                 model.folder.setCurrent(clickedURL)
             }
         }
-        guard !model.folder.cullTargets.isEmpty else { return nil }
+        let targets = model.fileActionTargets
+        guard !targets.isEmpty else { return nil }
 
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -80,7 +83,6 @@ final class PhotoContextMenu: NSObject {
             menu.addItem(rejoinItem)
         }
 
-        let targets = model.folder.cullTargets
         if targets.isEmpty {
             sharePicker = nil
             let shareItem = NSMenuItem(title: "Share", action: nil, keyEquivalent: "")

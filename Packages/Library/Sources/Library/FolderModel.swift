@@ -144,9 +144,12 @@ public final class FolderModel {
     /// disk cannot be patched safely, also mark the photo's `sidecar.problem`.
     public private(set) var lastWriteFailure: String?
 
-    /// The selected photos (M-19), apart from the current one and kept across Grid and Loupe. Only photos in
-    /// `photos` can be selected, so what hand-off acts on is exactly what is shown (M-19/Q1).
+    /// The selected photos in Grid (M-19), apart from the current one. Only photos in `photos` can be selected,
+    /// so what hand-off acts on is exactly what is shown (M-19/Q1).
     public private(set) var selection = Selection()
+
+    /// The selected photos in Loupe's Film Strip (B-38), kept separate from Grid `selection`.
+    public private(set) var loupeSelection = Selection()
 
     /// What ⌘Z and ⇧⌘Z step through. Cleared when another folder opens (M-09/Q3).
     public private(set) var undoStack = UndoStack()
@@ -275,6 +278,7 @@ public final class FolderModel {
         isResolvingLivePhotos = false
         currentURL = nil
         selection.removeAll()
+        loupeSelection.removeAll()
         undoStack.removeAll()
         filter = PhotoFilter()
         burstExpansion.resetOverrides()
@@ -504,19 +508,12 @@ public final class FolderModel {
         if let current = currentURL, let mappedStill = paired.stillByVideoURL[current], !livePhotoExpansion.isExpanded(mappedStill) {
             currentURL = mappedStill
         }
-        if !selection.isEmpty {
-            let remappedURLs = Set(selection.urls.map { url in
-                guard let mappedStill = paired.stillByVideoURL[url], !livePhotoExpansion.isExpanded(mappedStill) else { return url }
-                return mappedStill
-            })
-            let remappedAnchor = selection.anchor.map { url in
-                guard let mappedStill = paired.stillByVideoURL[url], !livePhotoExpansion.isExpanded(mappedStill) else { return url }
-                return mappedStill
-            }
-            if remappedURLs != selection.urls || remappedAnchor != selection.anchor {
-                selection = Selection(urls: remappedURLs, anchor: remappedAnchor)
-            }
+        let remapPair: (URL) -> URL = { url in
+            guard let mappedStill = paired.stillByVideoURL[url], !self.livePhotoExpansion.isExpanded(mappedStill) else { return url }
+            return mappedStill
         }
+        remapSelection(&selection, using: remapPair)
+        remapSelection(&loupeSelection, using: remapPair)
 
         let merged = paired.photos
         let oldIndex = currentIndex ?? 0
@@ -527,6 +524,7 @@ public final class FolderModel {
 
         if merged.isEmpty {
             selection.removeAll()
+            loupeSelection.removeAll()
             currentURL = nil
             livePhotoResolutionTask?.cancel()
             livePhotoResolutionTask = nil
@@ -537,6 +535,7 @@ public final class FolderModel {
         let shown = visible
         let selectablePhotos = gridEntries.map(\.photo)
         selection.retain(selectablePhotos)
+        loupeSelection.retain(shown)
         if !removed.isEmpty {
             if let currentURL, removed.contains(currentURL) || !selectablePhotos.contains(where: { $0.url == currentURL }) {
                 self.currentURL = shown.isEmpty ? nil : shown[min(oldIndex, shown.count - 1)].url
@@ -769,7 +768,11 @@ public final class FolderModel {
 
     /// Every file Reveal in Finder selects: each target frame's RAW and, for a pair, its JPEG (V-10/Q5).
     public var revealURLs: [URL] {
-        let targets = cullTargets
+        revealURLs(for: cullTargets)
+    }
+
+    /// Every file Reveal in Finder selects for explicit `targets` (B-38).
+    public func revealURLs(for targets: [URL]) -> [URL] {
         let byURL = Dictionary(photos.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
         return targets.flatMap { byURL[$0]?.files ?? [$0] }
     }
@@ -1026,20 +1029,18 @@ public final class FolderModel {
         if let currentURL, !shownURLs.contains(currentURL), let stillURL = stillURLByVideoURL[currentURL], shownURLs.contains(stillURL) {
             self.currentURL = stillURL
         }
-        if !selection.isEmpty {
-            let remappedURLs = Set(selection.urls.map { url -> URL in
-                if !shownURLs.contains(url), let stillURL = stillURLByVideoURL[url] { return stillURL }
-                return url
-            })
-            let remappedAnchor = selection.anchor.map { url -> URL in
-                if !shownURLs.contains(url), let stillURL = stillURLByVideoURL[url] { return stillURL }
-                return url
-            }
-            if remappedURLs != selection.urls || remappedAnchor != selection.anchor {
-                selection = Selection(urls: remappedURLs, anchor: remappedAnchor)
-            }
-            selection.retain(shownPhotos)
+        remapSelection(&selection) { url in
+            if !shownURLs.contains(url), let stillURL = stillURLByVideoURL[url] { return stillURL }
+            return url
         }
+        selection.retain(shownPhotos)
+        let visiblePhotos = visible
+        let visibleURLs = Set(visiblePhotos.map(\.url))
+        remapSelection(&loupeSelection) { url in
+            if !visibleURLs.contains(url), let stillURL = stillURLByVideoURL[url] { return stillURL }
+            return url
+        }
+        loupeSelection.retain(visiblePhotos)
     }
 
     /// Multi-frame burst IDs currently visible in Grid.
@@ -1107,6 +1108,7 @@ public final class FolderModel {
         let entries = gridEntries
         let shownPhotos = entries.map(\.photo)
         selection.retain(shownPhotos)
+        loupeSelection.retain(visible)
         if let currentURL, let entry = entries.first(where: { $0.contains(currentURL) }), entry.photo.url != currentURL {
             self.currentURL = entry.photo.url
         }
@@ -1306,14 +1308,65 @@ public final class FolderModel {
         return visible.filter { selection.contains($0.url) }.map(\.url)
     }
 
+    /// Loupe Film Strip selection in screen order (B-38).
+    public var loupeSelectionTargets: [URL] {
+        visible.filter { loupeSelection.contains($0.url) }.map(\.url)
+    }
+
+    /// Resolves which photo URLs a file action targets in `scope` (B-38).
+    public func fileActionTargets(in scope: FileActionScope) -> [URL] {
+        FileActionTargets.resolve(
+            scope: scope,
+            currentURL: currentURL,
+            gridTargets: cullTargets,
+            loupeSelection: loupeSelection,
+            visible: visible
+        )
+    }
+
     public func selectAll() { selection.selectAll(visible) }
     public func selectNone() { selection.removeAll() }
     public func invertSelection() { selection.invert(visible) }
     public func select(matching criteria: SelectionCriteria) { selection.select(matching: criteria, in: visible) }
 
+    public func clearLoupeSelection() { loupeSelection.removeAll() }
+    public func selectAllInLoupe() { loupeSelection.selectAll(visible) }
+    public func invertLoupeSelection() { loupeSelection.invert(visible) }
+    public func selectInLoupe(matching criteria: SelectionCriteria) { loupeSelection.select(matching: criteria, in: visible) }
+
     /// `/`: takes the current photo out of the selection.
     public func deselectCurrent() {
         if let currentURL { selection.deselect(currentURL) }
+    }
+
+    /// `/`: takes the current photo out of the Loupe Film Strip selection.
+    public func deselectCurrentInLoupe() {
+        if let currentURL { loupeSelection.deselect(currentURL) }
+    }
+
+    /// A click in Loupe's Film Strip: `.replace` clears selection and makes `url` current, `.toggle` (`⌘`) flips
+    /// `url` in `loupeSelection` without changing `currentURL`, and `.range` (`⇧`) extends from anchor/`currentURL`.
+    public func clickInLoupe(_ url: URL, mode: ClickMode) {
+        let shown = visible
+        guard shown.contains(where: { $0.url == url }) else { return }
+        switch mode {
+        case .replace:
+            loupeSelection.select(only: url)
+            currentURL = url
+        case .toggle:
+            loupeSelection.toggle(url)
+        case .range:
+            loupeSelection.extend(to: url, from: currentURL, in: shown)
+        }
+    }
+
+    private func remapSelection(_ target: inout Selection, using transform: (URL) -> URL) {
+        guard !target.isEmpty else { return }
+        let remappedURLs = Set(target.urls.map(transform))
+        let remappedAnchor = target.anchor.map(transform)
+        if remappedURLs != target.urls || remappedAnchor != target.anchor {
+            target = Selection(urls: remappedURLs, anchor: remappedAnchor)
+        }
     }
 
     /// A click in Grid: `.replace` selects only that photo, `.toggle` (`⌘`) flips it, `.range` (`⇧`) selects
@@ -1351,6 +1404,7 @@ public final class FolderModel {
         // about decisions, not about the photographer changing the filter).
         let shown = next.apply(to: photos, folderLabels: folderLabels)
         selection.retain(shown)
+        loupeSelection.retain(shown)
         if let currentURL, !shown.contains(where: { $0.url == currentURL }) {
             self.currentURL = nearestShown(to: currentURL, in: shown)
         } else if currentURL == nil {

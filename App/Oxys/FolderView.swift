@@ -112,7 +112,7 @@ struct FolderView: View {
         .background(WindowToolbarCollapser(hidden: !model.toolbarVisible, folderURL: folder.folders.count == 1 ? folder.folder : nil,
                                            onWindow: { model.attachWindow($0) }))
         .navigationTitle(folder.displayTitle)
-        .navigationSubtitle(Self.subtitle(folder, reloadKey: model.commands.keyText("file.reload")))
+        .navigationSubtitle(Self.subtitle(folder, selectedCount: model.activeSelectionCount, reloadKey: model.commands.keyText("file.reload")))
         .focusedSceneValue(\.activeSession, model)
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in model.handleDrop(urls) }
         .sheet(item: Binding(
@@ -123,7 +123,7 @@ struct FolderView: View {
         }
     }
 
-    static func subtitle(_ folder: FolderModel, reloadKey: String) -> String {
+    static func subtitle(_ folder: FolderModel, selectedCount: Int, reloadKey: String) -> String {
         guard case .photos = folder.content else { return "" }
         let totalVideos = folder.photos.reduce(0) { $0 + ($1.isVideo ? 1 : 0) }
         let totalPhotos = folder.photos.count - totalVideos
@@ -133,7 +133,7 @@ struct FolderView: View {
             totalVideos: totalVideos,
             shownCount: shownCount,
             isNarrowing: folder.filter.isNarrowing,
-            selectedCount: folder.selection.count,
+            selectedCount: selectedCount,
             newFileCount: folder.newFileCount
         )
         return TimelineSubtitle.format(counts, reloadKey: reloadKey)

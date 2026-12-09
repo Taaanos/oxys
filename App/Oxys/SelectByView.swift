@@ -15,7 +15,7 @@ struct SelectByView: View {
 
     var body: some View {
         let criteria = model.selectByCriteria
-        let matchCount = model.folder.selection.count
+        let matchCount = model.activeSelectionCount
         GlassEffectContainer {
             ZStack {
                 Color.black.opacity(0.35)

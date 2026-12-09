@@ -527,7 +527,14 @@ private struct FolderModelOracle {
                 }
 
             case 2:
-                _ = pair.advance(in: urls)
+                let oldSide = pair.active
+                if pair.advance(in: urls) {
+                    #expect(pair.active == .candidate,
+                            "seed=\(hex(seed)) step=\(step): advance did not activate candidate")
+                } else {
+                    #expect(pair.active == oldSide,
+                            "seed=\(hex(seed)) step=\(step): failed advance changed active side")
+                }
 
             case 3:
                 let oldSelect = pair.select, oldCand = pair.candidate, oldSide = pair.active

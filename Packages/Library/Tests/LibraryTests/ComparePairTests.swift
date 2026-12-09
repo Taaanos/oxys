@@ -23,17 +23,32 @@ import Testing
     @Test func onePhotoSelectedOrNoneComparesTheActivePhotoWithTheNext() {
         #expect(ComparePair.start(selected: [urls[2]], current: urls[2], in: urls) == ComparePair.start(selected: [], current: urls[2], in: urls))
         let p = ComparePair.start(selected: [], current: urls[2], in: urls)!
-        #expect(p.select == urls[2] && p.candidate == urls[3] && p.active == .select)
+        #expect(p.select == urls[2] && p.candidate == urls[3] && p.active == .candidate)
     }
 
     @Test func moreThanTwoSelectedFallsBackToTheActivePhotoAndTheNext() {
         let p = ComparePair.start(selected: [urls[0], urls[1], urls[2]], current: urls[1], in: urls)!
-        #expect(p.select == urls[1] && p.candidate == urls[2])
+        #expect(p.select == urls[1] && p.candidate == urls[2] && p.active == .candidate)
     }
 
     @Test func atTheEndTheCandidateIsThePreviousPhoto() {
         let p = ComparePair.start(selected: [], current: urls[5], in: urls)!
-        #expect(p.select == urls[5] && p.candidate == urls[4])
+        #expect(p.select == urls[5] && p.candidate == urls[4] && p.active == .candidate)
+    }
+
+    @Test func enteringFromSinglePhotoLocksSelectAndStepsCandidateImmediately() {
+        var p = ComparePair.start(selected: [], current: urls[1], in: urls)!
+        #expect(p.select == urls[1] && p.candidate == urls[2] && p.active == .candidate)
+        let moved = p.step(.next, in: urls)
+        #expect(moved)
+        #expect(p.select == urls[1] && p.candidate == urls[3] && p.active == .candidate)
+    }
+
+    @Test func twoSelectedPhotosKeepCurrentAsActiveSide() {
+        let selectActive = ComparePair.start(selected: [urls[1], urls[4]], current: urls[1], in: urls)!
+        #expect(selectActive.select == urls[1] && selectActive.candidate == urls[4] && selectActive.active == .select)
+        let candidateActive = ComparePair.start(selected: [urls[1], urls[4]], current: urls[4], in: urls)!
+        #expect(candidateActive.select == urls[1] && candidateActive.candidate == urls[4] && candidateActive.active == .candidate)
     }
 
     @Test func oneOrNoPhotoCannotCompare() {
@@ -86,7 +101,8 @@ import Testing
         let two = Array(urls[0..<2])
         var p = ComparePair.start(selected: [], current: two[0], in: two)!
         do { let moved = p.step(.next, in: two); #expect(!moved) }
-        #expect(p.select == two[0])
+        do { let moved = p.step(.previous, in: two); #expect(!moved) }
+        #expect(p.select == two[0] && p.candidate == two[1])
     }
 
     @Test func firstAndLastSkipTheOtherSide() {
@@ -124,6 +140,12 @@ import Testing
         // Steps still skip correctly after an advance.
         do { let moved = p.step(.previous, in: urls); #expect(moved) }
         #expect(p.candidate == urls[1])
+    }
+
+    @Test func advanceActivatesCandidateWhenSelectWasActive() {
+        var p = pair(1, 2, active: .select)
+        do { let moved = p.advance(in: urls); #expect(moved) }
+        #expect(p.select == urls[2] && p.candidate == urls[3] && p.active == .candidate)
     }
 
     @Test func advanceStopsAtTheEnd() {

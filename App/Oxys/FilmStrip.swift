@@ -102,6 +102,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     private var indexByURL: [URL: Int] = [:]
     private var indexByShownURL: [URL: Int] = [:]
     private var shownCurrent: URL?
+    private var shownSelection: Set<URL> = []
     private var shownFolder: URL?
     private var wantedRange: Range<Int> = 0..<0
     private var scrolledAway = false
@@ -111,7 +112,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     /// The active cell's thumbnail seen through the glass lens, made once per photo that becomes active (V-20).
     private let glass = GlassCellLens()
     var onContextMenu: ((URL) -> NSMenu?)?
-    var onBeginDrag: ((URL, NSEvent, NSView) -> Bool)?
+    var onBeginDrag: (([URL], NSEvent, NSView) -> Bool)?
 
     func cachedThumbnail(for photo: Photo) -> CGImage? {
         let k = key(for: photo)
@@ -165,6 +166,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         burstMarks = folder.burstMarks(for: photos)
         reindex()
         shownCurrent = folder.currentURL
+        shownSelection = folder.loupeSelection.urls
         if shownFolder != folder.folder {
             loader.reset()
             videoLoader.reset()
@@ -314,6 +316,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         withObservationTracking {
             _ = folder.visible
             _ = folder.currentURL
+            _ = folder.loupeSelection
             _ = folder.stackRule
             _ = folder.filter
         } onChange: { [weak self] in
@@ -342,6 +345,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             applyInsets()
             attached.collectionView.reloadData()
             shownCurrent = folder.currentURL
+            shownSelection = folder.loupeSelection.urls
             recenter()
             refreshWanted(force: true)
             updateBurstBands()
@@ -366,6 +370,14 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             if let current = shownCurrent, let i = indexByURL[current] { refresh(index: i) }
             recenter()
             refreshWanted(force: true)
+        }
+        let selection = folder.loupeSelection.urls
+        if selection != shownSelection {
+            for url in selection.symmetricDifference(shownSelection) {
+                if let i = indexByURL[url] { refresh(index: i) }
+            }
+            shownSelection = selection
+            announceSelection(selection.count)
         }
         if marksChanged || decisionChanged { updateBurstBands() }
     }
@@ -431,35 +443,49 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         let key = key(for: photo)
         let isVideo = photo.isVideo
         let isCurrent = photo.url == folder.currentURL
+        let isSelected = folder.loupeSelection.contains(photo.url)
         let image = isVideo ? videoLoader.image(for: key) : loader.image(for: key)
         let failed = isVideo ? videoLoader.isFailed(key) : loader.isFailed(key)
         let duration = isVideo ? videoLoader.duration(for: key.frame) : nil
         // A photo without a preview keeps "No preview" in the badge view, so its lens carries no marks.
         let lens = isCurrent ? glass.image(
             plain: image, imageKey: key, decision: failed ? .none : photo.decision, isPair: !failed && photo.isPair,
-            points: FilmStripGeometry.cellSize, scale: Self.edgeScale, tile: LoupeView.canvasGray, look: .bevel,
-            signpost: .glassLens) : nil
+            isSelected: isSelected, points: FilmStripGeometry.cellSize, scale: Self.edgeScale,
+            tile: LoupeView.canvasGray, look: .bevel, signpost: .glassLens) : nil
         let surface: GridCellView.Surface = lens.map { .glass($0) } ?? .tile(image)
         let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair)
         let baseLabel = photo.cellLabel(burst: folder.burstMember(for: photo.url), videoDuration: duration)
         let content = GridCellView.Content(
             url: photo.url, surface: surface, status: status,
-            isCurrent: isCurrent, isSelected: false,
-            label: isCurrent ? "\(baseLabel), current photo" : baseLabel,
+            isCurrent: isCurrent, isSelected: isSelected,
+            label: FileActionTargets.filmStripAccessibilityLabel(base: baseLabel, isCurrent: isCurrent, isSelected: isSelected),
             livePhoto: photo.isLivePhoto ? .collapsed(stillURL: photo.url) : nil,
             isVideo: isVideo, videoDuration: duration)
         cell.configure(content, onPointerAction: { [weak self] action, event, view in
             guard let self else { return false }
             switch action {
-            case .open(let url), .click(let url, _), .activatePlain(let url):
+            case .open(let url), .activatePlain(let url):
                 folder.setCurrent(url)
+                folder.clearLoupeSelection()
+                return true
+            case .click(let url, let mode):
+                folder.clickInLoupe(url, mode: mode)
                 return true
             case .beginDrag(let url):
-                return onBeginDrag?(url, event, view) ?? false
+                let targets = FileActionTargets.dragTargets(anchorURL: url, selection: folder.loupeSelection, visible: photos)
+                return onBeginDrag?(targets, event, view) ?? false
             }
         }, onContextMenu: { [weak self] url in
             self?.onContextMenu?(url)
         })
+    }
+
+    private func announceSelection(_ count: Int) {
+        guard let scrollView = attached?.scrollView else { return }
+        let phrase = count == 0 ? "Selection cleared" : count == 1 ? "1 photo selected" : "\(count.formatted()) photos selected"
+        NSAccessibility.post(element: scrollView, notification: .announcementRequested, userInfo: [
+            .announcement: phrase, .priority: NSAccessibilityPriorityLevel.low.rawValue,
+        ])
     }
 
     // MARK: NSCollectionViewDataSource

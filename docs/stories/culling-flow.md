@@ -36,14 +36,14 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Support explicit multi-selection in Loupe via Film Strip thumbnails so a user can pick starred photos and export them quickly.
 
 **Open questions**
-- `B-38/Q1`: Should Film Strip multi-selection in Loupe share `FolderModel.selection` with Grid, or stay separate so prior Grid selections never carry over unexpectedly? *Proposed:* Keep Loupe selection explicit and visible; challenge whether shared or mode-scoped is better.
-- `B-38/Q2`: When the Film Strip is hidden in Loupe, should file actions target only the active photo, or show a selection badge? *Proposed:* Target only the active photo when the Film Strip is hidden.
-- `B-38/Q3`: Should `⌘`-click on a Film Strip thumbnail toggle selection without changing the active Loupe photo? *Proposed:* Toggle selection without jumping the active photo.
+- `B-38/Q1`: Should Film Strip multi-selection in Loupe share `FolderModel.selection` with Grid, or stay separate so prior Grid selections never carry over unexpectedly? *Decided:* Keep Loupe Film Strip selection separate (`loupeSelection`) so hidden Grid selections never carry over into Loupe or Compare.
+- `B-38/Q2`: When the Film Strip is hidden in Loupe, should file actions target only the active photo, or show a selection badge? *Decided:* Target only the active photo when the Film Strip is hidden.
+- `B-38/Q3`: Should `⌘`-click on a Film Strip thumbnail toggle selection without changing the active Loupe photo? *Decided:* Toggle selection without jumping the active photo.
 
 **Acceptance criteria**
-- [ ] File actions in Loupe and Compare never act on an invisible Grid selection.
-- [ ] Users can select multiple thumbnails in Loupe's Film Strip and export, edit, copy, or reveal them.
-- [ ] Film Strip selection state is visible and reachable by VoiceOver.
+- [x] File actions in Loupe and Compare never act on an invisible Grid selection.
+- [x] Users can select multiple thumbnails in Loupe's Film Strip and export, edit, copy, or reveal them.
+- [x] Film Strip selection state is visible and reachable by VoiceOver.
 
 ---
 
@@ -58,12 +58,12 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Keep the active side on the photo matching `current` when entering Compare from two selected Grid photos.
 
 **Open questions**
-- `B-39/Q1`: After `↑` (`compare.advance`) promotes Candidate to Select, should `active` always become `.candidate` so `→` continues stepping candidates? *Proposed:* Set `active` to `.candidate` after `↑`; challenge if preserving `.select` is preferred.
+- `B-39/Q1`: After `↑` (`compare.advance`) promotes Candidate to Select, should `active` always become `.candidate` so `→` continues stepping candidates? *Decided:* Set `active` to `.candidate` after `↑`.
 
 **Acceptance criteria**
-- [ ] Entering Compare from Loupe or a single Grid photo sets `Candidate` as the active side.
-- [ ] Pressing `→` immediately after entering Compare steps `Candidate` while `Select` stays locked.
-- [ ] Entering Compare with two selected Grid photos keeps `current` as the active side.
+- [x] Entering Compare from Loupe or a single Grid photo sets `Candidate` as the active side.
+- [x] Pressing `→` immediately after entering Compare steps `Candidate` while `Select` stays locked.
+- [x] Entering Compare with two selected Grid photos keeps `current` as the active side.
 
 ---
 

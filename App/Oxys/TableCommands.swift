@@ -123,7 +123,7 @@ private struct EditInMenu: View {
         Menu("Edit In") {
             ForEach(store.editors.editors) { editor in
                 Button(editor.name) { session?.edit(in: editor) }
-                    .disabled((session?.folder.cullTargets.isEmpty ?? true) || !store.editors.isInstalled(editor))
+                    .disabled((session?.fileActionTargets.isEmpty ?? true) || !store.editors.isInstalled(editor))
             }
         }
     }

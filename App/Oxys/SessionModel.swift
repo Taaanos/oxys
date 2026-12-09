@@ -166,7 +166,7 @@ final class SessionModel: Identifiable {
         grid.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: true) }
         grid.onBeginDrag = { [unowned self] urls, event, view in beginPhotoDrag(targets: urls, event: event, in: view) }
         filmStrip.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: false) }
-        filmStrip.onBeginDrag = { [unowned self] url, event, view in beginPhotoDrag(targets: [url], event: event, in: view) }
+        filmStrip.onBeginDrag = { [unowned self] urls, event, view in beginPhotoDrag(targets: urls, event: event, in: view) }
 
         folder.sidecarNaming = Self.configuredNaming
         folder.pairsRawAndJpeg = Self.pairsRawAndJpeg
@@ -706,7 +706,11 @@ final class SessionModel: Identifiable {
         guard case .selectBy(var criteria) = modalOverlay else { return }
         transform(&criteria)
         modalOverlay = .selectBy(criteria: criteria)
-        if criteria.isEmpty { folder.selectNone() } else { folder.select(matching: criteria) }
+        if commands.mode == .grid {
+            if criteria.isEmpty { folder.selectNone() } else { folder.select(matching: criteria) }
+        } else if filmStripVisible {
+            if criteria.isEmpty { folder.clearLoupeSelection() } else { folder.selectInLoupe(matching: criteria) }
+        }
         announceSelection()
     }
 
@@ -861,7 +865,7 @@ final class SessionModel: Identifiable {
     }
 
     func edit(in editor: ExternalEditor) {
-        let urls = folder.cullTargets
+        let urls = fileActionTargets
         guard !urls.isEmpty else { return }
         folder.flushSidecarWrites()
         let count = urls.count
@@ -871,7 +875,7 @@ final class SessionModel: Identifiable {
     }
 
     func exportPhotos() {
-        let sources = MediaActionPolicy.exportablePhotoURLs(from: folder.cullTargets, in: folder.photos)
+        let sources = MediaActionPolicy.exportablePhotoURLs(from: fileActionTargets, in: folder.photos)
         guard !sources.isEmpty, !extract.isRunning else { return }
         let defaults = UserDefaults.standard
         let wanted = Set(sources)
@@ -898,12 +902,32 @@ final class SessionModel: Identifiable {
         }
     }
 
-    var copyTargetPhotos: [URL] {
+    var fileActionScope: FileActionScope {
         switch commands.mode {
-        case .grid: folder.cullTargets
-        case .loupe: folder.currentURL.map { [$0] } ?? []
-        case .compare: (compare.pair?.activeURL ?? folder.currentURL).map { [$0] } ?? []
+        case .grid: .grid
+        case .loupe: .loupe(filmStripVisible: filmStripVisible)
+        case .compare: .compare(activeURL: compare.pair?.activeURL)
         }
+    }
+
+    var fileActionTargets: [URL] {
+        folder.fileActionTargets(in: fileActionScope)
+    }
+
+    var activeSelectionCount: Int {
+        switch commands.mode {
+        case .grid: folder.selection.count
+        case .loupe: filmStripVisible ? folder.loupeSelection.count : 0
+        case .compare: 0
+        }
+    }
+
+    private var canSelectInCurrentMode: Bool {
+        commands.mode == .grid || filmStripVisible
+    }
+
+    var copyTargetPhotos: [URL] {
+        fileActionTargets
     }
 
     func copyOriginals() {
@@ -1118,8 +1142,8 @@ final class SessionModel: Identifiable {
     }
 
     private func announceSelection() {
-        guard commands.mode != .grid else { return }
-        let count = folder.selection.count
+        guard commands.mode != .grid, !filmStripVisible else { return }
+        let count = activeSelectionCount
         announce(count == 0 ? "Selection cleared" : count == 1 ? "1 photo selected" : "\(count.formatted()) photos selected")
     }
 
@@ -1245,16 +1269,16 @@ final class SessionModel: Identifiable {
             announce(result.summary)
         }
         registerSelection()
-        commands.register("file.reveal", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty }) { [unowned self] _ in
-            let urls = folder.revealURLs
+        commands.register("file.reveal", isAvailable: { [unowned self] in !fileActionTargets.isEmpty }) { [unowned self] _ in
+            let urls = folder.revealURLs(for: fileActionTargets)
             NSWorkspace.shared.activateFileViewerSelecting(urls)
             announce(urls.count == 1 ? "Revealed 1 file in Finder" : "Revealed \(urls.count.formatted()) files in Finder")
         }
         commands.register("file.copyOriginals", isAvailable: { [unowned self] in !copyTargetPhotos.isEmpty }) { [unowned self] _ in
             copyOriginals()
         }
-        commands.register("file.copyPath", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty }) { [unowned self] _ in
-            let paths = folder.cullTargets.map(\.path)
+        commands.register("file.copyPath", isAvailable: { [unowned self] in !fileActionTargets.isEmpty }) { [unowned self] _ in
+            let paths = fileActionTargets.map(\.path)
             guard !paths.isEmpty else { return }
             copyToPasteboard(paths.joined(separator: "\n"))
             let phrase = paths.count == 1 ? "Copied path" : "Copied \(paths.count.formatted()) paths"
@@ -1272,17 +1296,17 @@ final class SessionModel: Identifiable {
             case .openChoice(let target, let index): openChoiceKey(input, target: target, currentIndex: index)
             }
         }
-        commands.register("file.edit", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && store.editors.defaultEditor != nil },
+        commands.register("file.edit", isAvailable: { [unowned self] in !fileActionTargets.isEmpty && store.editors.defaultEditor != nil },
                           title: { [unowned self] in store.editors.defaultEditor.map { "Edit in \($0.name)" } ?? "Edit in External Editor" }) { [unowned self] _ in
             if let editor = store.editors.defaultEditor { edit(in: editor) }
         }
-        commands.register("file.editIn", isAvailable: { [unowned self] in !folder.cullTargets.isEmpty && store.editors.defaultEditor != nil }) { [unowned self] _ in
+        commands.register("file.editIn", isAvailable: { [unowned self] in !fileActionTargets.isEmpty && store.editors.defaultEditor != nil }) { [unowned self] _ in
             let list = store.editors.editors
             let index = store.editors.defaultEditor.flatMap { d in list.firstIndex { $0.id == d.id } } ?? 0
             modalOverlay = .editorChooser(index: index)
         }
         commands.register("file.extract", isAvailable: { [unowned self] in
-            !extract.isRunning && MediaActionPolicy.allowsExport(targets: folder.cullTargets, in: folder.photos)
+            !extract.isRunning && MediaActionPolicy.allowsExport(targets: fileActionTargets, in: folder.photos)
         }) { [unowned self] _ in
             exportPhotos()
         }
@@ -1700,18 +1724,29 @@ final class SessionModel: Identifiable {
     }
 
     private func registerSelection() {
-        commands.register("select.all") { [unowned self] _ in folder.selectAll(); announceSelection() }
-        commands.register("select.none", isAvailable: { [unowned self] in !folder.selection.isEmpty }) { [unowned self] _ in
-            folder.selectNone(); announceSelection()
+        commands.register("select.all", isAvailable: { [unowned self] in canSelectInCurrentMode }) { [unowned self] _ in
+            if commands.mode == .grid { folder.selectAll() } else if filmStripVisible { folder.selectAllInLoupe() }
+            announceSelection()
+        }
+        commands.register("select.none", isAvailable: { [unowned self] in activeSelectionCount > 0 }) { [unowned self] _ in
+            if commands.mode == .grid { folder.selectNone() } else if filmStripVisible { folder.clearLoupeSelection() }
+            announceSelection()
         }
         commands.register("select.cancel", isAvailable: { [unowned self] in !folder.selection.isEmpty }) { [unowned self] _ in
             folder.selectNone(); announceSelection()
         }
-        commands.register("select.invert") { [unowned self] _ in folder.invertSelection(); announceSelection() }
+        commands.register("select.invert", isAvailable: { [unowned self] in canSelectInCurrentMode }) { [unowned self] _ in
+            if commands.mode == .grid { folder.invertSelection() } else if filmStripVisible { folder.invertLoupeSelection() }
+            announceSelection()
+        }
         commands.register("select.deselectActive", isAvailable: { [unowned self] in
-            folder.currentURL.map(folder.selection.contains) == true
-        }) { [unowned self] _ in folder.deselectCurrent(); announceSelection() }
-        commands.register("select.by") { [unowned self] _ in toggleSelectBy() }
+            guard canSelectInCurrentMode, let current = folder.currentURL else { return false }
+            return commands.mode == .grid ? folder.selection.contains(current) : folder.loupeSelection.contains(current)
+        }) { [unowned self] _ in
+            if commands.mode == .grid { folder.deselectCurrent() } else if filmStripVisible { folder.deselectCurrentInLoupe() }
+            announceSelection()
+        }
+        commands.register("select.by", isAvailable: { [unowned self] in canSelectInCurrentMode }) { [unowned self] _ in toggleSelectBy() }
         for (id, move) in [("select.extendNext", GridGeometry.Move.right), ("select.extendPrevious", .left),
                            ("select.extendUp", .up), ("select.extendDown", .down)] {
             commands.register(CommandID(rawValue: id)) { [unowned self] _ in grid.extend(move) }

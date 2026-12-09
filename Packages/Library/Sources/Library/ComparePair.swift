@@ -29,8 +29,9 @@ public struct ComparePair: Equatable, Sendable {
     public var activeURL: URL { url(of: active) }
 
     /// The pair that `C` opens, or nil when the list has fewer than two photos.
-    /// - Two photos selected: those two, in screen order.
-    /// - Otherwise: `current` and the next photo (the previous one when `current` is the last).
+    /// - Two photos selected: those two, in screen order, with `current` active when it is one of them.
+    /// - Otherwise: `current` locked as `select`, the next photo (previous when `current` is last) as `candidate`,
+    ///   and `candidate` active.
     public static func start(selected: [URL], current: URL?, in urls: [URL]) -> ComparePair? {
         guard urls.count >= 2 else { return nil }
         let inList = selected.filter { urls.contains($0) }
@@ -42,7 +43,7 @@ public struct ComparePair: Equatable, Sendable {
         }
         let at = current.flatMap { urls.firstIndex(of: $0) } ?? 0
         let other = at + 1 < urls.count ? at + 1 : at - 1
-        return ComparePair(select: urls[at], candidate: urls[other], active: .select, selectHint: at, candidateHint: other)
+        return ComparePair(select: urls[at], candidate: urls[other], active: .candidate, selectHint: at, candidateHint: other)
     }
 
     /// Fixes a side whose photo is no longer in `urls`: it takes the photo now at its old place, so it is never
@@ -110,8 +111,8 @@ public struct ComparePair: Equatable, Sendable {
         return urls[target]
     }
 
-    /// `↑`: the candidate becomes the select and the next photo after it becomes the candidate (V-08/Q1). The active
-    /// side stays. Returns whether there was a next photo.
+    /// `↑`: the candidate becomes the select, the next photo after it becomes the candidate (V-08/Q1), and the
+    /// active side becomes `.candidate` (B-39/Q1). Returns whether there was a next photo.
     @discardableResult
     public mutating func advance(in urls: [URL]) -> Bool {
         guard let at = urls.firstIndex(of: candidate), at + 1 < urls.count else { return false }
@@ -119,6 +120,7 @@ public struct ComparePair: Equatable, Sendable {
         selectHint = at
         candidate = urls[at + 1]
         candidateHint = at + 1
+        active = .candidate
         return true
     }
 
