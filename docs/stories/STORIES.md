@@ -154,6 +154,18 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-34 | Live Photo pair model and cross-folder pairing | B-31 | done |
 | B-35 | Grid badge, expand setting, and Loupe autoplay | B-34, B-32, B-33 | done |
 | B-36 | Delete dialog, Split, and Rejoin | B-34, B-35 | done |
+| **Phase 3** | **Culling flow and navigation polish** | | |
+| B-37 | Empty filter state across Grid, Loupe, and Compare | M-20, V-08, V-35 | todo |
+| B-38 | Mode-scoped file actions and Loupe thumbnail multi-selection | M-19, V-12, V-20, V-21 | todo |
+| B-39 | Compare mode defaults to Candidate active | V-08 | todo |
+| B-40 | Collapsed stack cover sync between Loupe and Grid | M-12, V-20 | todo |
+| B-41 | Return to previous mode on Esc from Compare | M-13, V-08 | todo |
+| B-42 | HIG-aligned Undo and Redo feedback | M-09, D-12 | todo |
+| B-43 | Single-stack expand and collapse shortcut in Grid | M-05, M-12 | todo |
+| B-44 | Photo position counter in Loupe | M-18, D-11, V-24 | todo |
+| B-45 | Esc clears EXIF field focus before leaving Loupe | M-16, M-18 | todo |
+| B-46 | Grid Auto-Advance respects collapsed stacks and selection | M-12, V-11 | todo |
+| B-47 | Post-stack navigation after Reject Rest of Stack | M-12, V-11 | todo |
 
 
 
@@ -171,3 +183,4 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 - [Multi-directory, tabs, and merged views](multi-directory.md)
 - [Video culling and mixed-media timeline](video-culling.md)
 - [Live Photo pairs](live-photos.md)
+- [Culling flow and navigation polish](culling-flow.md)
