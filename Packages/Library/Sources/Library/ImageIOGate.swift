@@ -5,18 +5,16 @@ import Synchronization
 
 /// Limits how many ImageIO opens of RAW and TIFF files run at the same time, across every reader (P-08 crash).
 ///
-/// ImageIO hands these files to Apple's RawCamera plugin. The plugin keeps a shared cache, and with many opens at once
-/// it can release a cached value twice: one crash report showed a segmentation fault in `_value_entry_release` with ten
-/// threads inside the plugin. The capture-time pass (8 wide) and the embedded-XMP fallback of the sidecar pass
-/// (4 wide) each had their own width, so together 12 opens overlapped. One limit for both keeps the total low.
-/// It cannot remove Apple's race. It makes the overlap smaller, and the folder open stays as fast as it was.
+/// ImageIO hands these files to Apple's RawCamera plugin. The plugin keeps a shared `libcache` cache, and concurrent
+/// opens can release a cached value twice in `_value_entry_release` (`EXC_BAD_ACCESS`), even with 8 threads.
+/// Setting `limit: 1` strictly serializes RawCamera opens. Folder-open capture-time scanning now reads headers
+/// directly (`CaptureTime.readDirect`) without ImageIO, so serializing the fallback path keeps folder open fast.
 ///
 /// A task that waits is suspended, not blocked, so it does not hold a thread of the cooperative pool. Waiters go
 /// first in, first out, so neither pass starves the other. A task that is cancelled while it waits still takes its
 /// turn, as its read did before the gate existed.
 final class ImageIOGate: Sendable {
-    /// 8 is the highest limit that costs the folder open about 5% (scan-5000: 3.6 s to 3.8 s). 6 cost 12%, 4 cost 24%.
-    static let shared = ImageIOGate(limit: 8)
+    static let shared = ImageIOGate(limit: 1)
 
     private struct State {
         var running = 0
@@ -87,9 +85,10 @@ enum GatedRead {
     static func captureTime(of url: URL, format: PhotoFormat) async -> Date? {
         switch format.mediaKind {
         case .photo:
-            await ImageIOGate.shared.run(if: format.readsThroughRawCamera) { CaptureTime.read(from: url) }
+            if let direct = CaptureTime.readDirect(from: url) { return direct }
+            return await ImageIOGate.shared.run(if: format.readsThroughRawCamera) { CaptureTime.readViaImageIO(from: url) }
         case .video:
-            await CaptureTime.readVideo(from: url)
+            return await CaptureTime.readVideo(from: url)
         }
     }
 

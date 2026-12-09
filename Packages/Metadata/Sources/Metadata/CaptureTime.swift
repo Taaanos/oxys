@@ -1,13 +1,39 @@
 import AVFoundation
+import Containers
 import Foundation
 import ImageIO
 
 /// Reads when a photo was taken without decoding any pixels (M-01). `ExifReader` (M-16) reads the same properties.
 public enum CaptureTime {
     /// `DateTimeOriginal` plus sub-seconds and the UTC offset when the camera recorded one.
-    /// Without an offset the wall-clock time is read in the Mac's current time zone, which is what a photographer expects
-    /// for a shoot taken where they live. Returns nil when the file has no usable date.
+    /// Reads directly from memory-mapped container headers first to avoid RawCamera concurrency races,
+    /// falling back to ImageIO when needed.
     public static func read(from url: URL) -> Date? {
+        readDirect(from: url) ?? readViaImageIO(from: url)
+    }
+
+    /// Reads `DateTimeOriginal`, `SubSecTimeOriginal`, and `OffsetTimeOriginal` directly from a memory-mapped file
+    /// without calling ImageIO or RawCamera.
+    public static func readDirect(from url: URL) -> Date? {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
+        return readDirect(in: data)
+    }
+
+    /// Pure-Swift bounds-checked capture-time reader for TIFF-based RAWs, RAF, CR3, JPEG, and JXL.
+    public static func readDirect(in data: Data, timeZone: TimeZone = .current) -> Date? {
+        guard let exif = exifDirectory(in: data),
+              let original = exif.string(0x9003)
+        else { return nil }
+        return parse(
+            dateTimeOriginal: original,
+            subseconds: exif.string(0x9291),
+            offset: exif.string(0x9011),
+            timeZone: timeZone
+        )
+    }
+
+    /// Fallback ImageIO reader for formats not handled by `readDirect` (for example HEIC).
+    public static func readViaImageIO(from url: URL) -> Date? {
         guard let properties = ExifReader.properties(of: url),
               let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
               let original = exif[kCGImagePropertyExifDateTimeOriginal] as? String
@@ -15,6 +41,98 @@ public enum CaptureTime {
         return parse(dateTimeOriginal: original,
                      subseconds: exif[kCGImagePropertyExifSubsecTimeOriginal] as? String,
                      offset: exif["OffsetTimeOriginal" as CFString] as? String)
+    }
+
+    private static func exifDirectory(in data: Data) -> TIFFDirectory? {
+        if let ifd0 = TIFFDirectory.firstDirectory(in: data, at: 0) {
+            return exifSubdirectory(from: ifd0)
+        }
+        let reader = ByteReader(data: data)
+        if reader.u16(0) == 0xFFD8 {
+            return jpegExifDirectory(reader, data: data, jpegStart: 0)
+        }
+        if reader.bytes(0, 16) == Data("FUJIFILMCCD-RAW ".utf8),
+           let jpeg = reader.u32(0x54).map(Int.init) {
+            return jpegExifDirectory(reader, data: data, jpegStart: jpeg)
+        }
+        if reader.bytes(4, 4) == Data("ftyp".utf8), reader.bytes(8, 4) == Data("crx ".utf8) {
+            return cr3ExifDirectory(reader, data: data)
+        }
+        if let tiff = JXLMetadata.exifTIFFData(from: data),
+           let ifd0 = TIFFDirectory.firstDirectory(in: tiff, at: 0) {
+            return exifSubdirectory(from: ifd0)
+        }
+        return nil
+    }
+
+    private static func exifSubdirectory(from ifd0: TIFFDirectory) -> TIFFDirectory? {
+        guard let pointer = ifd0.integers(0x8769, limit: 1).first else { return nil }
+        let (position, overflowed) = ifd0.base.addingReportingOverflow(pointer)
+        guard !overflowed else { return nil }
+        return TIFFDirectory(reader: ifd0.reader, at: position, base: ifd0.base)
+    }
+
+    private static func jpegExifDirectory(_ reader: ByteReader, data: Data, jpegStart: Int) -> TIFFDirectory? {
+        guard jpegStart >= 0, reader.u16(jpegStart) == 0xFFD8 else { return nil }
+        var position = jpegStart + 2
+        for _ in 0..<64 {
+            guard reader.u8(position) == 0xFF,
+                  let marker = reader.u8(position + 1)
+            else { return nil }
+            if marker == 0xDA || marker == 0xD9 { return nil }
+            if marker == 0x00 || (0xD0...0xD8).contains(marker) {
+                position += 2
+                continue
+            }
+            guard let length = reader.u16(position + 2), length >= 2 else { return nil }
+            if marker == 0xE1, reader.bytes(position + 4, 6) == Data("Exif\0\0".utf8) {
+                guard let ifd0 = TIFFDirectory.firstDirectory(in: data, at: position + 10) else { return nil }
+                return exifSubdirectory(from: ifd0)
+            }
+            let (next, overflowed) = position.addingReportingOverflow(2 + Int(length))
+            guard !overflowed, next <= reader.count else { return nil }
+            position = next
+        }
+        return nil
+    }
+
+    private static func cr3ExifDirectory(_ reader: ByteReader, data: Data) -> TIFFDirectory? {
+        var cmt2: Int?
+        func visit(_ range: Range<Int>, depth: Int) {
+            var pos = range.lowerBound
+            while pos + 8 <= range.upperBound {
+                guard let size32 = reader.u32(pos), let name = reader.bytes(pos + 4, 4) else { break }
+                var size = Int(size32)
+                var payload = pos + 8
+                if size == 1 {
+                    guard let big = reader.u64(pos + 8) else { break }
+                    size = Int(clamping: big)
+                    payload = pos + 16
+                } else if size == 0 {
+                    size = range.upperBound - pos
+                }
+                let (end, overflowed) = pos.addingReportingOverflow(size)
+                guard size >= payload - pos, !overflowed, end <= range.upperBound else { break }
+                let type = String(decoding: name, as: UTF8.self)
+                switch type {
+                case "moov":
+                    if depth < 4 { visit(payload..<end, depth: depth + 1) }
+                case "uuid":
+                    if depth < 4, reader.bytes(payload, 4) == Data([0x85, 0xC0, 0xB6, 0x87]) {
+                        visit((payload + 16)..<end, depth: depth + 1)
+                    }
+                case "CMT2":
+                    cmt2 = payload
+                    return
+                default:
+                    break
+                }
+                if cmt2 != nil { return }
+                pos = end
+            }
+        }
+        visit(0..<reader.count, depth: 0)
+        return cmt2.flatMap { TIFFDirectory.firstDirectory(in: data, at: $0) }
     }
 
     /// `DateTimeOriginal` exactly as the camera wrote it (`yyyy:MM:dd HH:mm:ss`), read from the TIFF structure of a RAW

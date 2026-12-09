@@ -46,7 +46,7 @@ struct TIFFDirectory {
         self.entries = map
     }
 
-    /// The directory of a TIFF header at `start` (II or MM, 42, offset of the first directory).
+    /// The directory of a TIFF header at `start` (II or MM, 42 / ORF / RW2 magic, offset of the first directory).
     static func firstDirectory(in data: Data, at start: Int) -> TIFFDirectory? {
         var reader = ByteReader(data: data)
         switch reader.u16(start) {
@@ -54,7 +54,8 @@ struct TIFFDirectory {
         case 0x4D4D: reader.order = .big
         default: return nil
         }
-        guard reader.u16(start + 2) == 42, let first = reader.u32(start + 4) else { return nil }
+        guard let magic = reader.u16(start + 2), [42, 0x4F52, 0x5352, 0x0055].contains(magic),
+              let first = reader.u32(start + 4) else { return nil }
         return TIFFDirectory(reader: reader, at: start + Int(first), base: start)
     }
 
@@ -87,13 +88,13 @@ struct TIFFDirectory {
         return values
     }
 
-    /// Integer values of BYTE, SHORT, LONG and their signed kinds, up to `limit` of them.
+    /// Integer values of BYTE, SHORT, LONG, IFD and their signed kinds, up to `limit` of them.
     func integers(_ tag: UInt16, limit: Int = 4096) -> [Int] {
         guard let e = entry(tag), let start = valuePosition(e) else { return [] }
         let unit = e.type.unitSize
         switch e.type {
-        case .byte, .undefined, .sbyte, .short, .sshort, .long, .slong: break
-        case .ascii, .rational, .srational, .float, .double, .ifd: return []
+        case .byte, .undefined, .sbyte, .short, .sshort, .long, .slong, .ifd: break
+        case .ascii, .rational, .srational, .float, .double: return []
         }
         return (0..<min(e.count, limit)).compactMap { i in
             let p = start + i * unit
@@ -102,9 +103,9 @@ struct TIFFDirectory {
             case .sbyte: return reader.u8(p).map { Int(Int8(bitPattern: $0)) }
             case .short: return reader.u16(p).map(Int.init)
             case .sshort: return reader.u16(p).map { Int(Int16(bitPattern: $0)) }
-            case .long: return reader.u32(p).map(Int.init)
+            case .long, .ifd: return reader.u32(p).map(Int.init)
             case .slong: return reader.u32(p).map { Int(Int32(bitPattern: $0)) }
-            case .ascii, .rational, .srational, .float, .double, .ifd: return nil
+            case .ascii, .rational, .srational, .float, .double: return nil
             }
         }
     }

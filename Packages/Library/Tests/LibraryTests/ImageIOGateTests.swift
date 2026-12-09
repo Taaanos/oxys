@@ -109,4 +109,8 @@ import Testing
             #expect(format.readsThroughRawCamera, "\(format)")
         }
     }
+
+    @Test func sharedGateSerializesRawCameraAccess() {
+        #expect(ImageIOGate.shared.limit == 1)
+    }
 }

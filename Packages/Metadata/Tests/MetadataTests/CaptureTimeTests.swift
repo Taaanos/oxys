@@ -205,3 +205,248 @@ import UniformTypeIdentifiers
         #expect(writer.status == .completed)
     }
 }
+
+@Suite struct DirectCaptureTimeTests {
+    private static func appendU16LE(_ value: UInt16, to data: inout Data) {
+        var v = value.littleEndian
+        data.append(Data(bytes: &v, count: 2))
+    }
+
+    private static func appendU32LE(_ value: UInt32, to data: inout Data) {
+        var v = value.littleEndian
+        data.append(Data(bytes: &v, count: 4))
+    }
+
+    private static func appendU32BE(_ value: UInt32, to data: inout Data) {
+        var v = value.bigEndian
+        data.append(Data(bytes: &v, count: 4))
+    }
+
+    private static func buildTIFFWithExif(
+        dateTimeOriginal: String = "2026:09:30 14:05:09",
+        subseconds: String? = "25",
+        offset: String? = "+02:00",
+        exifPointerType: UInt16 = 4
+    ) -> Data {
+        var exifStrings: [(UInt16, Data)] = [
+            (0x9003, Data((dateTimeOriginal + "\0").utf8)),
+        ]
+        if let subseconds {
+            exifStrings.append((0x9291, Data((subseconds + "\0").utf8)))
+        }
+        if let offset {
+            exifStrings.append((0x9011, Data((offset + "\0").utf8)))
+        }
+
+        // TIFF header (8) + IFD0 (2 + 12 + 4 = 18) -> Exif IFD starts at offset 26.
+        let exifIFDOffset = 26
+        let exifIFDSize = 2 + exifStrings.count * 12 + 4
+        var payloadOffset = exifIFDOffset + exifIFDSize
+
+        var data = Data([0x49, 0x49])
+        appendU16LE(42, to: &data)
+        appendU32LE(8, to: &data)
+
+        // IFD0: 1 entry (ExifIFD 0x8769)
+        appendU16LE(1, to: &data)
+        appendU16LE(0x8769, to: &data)
+        appendU16LE(exifPointerType, to: &data)
+        appendU32LE(1, to: &data)
+        appendU32LE(UInt32(exifIFDOffset), to: &data)
+        appendU32LE(0, to: &data)
+
+        // Exif IFD
+        appendU16LE(UInt16(exifStrings.count), to: &data)
+        var extra = Data()
+        for (tag, bytes) in exifStrings {
+            appendU16LE(tag, to: &data)
+            appendU16LE(2, to: &data) // ASCII
+            appendU32LE(UInt32(bytes.count), to: &data)
+            if bytes.count <= 4 {
+                var padded = bytes
+                padded.append(Data(repeating: 0, count: 4 - bytes.count))
+                data.append(padded)
+            } else {
+                appendU32LE(UInt32(payloadOffset), to: &data)
+                extra.append(bytes)
+                payloadOffset += bytes.count
+            }
+        }
+        appendU32LE(0, to: &data)
+        data.append(extra)
+        return data
+    }
+
+    private static func buildStandaloneExifTIFF(
+        dateTimeOriginal: String = "2026:09:30 14:05:09",
+        subseconds: String? = "25",
+        offset: String? = "+02:00"
+    ) -> Data {
+        var exifStrings: [(UInt16, Data)] = [
+            (0x9003, Data((dateTimeOriginal + "\0").utf8)),
+        ]
+        if let subseconds { exifStrings.append((0x9291, Data((subseconds + "\0").utf8))) }
+        if let offset { exifStrings.append((0x9011, Data((offset + "\0").utf8))) }
+
+        var payloadOffset = 8 + 2 + exifStrings.count * 12 + 4
+        var data = Data([0x49, 0x49])
+        appendU16LE(42, to: &data)
+        appendU32LE(8, to: &data)
+        appendU16LE(UInt16(exifStrings.count), to: &data)
+        var extra = Data()
+        for (tag, bytes) in exifStrings {
+            appendU16LE(tag, to: &data)
+            appendU16LE(2, to: &data)
+            appendU32LE(UInt32(bytes.count), to: &data)
+            if bytes.count <= 4 {
+                var padded = bytes
+                padded.append(Data(repeating: 0, count: 4 - bytes.count))
+                data.append(padded)
+            } else {
+                appendU32LE(UInt32(payloadOffset), to: &data)
+                extra.append(bytes)
+                payloadOffset += bytes.count
+            }
+        }
+        appendU32LE(0, to: &data)
+        data.append(extra)
+        return data
+    }
+
+    private static func wrapInJPEG(tiff: Data) -> Data {
+        var jpeg = Data([0xFF, 0xD8, 0xFF, 0xE1])
+        let length = UInt16(2 + 6 + tiff.count)
+        var lenBE = length.bigEndian
+        jpeg.append(Data(bytes: &lenBE, count: 2))
+        jpeg.append(Data("Exif\0\0".utf8))
+        jpeg.append(tiff)
+        jpeg.append(Data([0xFF, 0xD9]))
+        return jpeg
+    }
+
+    private static func box(type: String, payload: Data) -> Data {
+        var out = Data()
+        appendU32BE(UInt32(8 + payload.count), to: &out)
+        out.append(Data(type.utf8))
+        out.append(payload)
+        return out
+    }
+
+    @Test func readsDirectFromTIFFJPEGRAFCR3AndRejectsMalformed() throws {
+        let expected = try #require(CaptureTime.parse(
+            dateTimeOriginal: "2026:09:30 14:05:09",
+            subseconds: "25",
+            offset: "+02:00"
+        ))
+
+        // 1. TIFF with LONG ExifIFD pointer
+        let tiff = Self.buildTIFFWithExif(exifPointerType: 4)
+        let tiffDate = try #require(CaptureTime.readDirect(in: tiff))
+        #expect(abs(tiffDate.timeIntervalSince(expected)) < 1e-6)
+
+        // 2. TIFF with IFD (type 13) ExifIFD pointer
+        let ifdTypedTiff = Self.buildTIFFWithExif(exifPointerType: 13)
+        let ifdTypedDate = try #require(CaptureTime.readDirect(in: ifdTypedTiff))
+        #expect(abs(ifdTypedDate.timeIntervalSince(expected)) < 1e-6)
+
+        // 3. JPEG APP1 Exif
+        let jpeg = Self.wrapInJPEG(tiff: tiff)
+        let jpegDate = try #require(CaptureTime.readDirect(in: jpeg))
+        #expect(abs(jpegDate.timeIntervalSince(expected)) < 1e-6)
+
+        // 4. RAF embedded JPEG
+        var raf = Data("FUJIFILMCCD-RAW ".utf8)
+        raf.append(Data(repeating: 0, count: 0x54 - raf.count))
+        let jpegOffset = 0x100
+        Self.appendU32BE(UInt32(jpegOffset), to: &raf)
+        raf.append(Data(repeating: 0, count: jpegOffset - raf.count))
+        raf.append(jpeg)
+        let rafDate = try #require(CaptureTime.readDirect(in: raf))
+        #expect(abs(rafDate.timeIntervalSince(expected)) < 1e-6)
+
+        // 5. CR3 (ftyp crx -> moov -> uuid 85C0B687... -> CMT2)
+        let ftyp = Self.box(type: "ftyp", payload: Data("crx \0\0\0\0crx isom".utf8))
+        let cmt2 = Self.box(type: "CMT2", payload: Self.buildStandaloneExifTIFF())
+        var uuidPayload = Data([0x85, 0xC0, 0xB6, 0x87])
+        uuidPayload.append(Data(repeating: 0, count: 12))
+        uuidPayload.append(cmt2)
+        let uuid = Self.box(type: "uuid", payload: uuidPayload)
+        let moov = Self.box(type: "moov", payload: uuid)
+        let cr3 = ftyp + moov
+        let cr3Date = try #require(CaptureTime.readDirect(in: cr3))
+        #expect(abs(cr3Date.timeIntervalSince(expected)) < 1e-6)
+
+        // 6. Malformed and empty inputs return nil safely
+        #expect(CaptureTime.readDirect(in: Data()) == nil)
+        #expect(CaptureTime.readDirect(in: Data("not an image".utf8)) == nil)
+        #expect(CaptureTime.readDirect(in: Data(tiff.prefix(10))) == nil)
+    }
+
+    @Test func directMatchesImageIOOnRealTestDataFiles() throws {
+        let testDataDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("TestData")
+        guard FileManager.default.fileExists(atPath: testDataDir.path) else { return }
+
+        let entries = try FileManager.default.contentsOfDirectory(
+            at: testDataDir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        )
+        let photoExts: Set<String> = ["arw", "cr2", "cr3", "nef", "raf", "dng", "orf", "rw2", "pef", "tiff", "tif", "jpg", "jpeg"]
+        let files = entries.filter { photoExts.contains($0.pathExtension.lowercased()) }.sorted { $0.path < $1.path }
+
+        var compared = 0
+        for url in files {
+            // Sequential: ImageIO / RawCamera must not be called concurrently in tests.
+            guard let viaImageIO = CaptureTime.readViaImageIO(from: url) else { continue }
+            let direct = try #require(CaptureTime.readDirect(from: url), "readDirect returned nil for \(url.lastPathComponent)")
+            #expect(abs(direct.timeIntervalSince(viaImageIO)) < 1e-6, "Mismatch for \(url.lastPathComponent)")
+            compared += 1
+        }
+        #expect(compared > 0)
+    }
+
+    @Test func directFuzzNeverTrapsAcrossSeededMutations() {
+        struct SplitMix64 {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state &+= 0x9E3779B97F4A7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+                z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+                return z ^ (z >> 31)
+            }
+        }
+
+        let seed: UInt64 = 0x5EED_C497_0123_4567
+        var rng = SplitMix64(state: seed)
+        let baseTIFF = Self.buildTIFFWithExif()
+        let baseJPEG = Self.wrapInJPEG(tiff: baseTIFF)
+        let bases = [baseTIFF, baseJPEG, Data("FUJIFILMCCD-RAW ".utf8), Data("ftypcrx ".utf8)]
+
+        for iteration in 0..<400 {
+            var buffer = bases[Int(rng.next() % UInt64(bases.count))]
+            let targetLen = Int(rng.next() % 256)
+            if buffer.count > targetLen {
+                buffer = Data(buffer.prefix(targetLen))
+            } else {
+                while buffer.count < targetLen {
+                    buffer.append(UInt8(truncatingIfNeeded: rng.next()))
+                }
+            }
+            if !buffer.isEmpty {
+                let mutations = Int(rng.next() % 8)
+                for _ in 0..<mutations {
+                    let idx = Int(rng.next() % UInt64(buffer.count))
+                    buffer[idx] = UInt8(truncatingIfNeeded: rng.next())
+                }
+            }
+            _ = CaptureTime.readDirect(in: buffer)
+            _ = iteration
+        }
+    }
+}

@@ -99,6 +99,8 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private var firstScreenToken: Perf.Token?
     private var shownSelection = Set<URL>()
     private var shownRevision: Int?
+    private var scrollState: GridScrollState = .unset
+    private var attachScroll: GridAttachScrollPlan = .settled
     private(set) var isDecodingAllowed = true
 
     /// 0 to 4, into `GridGeometry.itemSizes`; remembered between launches.
@@ -132,6 +134,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     func makeView() -> NSScrollView {
         detach()
+        attachScroll = .pending(scrollState)
         // The right side leaves room for the scroller, so its knob does not sit on the last column.
         let layout = GridLayout()
         layout.itemSize = size
@@ -159,7 +162,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         }
 
         let scroll = GridScrollView()
-        scroll.onLayout = { [weak self] in self?.viewportChanged() }
+        scroll.onLayout = { [weak self] in self?.handleLayout() }
         scroll.documentView = collection
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = true
@@ -183,9 +186,9 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         shownCurrent = folder.currentURL
         shownSelection = folder.selection.urls
         observe()
-        // The first layout pass happens once the view is in a window; scroll to the current photo then.
+        // The first layout pass happens once the view is in a window; restore or scroll to the current photo then.
         DispatchQueue.main.async { [weak self] in
-            self?.scrollToCurrent()
+            self?.applyInitialScrollIfReady()
             self?.viewportChanged(force: true)
             self?.updateBurstBands()
         }
@@ -193,8 +196,15 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     }
 
     func detach() {
-        if let attached { NotificationCenter.default.removeObserver(attached.boundsObserver) }
+        if let attached {
+            if attachScroll == .settled {
+                let clip = attached.scrollView.contentView
+                scrollState = .capture(boundsOriginY: clip.bounds.origin.y, topInset: clip.contentInsets.top)
+            }
+            NotificationCenter.default.removeObserver(attached.boundsObserver)
+        }
         attached = nil
+        attachScroll = .settled
         loader.batchHost = nil
         videoLoader.batchHost = nil
         if let token = firstScreenToken { Perf.end(token) }
@@ -203,6 +213,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     /// A folder is being opened: the first-screen interval runs from here until its thumbnails are drawn.
     func noteOpening() {
+        scrollState = .unset
         if let token = firstScreenToken { Perf.end(token) }
         firstScreenToken = Perf.begin(.gridFirstScreen)
         loader.reset()
@@ -418,6 +429,36 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let g = effectiveGeometry
         let rect = NSRect(x: 0, y: g.rowOrigin(of: index) - g.base.spacing, width: 1, height: g.base.itemSize + 2 * g.base.spacing)
         collectionView.scrollToVisible(rect)
+    }
+
+    private func handleLayout() {
+        applyInitialScrollIfReady()
+        viewportChanged()
+    }
+
+    private func applyInitialScrollIfReady() {
+        guard case .pending(let state) = attachScroll else { return }
+        guard let attached, attached.scrollView.window != nil else { return }
+        let clip = attached.scrollView.contentView
+        guard clip.bounds.width > 0, clip.bounds.height > 0 else { return }
+        attached.collectionView.layoutSubtreeIfNeeded()
+        if !photos.isEmpty, attached.collectionView.frame.height <= 0 { return }
+        attachScroll = .settled
+
+        let g = effectiveGeometry
+        let contentHeight = g.contentHeight(count: photos.count)
+        let currentRowOrigin = folder.currentGridIndex.map { g.rowOrigin(of: $0) }
+        let originY = state.restoredOriginY(
+            contentHeight: contentHeight,
+            viewportHeight: clip.bounds.height,
+            topInset: clip.contentInsets.top,
+            bottomInset: clip.contentInsets.bottom,
+            currentRowOrigin: currentRowOrigin,
+            itemSize: g.base.itemSize,
+            spacing: g.base.spacing
+        )
+        clip.scroll(to: NSPoint(x: 0, y: originY))
+        attached.scrollView.reflectScrolledClipView(clip)
     }
 
     // MARK: thumbnails
