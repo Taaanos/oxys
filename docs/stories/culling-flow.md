@@ -156,12 +156,12 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Show the current index and visible total (for example, `42 / 318`) in Loupe's `InfoStrip`.
 
 **Open questions**
-- `B-44/Q1`: Should the counter appear only in `InfoStrip`, or also in the corner overlay during Focus Mode (`⇥`)? *Proposed:* Show in `InfoStrip` only so Focus Mode stays minimal; challenge during refinement.
+- `B-44/Q1`: Should the counter appear only in `InfoStrip`, or also in the corner overlay during Focus Mode (`⇥`)? *Decided:* Show in `InfoStrip` only so Focus Mode stays minimal.
 
 **Acceptance criteria**
-- [ ] Loupe's `InfoStrip` shows the 1-based position and visible count using monospaced digits.
-- [ ] The counter updates immediately when stepping, filtering, or deleting photos.
-- [ ] Contrast probe and VoiceOver labels remain clean and accurate.
+- [x] Loupe's `InfoStrip` shows the 1-based position and visible count using monospaced digits.
+- [x] The counter updates immediately when stepping, filtering, or deleting photos.
+- [x] Contrast probe and VoiceOver labels remain clean and accurate.
 
 ---
 

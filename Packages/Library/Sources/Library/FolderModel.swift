@@ -766,6 +766,14 @@ public final class FolderModel {
         return visible.firstIndex { $0.url == currentURL }
     }
 
+    /// One-based position of `url` in `visible` (B-44). Maps a Live Photo video URL to its still photo.
+    public func visiblePosition(for url: URL) -> PhotoPosition? {
+        let canonical = stillURLByVideoURL[url] ?? url
+        let shown = visible
+        guard let offset = shown.firstIndex(where: { $0.url == canonical }) else { return nil }
+        return PhotoPosition(zeroBasedIndex: offset, total: shown.count)
+    }
+
     /// Every file Reveal in Finder selects: each target frame's RAW and, for a pair, its JPEG (V-10/Q5).
     public var revealURLs: [URL] {
         revealURLs(for: cullTargets)

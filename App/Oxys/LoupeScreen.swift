@@ -104,6 +104,7 @@ struct LoupeScreen: View {
                     InfoStrip(photo: loupe.shown, decision: loupe.shown.flatMap { folder.decision(for: $0.url) }, zoom: loupe.zoomInfo,
                               videoDuration: loupe.presented.isVideo ? loupe.video.state.duration : nil,
                               truth: loupe.showTruthBadge ? loupe.truthBadge : nil,
+                              position: loupe.shown.flatMap { folder.visiblePosition(for: $0.url) },
                               burst: loupe.shown.flatMap { folder.burstMember(for: $0.url) },
                               folderLabel: multi ? loupe.shown.map { folder.folderLabel(for: $0) } : nil,
                               folderPath: multi ? loupe.shown?.folderURL.path : nil,
@@ -198,6 +199,8 @@ struct InfoStrip: View {
     let zoom: ZoomInfo?
     var videoDuration: VideoDuration? = nil
     let truth: TruthBadge?
+    /// One-based position in the visible list (B-44), shown in Loupe's info strip only.
+    var position: PhotoPosition? = nil
     /// The photo's place in its burst, when burst grouping is on and the burst has at least two frames.
     var burst: BurstMember? = nil
     /// Source folder label and full path when two or more folders are open in a merged view.
@@ -223,6 +226,12 @@ struct InfoStrip: View {
 
     @ViewBuilder private func state(_ photo: Photo) -> some View {
         Text(photo.name).font(.callout.monospaced())
+        if let position {
+            Text(position.badgeText)
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(Plate.secondary)
+                .lineLimit(1)
+        }
         if let folderLabel {
             Label(folderLabel, systemImage: "folder")
                 .font(.callout)
@@ -263,7 +272,7 @@ struct InfoStrip: View {
     }
 
     private func spoken(_ photo: Photo) -> String {
-        ([photo.name, folderLabel, photo.isPair ? "RAW and JPEG" : nil, photo.isLivePhoto ? "Live Photo" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken + (videoDuration.map { ", \($0.spokenSummary)" } ?? "")
+        ([photo.name, position?.spokenSummary, folderLabel, photo.isPair ? "RAW and JPEG" : nil, photo.isLivePhoto ? "Live Photo" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken + (videoDuration.map { ", \($0.spokenSummary)" } ?? "")
     }
 
     /// Two glass capsules (D-11): the photo's state at the leading edge and the truth badge at the trailing edge, so only

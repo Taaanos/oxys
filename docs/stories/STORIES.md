@@ -162,7 +162,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-41 | Return to previous mode on Esc from Compare | M-13, V-08 | todo |
 | B-42 | HIG-aligned Undo and Redo feedback | M-09, D-12 | todo |
 | B-43 | Single-stack expand and collapse shortcut in Grid | M-05, M-12 | todo |
-| B-44 | Photo position counter in Loupe | M-18, D-11, V-24 | todo |
+| B-44 | Photo position counter in Loupe | M-18, D-11, V-24 | done |
 | B-45 | Esc clears EXIF field focus before leaving Loupe | M-16, M-18 | todo |
 | B-46 | Grid Auto-Advance respects collapsed stacks and selection | M-12, V-11 | todo |
 | B-47 | Post-stack navigation after Reject Rest of Stack | M-12, V-11 | todo |
