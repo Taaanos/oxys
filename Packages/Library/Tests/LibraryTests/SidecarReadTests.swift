@@ -80,15 +80,26 @@ private func xmp(_ attrs: String) -> String {
         }
         let model = FolderModel()
         model.open(folder.url)
-        while model.content != .photos { await Task.yield() }
-        let target = try #require(model.photos.last { !$0.sidecar.isRead })
-        model.apply(.setRating(5), to: target.url)
-        for _ in 0..<500 where model.isReadingSidecars || model.photos.first(where: { $0.url == target.url })?.sidecar.isRead != true {
+        let source = try #require(model.sources.first)
+        var targetURL: URL?
+        var token: UUID?
+        token = source.addObserver { change in
+            if case .listChanged = change, targetURL == nil, model.content == .photos,
+               let target = model.photos.last(where: { !$0.sidecar.isRead }) {
+                targetURL = target.url
+                model.apply(.setRating(5), to: target.url)
+                if let token { source.removeObserver(token) }
+            }
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while (targetURL == nil || model.isReadingSidecars || model.photos.first(where: { $0.url == targetURL })?.sidecar.isRead != true),
+              ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(model.photos.first { $0.url == target.url }?.sidecar.isRead == true)
-        #expect(model.photos.first { $0.url == target.url }?.decision.rating == 5)
-        #expect(model.photos.first { $0.url != target.url }?.decision.rating == 1)
+        let target = try #require(targetURL)
+        #expect(model.photos.first { $0.url == target }?.sidecar.isRead == true)
+        #expect(model.photos.first { $0.url == target }?.decision.rating == 5)
+        #expect(model.photos.first { $0.url != target }?.decision.rating == 1)
     }
 
     private func pmXMP(_ attrs: String) -> String {

@@ -15,6 +15,9 @@ public final class MemoryBudget: Sendable {
         var frames = 0
         var raw = 0
         var overlays = 0
+        var framesSequence: UInt64 = 0
+        var rawSequence: UInt64 = 0
+        var overlaysSequence: UInt64 = 0
         var shrinkFrames: (@Sendable () -> Void)?
         var shrinkRaw: (@Sendable () -> Void)?
         var enforcing = false
@@ -55,6 +58,28 @@ public final class MemoryBudget: Sendable {
             }
         }
         enforce()
+    }
+
+    /// Drops out-of-order reports from concurrent holders whose lock was released before reporting.
+    func setUsed(_ holder: Holder, _ bytes: Int, sequence: UInt64) {
+        let accepted = state.withLock { s -> Bool in
+            switch holder {
+            case .frames:
+                guard sequence > s.framesSequence else { return false }
+                s.framesSequence = sequence
+                s.frames = bytes
+            case .raw:
+                guard sequence > s.rawSequence else { return false }
+                s.rawSequence = sequence
+                s.raw = bytes
+            case .overlays:
+                guard sequence > s.overlaysSequence else { return false }
+                s.overlaysSequence = sequence
+                s.overlays = bytes
+            }
+            return true
+        }
+        if accepted { enforce() }
     }
 
     /// The least a holder is left with: a quarter of the total.

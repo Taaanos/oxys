@@ -239,30 +239,64 @@ private final class GatedLoader: Sendable {
         var entries: [UInt64: Entry] = [:]
         var startedCount = 0
         var cancelledCount = 0
+        var autoReleaseCost: Int?
+        var pendingWaiters: [(minCount: Int, cont: CheckedContinuation<Void, Never>)] = []
     }
 
     private let state = Mutex(State())
 
     func load(_ key: FrameKey, isQuick: Bool) async throws -> LoadedFrame<Int> {
-        let id = state.withLock { s -> UInt64 in
-            s.nextID += 1
+        enum Immediate {
+            case auto(Int)
+            case registered(UInt64)
+        }
+        let outcome: Immediate = state.withLock { s in
             s.startedCount += 1
+            if let cost = s.autoReleaseCost {
+                return .auto(cost)
+            }
+            s.nextID += 1
             s.entries[s.nextID] = Entry(key: key, isQuick: isQuick)
-            return s.nextID
+            return .registered(s.nextID)
+        }
+        let id: UInt64
+        switch outcome {
+        case .auto(let cost):
+            return LoadedFrame(frame: frameID(key), cost: cost)
+        case .registered(let assigned):
+            id = assigned
         }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
-                let early: Resolution? = state.withLock { s in
-                    guard var entry = s.entries[id] else { return .fail(CancellationError()) }
+                enum Action {
+                    case resume(Resolution)
+                    case wakeWaiters([CheckedContinuation<Void, Never>])
+                }
+                let action: Action = state.withLock { s in
+                    guard var entry = s.entries[id] else { return .resume(.fail(CancellationError())) }
                     if let res = entry.earlyResolution {
                         s.entries.removeValue(forKey: id)
-                        return res
+                        return .resume(res)
                     }
                     entry.continuation = cont
                     s.entries[id] = entry
-                    return nil
+                    let pendingCount = s.entries.values.count { $0.continuation != nil }
+                    var toWake: [CheckedContinuation<Void, Never>] = []
+                    s.pendingWaiters.removeAll { waiter in
+                        if waiter.minCount <= pendingCount {
+                            toWake.append(waiter.cont)
+                            return true
+                        }
+                        return false
+                    }
+                    return .wakeWaiters(toWake)
                 }
-                if let early { resume(cont, with: early) }
+                switch action {
+                case .resume(let early):
+                    resume(cont, with: early)
+                case .wakeWaiters(let waiters):
+                    for waiter in waiters { waiter.resume() }
+                }
             }
         } onCancel: {
             let cont: CheckedContinuation<LoadedFrame<Int>, any Error>? = state.withLock { s in
@@ -322,6 +356,42 @@ private final class GatedLoader: Sendable {
             }
             return list
         }
+        for (cont, key) in toResume {
+            cont.resume(returning: LoadedFrame(frame: frameID(key), cost: defaultCost))
+        }
+    }
+
+    func waitUntilPending(minCount: Int) async {
+        await withCheckedContinuation { cont in
+            let ready = state.withLock { s -> Bool in
+                let count = s.entries.values.count { $0.continuation != nil }
+                if count >= minCount || s.autoReleaseCost != nil { return true }
+                s.pendingWaiters.append((minCount: minCount, cont: cont))
+                return false
+            }
+            if ready { cont.resume() }
+        }
+    }
+
+    func finishAndReleaseAll(defaultCost: Int) {
+        let (toResume, waiters) = state.withLock { s -> ([(CheckedContinuation<LoadedFrame<Int>, any Error>, FrameKey)], [CheckedContinuation<Void, Never>]) in
+            s.autoReleaseCost = defaultCost
+            var list: [(CheckedContinuation<LoadedFrame<Int>, any Error>, FrameKey)] = []
+            for (id, entry) in s.entries {
+                if let c = entry.continuation {
+                    list.append((c, entry.key))
+                    s.entries.removeValue(forKey: id)
+                } else {
+                    var updated = entry
+                    updated.earlyResolution = .succeed(LoadedFrame(frame: frameID(entry.key), cost: defaultCost))
+                    s.entries[id] = updated
+                }
+            }
+            let waiters = s.pendingWaiters.map(\.cont)
+            s.pendingWaiters.removeAll()
+            return (list, waiters)
+        }
+        for waiter in waiters { waiter.resume() }
         for (cont, key) in toResume {
             cont.resume(returning: LoadedFrame(frame: frameID(key), cost: defaultCost))
         }
@@ -438,19 +508,13 @@ private final class GatedLoader: Sendable {
             }
 
             // Continuous budget invariant: cache never exceeds its assigned budget.
-            let cachedBytes = await pipeline.cachedBytes
-            let cacheBudget = await pipeline.budgetForCache
-            #expect(cachedBytes <= cacheBudget,
-                    "seed=\(hex(seed)) step=\(step): cachedBytes=\(cachedBytes) > budgetForCache=\(cacheBudget)")
+            let snap = await pipeline.budgetSnapshot
+            #expect(snap.cachedBytes <= snap.budgetForCache,
+                    "seed=\(hex(seed)) step=\(step): cachedBytes=\(snap.cachedBytes) > budgetForCache=\(snap.budgetForCache)")
         }
 
         // Drain all remaining loads and requests to verify eventual quiescence & correctness.
-        for _ in 0..<200 {
-            gate.releaseAll(defaultCost: 40)
-            await Task.yield()
-            if await pipeline.isIdle && gate.totalPending == 0 { break }
-            try? await Task.sleep(for: .milliseconds(2))
-        }
+        gate.finishAndReleaseAll(defaultCost: 40)
 
         // Verify every frame() result was either nil (superseded), the EXACT requested frame, or its own simulated error.
         for (target, task) in activeRequests {
@@ -476,15 +540,16 @@ private final class GatedLoader: Sendable {
         }
 
         // Drain any trailing prefetch spawned right before the last request completed.
-        for _ in 0..<200 {
-            gate.releaseAll(defaultCost: 40)
-            if await pipeline.isIdle && gate.totalPending == 0 { break }
-            try? await Task.sleep(for: .milliseconds(2))
+        let drainDeadline = ContinuousClock.now + .seconds(5)
+        while !(await pipeline.isIdle && gate.totalPending == 0), ContinuousClock.now < drainDeadline {
+            gate.finishAndReleaseAll(defaultCost: 40)
+            try? await Task.sleep(for: .milliseconds(5))
         }
 
         #expect(await pipeline.isIdle, "seed=\(hex(seed)): pipeline did not settle to idle (P-09)")
         #expect(gate.totalPending == 0, "seed=\(hex(seed)): leaked pending continuations in loader")
-        #expect(await pipeline.cachedBytes <= (await pipeline.budgetForCache),
+        let finalSnap = await pipeline.budgetSnapshot
+        #expect(finalSnap.cachedBytes <= finalSnap.budgetForCache,
                 "seed=\(hex(seed)): final cachedBytes exceeds cache budget")
         #expect(gate.startedCount > 0, "seed=\(hex(seed)): simulation exercised no loads")
     }
@@ -623,21 +688,15 @@ private final class GatedLoader: Sendable {
                 // Request a RAW develop (sometimes repeating an in-flight or cached key, sometimes superseding).
                 let target = rng.int(in: 0...(photoCount - 1))
                 let key = frameKey(target)
-                let wasCached = cache.contains(key)
-                let prevStarted = gate.startedCount
+                let developTask = cache.startDevelop(key) { k in
+                    try await gate.load(k, isQuick: false)
+                }
                 let task = Task<Result<Int?, any Error>, Never> {
-                    do {
-                        return .success(try await cache.develop(key) { k in
-                            try await gate.load(k, isQuick: false)
-                        })
-                    } catch { return .failure(error) }
+                    do { return .success(try await developTask.value) }
+                    catch { return .failure(error) }
                 }
                 requests.append((target, task))
-                if !wasCached {
-                    for _ in 0..<40 where gate.startedCount == prevStarted {
-                        try? await Task.sleep(for: .microseconds(200))
-                    }
-                }
+                await Task.yield()
 
             case 4...6:
                 // Release a suspended RAW load in seeded order (succeed or fail).
@@ -694,11 +753,7 @@ private final class GatedLoader: Sendable {
         }
 
         // Drain all remaining loads and verify every request returned nil, its exact frame, or its own error.
-        for _ in 0..<200 {
-            gate.releaseAll(defaultCost: 80)
-            if !cache.isDeveloping && gate.totalPending == 0 { break }
-            try? await Task.sleep(for: .milliseconds(2))
-        }
+        gate.finishAndReleaseAll(defaultCost: 80)
 
         for (target, task) in requests {
             switch await task.value {
@@ -710,6 +765,12 @@ private final class GatedLoader: Sendable {
                 #expect(error as? SimulatedLoadError == SimulatedLoadError(keyID: target),
                         "seed=\(hex(seed)): unexpected error \(error) for develop(\(target))")
             }
+        }
+
+        let drainDeadline = ContinuousClock.now + .seconds(5)
+        while cache.isDeveloping || gate.totalPending > 0, ContinuousClock.now < drainDeadline {
+            gate.finishAndReleaseAll(defaultCost: 80)
+            try? await Task.sleep(for: .milliseconds(5))
         }
 
         #expect(!cache.isDeveloping, "seed=\(hex(seed)): cache still developing after drain")
@@ -730,12 +791,10 @@ private final class GatedLoader: Sendable {
         let task = Task<Int?, Never> {
             try? await cache.develop(neighbor) { k in try await gate.load(k, isQuick: false) }
         }
-        for _ in 0..<50 where gate.pending().isEmpty {
-            try? await Task.sleep(for: .microseconds(200))
-        }
+        await gate.waitUntilPending(minCount: 1)
         // Memory pressure arrives while neighbor is developing; only `shown` may stay.
         cache.trim(keeping: shown)
-        gate.releaseAll(defaultCost: 100)
+        gate.finishAndReleaseAll(defaultCost: 100)
         let result = await task.value
 
         #expect(result == nil)

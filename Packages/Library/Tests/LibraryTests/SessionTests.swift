@@ -212,11 +212,20 @@ import Testing
         for i in 0..<120 { try folder.add(String(format: "p%03d.ARW", i)) }
         let model = FolderModel()
         model.open(folder.url, restoring: SessionState(identity: FolderIdentity(folder.url)))
-        while model.content != .photos { await Task.yield() }
-        try #require(model.content == .photos)
-        try #require(model.isReadingCaptureTimes || model.isReadingSidecars)
-        #expect(model.sessionState(mode: "grid") == nil)
-        _ = await waitUntil { !model.isReadingSidecars && !model.isReadingCaptureTimes && model.sessionState(mode: "grid") != nil }
+        let source = try #require(model.sources.first)
+        var sawPendingRestore = false
+        var savedWhilePending: SessionState?
+        var token: UUID?
+        token = source.addObserver { change in
+            if case .listChanged = change, !sawPendingRestore, model.content == .photos {
+                sawPendingRestore = model.isReadingCaptureTimes || model.isReadingSidecars
+                savedWhilePending = model.sessionState(mode: "grid")
+                if let token { source.removeObserver(token) }
+            }
+        }
+        #expect(await waitUntil { sawPendingRestore && !model.isReadingSidecars && !model.isReadingCaptureTimes && model.sessionState(mode: "grid") != nil })
+        #expect(sawPendingRestore)
+        #expect(savedWhilePending == nil)
         #expect(model.sessionState(mode: "grid") != nil)
     }
 

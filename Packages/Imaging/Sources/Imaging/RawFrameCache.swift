@@ -19,7 +19,7 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
     private struct Inflight {
         let key: FrameKey
         let id: UInt64
-        let task: Task<LoadedFrame<Frame>, any Error>
+        let task: Task<Frame?, any Error>
     }
 
     private struct State {
@@ -32,6 +32,7 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
         /// Develops whose task has not ended: a cancelled one keeps its working memory until it returns (P-04).
         var running = 0
         var lastCost = 0
+        var reportSequence: UInt64 = 0
     }
 
     private let state: Mutex<State>
@@ -84,38 +85,47 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
     /// Develops `key` (or returns it from the cache). Nil when this request was cancelled before it finished.
     public func develop(_ key: FrameKey, load: @escaping Loader) async throws -> Frame? {
         if let hit = cached(key) { return hit }
-        let (task, id) = locked { s -> (Task<LoadedFrame<Frame>, any Error>, UInt64) in
+        return try await startDevelop(key, load: load).value
+    }
+
+    /// Registers and starts (or coalesces onto) an in-flight develop synchronously before returning its task.
+    func startDevelop(_ key: FrameKey, load: @escaping Loader) -> Task<Frame?, any Error> {
+        if let hit = cached(key) { return Task { hit } }
+        return locked { s -> Task<Frame?, any Error> in
             if let running = s.inflight {
-                if running.key == key { return (running.task, running.id) }
+                if running.key == key { return running.task }
                 running.task.cancel()
             }
             s.nextID += 1
+            let id = s.nextID
             s.running += 1
-            let task = Task(priority: .userInitiated) { [self] in
-                defer { locked { $0.running -= 1 } }
-                return try await load(key)
+            let task = Task<Frame?, any Error>(priority: .userInitiated) { [self] in
+                do {
+                    let loaded = try await load(key)
+                    let kept = locked { s -> Bool in
+                        s.running -= 1
+                        // Only the request still registered, and not cancelled, may fill the cache.
+                        guard s.inflight?.id == id else { return false }
+                        s.inflight = nil
+                        s.clock += 1
+                        s.lastCost = loaded.cost
+                        s.entries[key] = Entry(frame: loaded.frame, cost: loaded.cost, tick: s.clock)
+                        evict(&s)
+                        return true
+                    }
+                    if !kept { Perf.end(Perf.begin(.rawWasted)) }
+                    return kept ? loaded.frame : nil
+                } catch {
+                    locked { s in
+                        s.running -= 1
+                        if s.inflight?.id == id { s.inflight = nil }
+                    }
+                    if error is CancellationError { return nil }
+                    throw error
+                }
             }
-            s.inflight = Inflight(key: key, id: s.nextID, task: task)
-            return (task, s.nextID)
-        }
-        do {
-            let loaded = try await task.value
-            let kept = locked { s -> Bool in
-                // Only the request still registered, and not cancelled, may fill the cache.
-                guard s.inflight?.id == id else { return false }
-                s.inflight = nil
-                s.clock += 1
-                s.lastCost = loaded.cost
-                s.entries[key] = Entry(frame: loaded.frame, cost: loaded.cost, tick: s.clock)
-                evict(&s)
-                return true
-            }
-            if !kept { Perf.end(Perf.begin(.rawWasted)) }
-            return kept ? loaded.frame : nil
-        } catch {
-            state.withLock { if $0.inflight?.id == id { $0.inflight = nil } }
-            if error is CancellationError { return nil }
-            throw error
+            s.inflight = Inflight(key: key, id: id, task: task)
+            return task
         }
     }
 
@@ -161,12 +171,13 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
     /// the lock is released: the budget may call `shrinkToShare` back.
     @discardableResult
     private func locked<R>(_ body: (inout State) -> R) -> R {
-        let (result, used) = state.withLock { s -> (R, Int) in
+        let (result, used, sequence) = state.withLock { s -> (R, Int, UInt64) in
             let result = body(&s)
             let held = s.entries.values.reduce(0) { $0 + $1.cost }
-            return (result, held + transient(s))
+            s.reportSequence += 1
+            return (result, held + transient(s), s.reportSequence)
         }
-        budget?.setUsed(.raw, used)
+        budget?.setUsed(.raw, used, sequence: sequence)
         return result
     }
 

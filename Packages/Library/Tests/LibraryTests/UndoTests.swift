@@ -61,7 +61,7 @@ import Testing
         #expect(model.photos[0].sidecar.file == nil)
         #expect(model.photos[0].decision == .none)
         model.redo(); model.redo(); model.flushSidecarWrites()
-        try? await Task.sleep(for: .milliseconds(100))
+        for _ in 0..<200 where model.photos[0].sidecar.file == nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(try props("a.xmp", in: folder) == XMPProperties(rating: 4, label: "Red"))
         #expect(model.photos[0].sidecar.file?.lastPathComponent == "a.xmp")
     }

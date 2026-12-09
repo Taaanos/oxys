@@ -107,7 +107,7 @@ public final class FolderSource {
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var writerStorage: SidecarWriteQueue?
     @ObservationIgnored private var positionCache: [URL: Int] = [:]
-    @ObservationIgnored private var observers: [UUID: @MainActor (Change) -> Void] = [:]
+    @ObservationIgnored private var observers: [(id: UUID, handler: @MainActor (Change) -> Void)] = []
 
     private var writer: SidecarWriteQueue {
         if let writerStorage { return writerStorage }
@@ -139,17 +139,17 @@ public final class FolderSource {
 
     public func addObserver(_ handler: @escaping @MainActor (Change) -> Void) -> UUID {
         let id = UUID()
-        observers[id] = handler
+        observers.append((id: id, handler: handler))
         return id
     }
 
     public func removeObserver(_ id: UUID) {
-        observers.removeValue(forKey: id)
+        observers.removeAll { $0.id == id }
     }
 
     private func notify(_ change: Change) {
-        for handler in observers.values {
-            handler(change)
+        for entry in observers {
+            entry.handler(change)
         }
     }
 

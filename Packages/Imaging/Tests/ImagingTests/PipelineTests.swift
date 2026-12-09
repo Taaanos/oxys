@@ -67,6 +67,14 @@ private actor Recorder {
 
 private func number(_ key: FrameKey) -> Int { Int(key.url.deletingPathExtension().lastPathComponent)! }
 
+private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () async -> Bool) async -> Bool {
+    let clock = ContinuousClock(), end = clock.now + timeout
+    while !(await condition()), clock.now < end {
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return await condition()
+}
+
 @Test func pipelineServesRepeatsFromCacheAndPrefetchesNeighbors() async throws {
     let recorder = Recorder()
     let pipeline = FramePipeline<Int>(budget: 1_000) { key in
@@ -76,7 +84,7 @@ private func number(_ key: FrameKey) -> Int { Int(key.url.deletingPathExtension(
     let first = try await pipeline.frame(for: key(5), prefetch: [key(6), key(7)])
     #expect(first == 5)
     // Prefetch runs in the background; wait for it.
-    for _ in 0..<200 where !(await pipeline.isCached(key(7))) { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await waitUntil { await pipeline.isIdle })
     #expect(await pipeline.isCached(key(6)))
     #expect(await pipeline.isCached(key(7)))
     let again = try await pipeline.frame(for: key(6), prefetch: [])
@@ -87,18 +95,22 @@ private func number(_ key: FrameKey) -> Int { Int(key.url.deletingPathExtension(
 
 @Test func newerRequestCancelsStaleOnesBeforeTheyDecode() async throws {
     let recorder = Recorder()
+    let started = AsyncStream<Void>.makeStream()
     let pipeline = FramePipeline<Int>(budget: 10_000) { key in
         let n = number(key)
         await recorder.started(n)
+        if n == 1 { started.continuation.yield() }
         do {
-            try await Task.sleep(for: .milliseconds(n == 99 ? 5 : 400))   // a slow read
+            if n == 1 {
+                try await Task.sleep(for: .seconds(5))   // waits until cancelled
+            }
             try Task.checkCancellation()
         } catch { await recorder.cancelled(n); throw error }
         await recorder.loaded(n)
         return LoadedFrame(frame: n, cost: 10)
     }
     let stale = Task { try await pipeline.frame(for: key(1), prefetch: []) }
-    try await Task.sleep(for: .milliseconds(50))
+    for await _ in started.stream { break }
     let newest = try await pipeline.frame(for: key(99), prefetch: [])
     #expect(newest == 99)
     #expect(try await stale.value == nil)        // superseded, so it reports nothing to show
@@ -148,31 +160,39 @@ private func number(_ key: FrameKey) -> Int { Int(key.url.deletingPathExtension(
     let plain = FramePipeline<Int>(budget: 1_000) { key in LoadedFrame(frame: number(key), cost: 10) }
     #expect(await plain.quickFrame(for: key(1)) == nil)
 
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
     let pipeline = FramePipeline<Int>(budget: 1_000, quick: { key in -number(key) }) { key in
-        try await Task.sleep(for: .milliseconds(300))
+        if number(key) == 2 {
+            started.continuation.yield()
+            for await _ in release.stream { break }
+        }
         return LoadedFrame(frame: number(key), cost: 10)
     }
     _ = try await pipeline.frame(for: key(1), prefetch: [])
     #expect(await pipeline.quickFrame(for: key(1)) == nil)          // cached
     let loading = Task { try await pipeline.frame(for: key(2), prefetch: []) }
-    try await Task.sleep(for: .milliseconds(50))
+    for await _ in started.stream { break }
     #expect(await pipeline.quickFrame(for: key(2)) == nil)          // already running: waiting is cheaper
+    release.continuation.finish()
     _ = try await loading.value
 }
 
 @Test func aQuickFrameStopsTheLoadsOfPhotosTheUserHasLeft() async throws {
     let recorder = Recorder()
+    let started = AsyncStream<Void>.makeStream()
     let pipeline = FramePipeline<Int>(budget: 10_000, quick: { key in -number(key) }) { key in
         let n = number(key)
+        if n == 1 { started.continuation.yield() }
         do {
-            try await Task.sleep(for: .milliseconds(400))
+            try await Task.sleep(for: .seconds(5))
             try Task.checkCancellation()
         } catch { await recorder.cancelled(n); throw error }
         await recorder.loaded(n)
         return LoadedFrame(frame: n, cost: 10)
     }
     let behind = Task { try await pipeline.frame(for: key(1), prefetch: [key(2)]) }
-    try await Task.sleep(for: .milliseconds(50))
+    for await _ in started.stream { break }
     #expect(await pipeline.quickFrame(for: key(50)) == -50)
     #expect(try await behind.value == nil)
     #expect(await recorder.cancelled.contains(1))
@@ -373,7 +393,7 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
         return LoadedFrame(frame: n, cost: 20)
     }
     for n in 0..<5 { _ = try await pipeline.frame(for: key(n), prefetch: []) }
-    for _ in 0..<100 where !(await pipeline.isIdle) { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await waitUntil { await pipeline.isIdle })
     #expect(await pipeline.cachedBytes == 80)
 
     let inflight = Task { try await pipeline.frame(for: key(10), prefetch: [key(11), key(12)]) }
@@ -382,50 +402,61 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
         runningStarted += 1
         if runningStarted == 3 { break }
     }
-    for _ in 0..<100 where await pipeline.running < 3 { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await waitUntil { await pipeline.running == 3 })
     #expect(await pipeline.running == 3)
     #expect(await pipeline.budgetForCache == 25)
     #expect(await pipeline.cachedBytes <= 25)
 
     release.continuation.finish()
     #expect(try await inflight.value == 10)
-    for _ in 0..<100 where !(await pipeline.isIdle) { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await waitUntil { await pipeline.isIdle })
     #expect(await pipeline.budgetForCache == 100)
     #expect(await pipeline.cachedBytes <= 100)
 }
 
 @Test func aCancelledLoadKeepsItsReservationUntilItEnds() async throws {
-    // The load below ignores its cancellation for 200 ms, as a decode or an upload does. The pipeline must keep
+    // The load below ignores its cancellation until released, as a decode or an upload does. The pipeline must keep
     // counting its working memory until it returns, not until it was cancelled.
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
     let pipeline = FramePipeline<Int>(budget: 1_000, transientFactor: 2) { key in
-        // A detached task does not see the load's cancellation, so this wait runs its full length.
-        if number(key) == 1 { await Task.detached { try? await Task.sleep(for: .milliseconds(200)) }.value }
-        else { try await Task.sleep(for: .milliseconds(5)) }
+        // A detached task does not see the load's cancellation, so this wait stays blocked until released.
+        if number(key) == 1 {
+            started.continuation.yield()
+            await Task.detached { for await _ in release.stream { break } }.value
+        }
         return LoadedFrame(frame: number(key), cost: 100)
     }
     _ = try await pipeline.frame(for: key(0), prefetch: [])   // the pipeline now knows a frame costs 100
     let slow = Task { try await pipeline.frame(for: key(1), prefetch: []) }
-    try await Task.sleep(for: .milliseconds(50))
+    for await _ in started.stream { break }
     _ = try await pipeline.frame(for: key(2), prefetch: [])   // cancels key 1; its task still runs
     #expect(await pipeline.running >= 1)
     #expect(await pipeline.budgetForCache <= 1_000 - 200)     // at least one load is reserved
+    release.continuation.finish()
     _ = try await slow.value
-    for _ in 0..<100 where await pipeline.running > 0 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await waitUntil { await pipeline.running == 0 })
     #expect(await pipeline.running == 0)
     #expect(await pipeline.budgetForCache == 1_000)
 }
 
 @Test func pipelineReportsIdleOnlyWhenNoLoadIsRunning() async throws {
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
     let pipeline = FramePipeline<Int>(budget: 1_000) { key in
-        try await Task.sleep(for: .milliseconds(100))
+        if number(key) == 1 {
+            started.continuation.yield()
+            for await _ in release.stream { break }
+        }
         return LoadedFrame(frame: number(key), cost: 10)
     }
     #expect(await pipeline.isIdle)
     let load = Task { try await pipeline.frame(for: key(1), prefetch: [key(2)]) }
-    try await Task.sleep(for: .milliseconds(30))
+    for await _ in started.stream { break }
     #expect(!(await pipeline.isIdle))
+    release.continuation.finish()
     _ = try await load.value
-    for _ in 0..<200 where !(await pipeline.isIdle) { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await waitUntil { await pipeline.isIdle })
     #expect(await pipeline.isIdle)
     #expect(await pipeline.isCached(key(2)))
 }
@@ -476,8 +507,10 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
     let pipeline = FramePipeline<Int>(budget: 10_000) { key in LoadedFrame(frame: number(key), cost: 100) }
     let window = (1...6).map { key($0) }
     _ = try await pipeline.frame(for: key(0), prefetch: window)
-    for _ in 0..<200 where await pipeline.cachedBytes < 700 { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(await pipeline.cachedBytes == 700)
+    #expect(await waitUntil {
+        guard await pipeline.isIdle else { return false }
+        return await pipeline.cachedBytes == 700
+    })
     await pipeline.setPressure(.warning)
     #expect(await pipeline.cachedBytes == 300)
     let kept = [await pipeline.isCached(key(0)), await pipeline.isCached(key(1)), await pipeline.isCached(key(2))]
@@ -487,24 +520,29 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
     #expect(await pipeline.isCached(key(0)))
     // Under critical pressure a new request loads its target and nothing else.
     _ = try await pipeline.frame(for: key(3), prefetch: [key(4), key(5)])
-    try await Task.sleep(for: .milliseconds(100))
+    #expect(await waitUntil { await pipeline.isIdle })
     #expect(!(await pipeline.isCached(key(4))))
 }
 
 @Test func aHeldKeyLoadsTheTargetOnlyAndThePrefetchStartsWhenTheKeyIsUp() async throws {
     let recorder = Recorder()
-    let pipeline = FramePipeline<Int>(budget: 10_000, prefetchHold: .milliseconds(80)) { key in
+    let pipeline = FramePipeline<Int>(budget: 10_000, prefetchHold: .milliseconds(300)) { key in
         await recorder.loaded(number(key))
         return LoadedFrame(frame: number(key), cost: 10)
     }
-    // A key held down: a new target every 20 ms, each with a window.
+    // A key held down: a new target every 10 ms, each with a window.
     for n in 0..<5 {
         _ = try await pipeline.frame(for: key(n), prefetch: [key(n + 1), key(n + 2)])
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(10))
     }
     #expect(await recorder.loaded == [0, 1, 2, 3, 4])
     // The key goes up: the window of the last target loads.
-    try await Task.sleep(for: .milliseconds(300))
+    #expect(await waitUntil {
+        guard await pipeline.isIdle else { return false }
+        let c5 = await pipeline.isCached(key(5))
+        let c6 = await pipeline.isCached(key(6))
+        return c5 && c6
+    })
     let window = [await pipeline.isCached(key(5)), await pipeline.isCached(key(6))]
     #expect(window == [true, true])
 }
@@ -516,7 +554,7 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
     for n in 0..<9 { _ = try await raws.develop(key(100 + n)) { LoadedFrame(frame: number($0), cost: 100) } }
     // The RAWs hold 900 of 1,000; the frames come in and take 200 (within their 250 floor). The RAWs give back to 800.
     for n in 0..<10 { _ = try await pipeline.frame(for: key(n), prefetch: []) }
-    for _ in 0..<100 where memory.used > 1_000 { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(await waitUntil { memory.used <= 1_000 })
     #expect(memory.used <= 1_000)
     #expect(raws.count == 8)
     #expect(raws.totalCost == 800)
@@ -531,4 +569,56 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
     _ = try await raws.develop(key(2)) { LoadedFrame(frame: number($0), cost: 500) }
     #expect(raws.count == 1)
     #expect(memory.used == 560)
+}
+
+@Test func staleSequencedMemoryUsageReportIsIgnored() {
+    let memory = MemoryBudget(total: 1_000)
+    memory.setUsed(.raw, 900, sequence: 2)
+    memory.setUsed(.raw, 800, sequence: 1)
+    #expect(memory.used == 900)
+    memory.setUsed(.raw, 700, sequence: 3)
+    #expect(memory.used == 700)
+}
+
+@Test func frameCompletionUpdatesCacheAndIdleBeforeReturning() async throws {
+    let pipeline = FramePipeline<Int>(budget: 1_000) { key in
+        LoadedFrame(frame: number(key), cost: 50)
+    }
+    let result = try await pipeline.frame(for: key(7), prefetch: [])
+    #expect(result == 7)
+    #expect(await pipeline.isCached(key(7)))
+    #expect(await pipeline.isIdle)
+    #expect(await pipeline.running == 0)
+}
+
+@Test func failedLoadReleasesTransientMemoryReservation() async throws {
+    struct Boom: Error {}
+    let pipeline = FramePipeline<Int>(budget: 1_000, transientFactor: 2) { key in
+        if number(key) == 1 { throw Boom() }
+        return LoadedFrame(frame: number(key), cost: 100)
+    }
+    _ = try await pipeline.frame(for: key(0), prefetch: [])
+    await #expect(throws: Boom.self) {
+        _ = try await pipeline.frame(for: key(1), prefetch: [])
+    }
+    #expect(await pipeline.running == 0)
+    #expect(await pipeline.budgetForCache == 1_000)
+}
+
+@Test func pipelineStaysBusyUntilPrefetchCompletes() async throws {
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    let pipeline = FramePipeline<Int>(budget: 1_000) { key in
+        if number(key) == 2 {
+            started.continuation.yield()
+            for await _ in release.stream { break }
+        }
+        return LoadedFrame(frame: number(key), cost: 10)
+    }
+    #expect(try await pipeline.frame(for: key(1), prefetch: [key(2)]) == 1)
+    for await _ in started.stream { break }
+    #expect(!(await pipeline.isIdle))
+    release.continuation.finish()
+    #expect(await waitUntil { await pipeline.isIdle })
+    #expect(await pipeline.isCached(key(2)))
 }

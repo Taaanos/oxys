@@ -151,3 +151,29 @@ func aDNGNamedTiffIsDevelopedThroughAContainerHint() throws {
     cache.setLimits(maxCount: 0, maxBytes: .max)
     #expect(cache.maxCount == 1 && cache.count == 1)
 }
+
+@Test func concurrentDevelopsForSameKeyBothReceiveTheFrame() async throws {
+    let cache = RawFrameCache<Int>()
+    let started = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    let calls = Mutex(0)
+
+    @Sendable func run() async throws -> Int? {
+        try await cache.develop(key(1)) { _ in
+            calls.withLock { $0 += 1 }
+            started.continuation.yield()
+            for await _ in release.stream { break }
+            return loaded(1)
+        }
+    }
+
+    let first = Task { try await run() }
+    for await _ in started.stream { break }
+    let second = Task { try await run() }
+    release.continuation.finish()
+
+    #expect(try await first.value == 1)
+    #expect(try await second.value == 1)
+    #expect(calls.withLock { $0 } == 1)
+    #expect(cache.contains(key(1)))
+}

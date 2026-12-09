@@ -92,9 +92,11 @@ import Testing
         // Load k1 and prefetch k2.
         let f1 = try await pipeline.frame(for: k1, prefetch: [k2])
         #expect(f1 == 64 * 48)
-        for _ in 0..<100 where !(await pipeline.isIdle) {
-            try await Task.sleep(for: .milliseconds(5))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !(await pipeline.isIdle), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
         }
+        #expect(await pipeline.isIdle)
         #expect(await pipeline.isCached(k1))
         #expect(await pipeline.isCached(k2))
 

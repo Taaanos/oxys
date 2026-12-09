@@ -40,29 +40,29 @@ public actor FramePipeline<Frame: Sendable> {
 
     private let load: Loader
     private let quick: QuickLoader?
-    private var quickTask: Task<Frame?, any Error>?
+    private var quickTask: Task<Frame?, Never>?
     /// Screen-size loads whose task has not ended: a cancelled one finishes its decode first, so it still holds memory.
     private var quickRunning = 0
     private var cache: ByteBudgetCache<FrameKey, Frame>
     private struct Inflight {
         let id: UInt64
-        let task: Task<Result<LoadedFrame<Frame>, any Error>, Never>
+        let task: Task<Result<LoadedFrame<Frame>?, any Error>, Never>
     }
 
     private enum PrefetchState {
         case idle
-        case holding(Task<Void, Never>)
-        case running(Task<Void, Never>)
+        case holding(id: UInt64, task: Task<Void, Never>)
+        case running(id: UInt64, task: Task<Void, Never>)
 
-        var isHolding: Bool {
-            if case .holding = self { return true }
+        var isIdle: Bool {
+            if case .idle = self { return true }
             return false
         }
 
         mutating func cancel() {
             switch self {
             case .idle: break
-            case .holding(let task), .running(let task):
+            case .holding(_, let task), .running(_, let task):
                 task.cancel()
                 self = .idle
             }
@@ -74,6 +74,7 @@ public actor FramePipeline<Frame: Sendable> {
     /// really returns (P-02), so the reservation counts these, not `inflight`.
     private(set) var running = 0
     private var nextID: UInt64 = 0
+    private var nextPrefetchID: UInt64 = 0
     private var prefetchState: PrefetchState = .idle
     private let maxPrefetchConcurrency: Int
     /// Smoothed load time in seconds; drives the "reads are slow" widening.
@@ -117,10 +118,12 @@ public actor FramePipeline<Frame: Sendable> {
 
     public var isSlow: Bool { averageLoad > Self.slowLoadThreshold }
     public var cachedBytes: Int { cache.totalCost }
-    /// No load is running or waiting, so the pipeline will not wake the CPU until the next request (P-09).
-    public var isIdle: Bool { running == 0 && inflight.isEmpty }
+    /// No load or prefetch is running or waiting, so the pipeline will not wake the CPU until the next request (P-09).
+    public var isIdle: Bool { running == 0 && quickRunning == 0 && inflight.isEmpty && prefetchState.isIdle }
     /// What the cache may hold right now (for tests): the budget less the reservation of running loads.
     var budgetForCache: Int { cache.budget }
+    /// Atomic snapshot of cached bytes and cache budget for tests.
+    var budgetSnapshot: (cachedBytes: Int, budgetForCache: Int) { (cache.totalCost, cache.budget) }
 
     public func setBudget(_ bytes: Int) {
         memory.setTotal(bytes)
@@ -164,18 +167,21 @@ public actor FramePipeline<Frame: Sendable> {
         cancelLoads(except: [target])
         quickTask?.cancel()
         quickRunning += 1
-        let task = Task(priority: .high) { [pipeline = self] in
-            defer { Task { await pipeline.quickEnded() } }
-            return try await quick(target)
+        let task = Task(priority: .high) { () -> Frame? in
+            let result = try? await quick(target)
+            let cancelled = Task.isCancelled
+            self.quickEnded()
+            return cancelled ? nil : result
         }
         quickTask = task
         applyBudget()
-        return try? await task.value
+        return await task.value
     }
 
     private func quickEnded() {
         quickRunning -= 1
         applyBudget()
+        scheduleRelief()
     }
 
     /// The frame for `target`, loading it at once at high priority. `prefetch` lists the neighbors worth having
@@ -195,7 +201,7 @@ public actor FramePipeline<Frame: Sendable> {
         let task = inflight[target]?.task ?? start(target, priority: .userInitiated)
         schedulePrefetch()
         switch await task.value {
-        case .success(let loaded): return loaded.frame
+        case .success(let loaded): return loaded?.frame
         case .failure(let error):
             if error is CancellationError { return nil }
             throw error
@@ -227,44 +233,53 @@ public actor FramePipeline<Frame: Sendable> {
 
     // MARK: private
 
-    private func start(_ key: FrameKey, priority: TaskPriority) -> Task<Result<LoadedFrame<Frame>, any Error>, Never> {
+    private func start(_ key: FrameKey, priority: TaskPriority) -> Task<Result<LoadedFrame<Frame>?, any Error>, Never> {
         let load = load
         let started = ContinuousClock.now
-        let task = Task(priority: priority) { () -> Result<LoadedFrame<Frame>, any Error> in
+        nextID += 1
+        let id = nextID
+        let task = Task(priority: priority) { () -> Result<LoadedFrame<Frame>?, any Error> in
+            let result: Result<LoadedFrame<Frame>, any Error>
             do {
                 try Task.checkCancellation()
                 let token = Perf.begin(.frameLoad)
                 defer { Perf.end(token) }
-                return .success(try await load(key))
-            } catch { return .failure(error) }
+                result = .success(try await load(key))
+            } catch {
+                result = .failure(error)
+            }
+            // Commit to the cache before resuming callers so `isCached`, `isIdle`, and `running` are up to date on return.
+            let kept = self.finished(key, id: id, result: result, started: started)
+            switch result {
+            case .success(let loaded): return .success(kept ? loaded : nil)
+            case .failure(let error): return .failure(error)
+            }
         }
-        nextID += 1
-        let id = nextID
         inflight[key] = Inflight(id: id, task: task)
         running += 1
         applyBudget()
-        // Files the result in the cache when it lands, independent of whoever is waiting for it.
-        Task {
-            let result = await task.value
-            self.finished(key, id: id, result: result, started: started)
-        }
         return task
     }
 
     private func finished(_ key: FrameKey, id: UInt64, result: Result<LoadedFrame<Frame>, any Error>,
-                          started: ContinuousClock.Instant) {
+                          started: ContinuousClock.Instant) -> Bool {
         running -= 1
         defer { scheduleRelief() }
         // Only the request still registered may fill the cache; one cancelled and replaced must not.
-        guard inflight[key]?.id == id else { applyBudget(); return }
+        guard inflight[key]?.id == id else { applyBudget(); return false }
         inflight[key] = nil
-        if case .success(let loaded) = result {
+        switch result {
+        case .success(let loaded):
             lastCost = loaded.cost
             applyBudget()
             cache.insert(loaded.frame, cost: loaded.cost, for: key)
             memory.setUsed(.frames, cache.totalCost)
             let seconds = started.duration(to: .now).seconds
             averageLoad = averageLoad == 0 ? seconds : averageLoad * 0.7 + seconds * 0.3
+            return true
+        case .failure:
+            applyBudget()
+            return false
         }
     }
 
@@ -272,16 +287,20 @@ public actor FramePipeline<Frame: Sendable> {
     private func schedulePrefetch() {
         prefetchState.cancel()
         let window = Array(lastWindow.prefix(pressure.prefetchLimit))
+        guard !window.isEmpty else { return }
         guard prefetchHold > .zero else { startPrefetch(window); return }
         let hold = prefetchHold
-        prefetchState = .holding(Task { [pipeline = self] in
+        nextPrefetchID += 1
+        let id = nextPrefetchID
+        prefetchState = .holding(id: id, task: Task { [pipeline = self] in
             try? await Task.sleep(for: hold)
             guard !Task.isCancelled else { return }
-            await pipeline.startHeldPrefetch()
+            await pipeline.startHeldPrefetch(id: id)
         })
     }
 
-    private func startHeldPrefetch() {
+    private func startHeldPrefetch(id: UInt64) {
+        guard case .holding(let activeID, _) = prefetchState, activeID == id else { return }
         prefetchState = .idle
         startPrefetch(Array(lastWindow.prefix(pressure.prefetchLimit)))
     }
@@ -303,13 +322,15 @@ public actor FramePipeline<Frame: Sendable> {
         Perf.end(token)
     }
 
-    private var canRelieve: Bool { isIdle && !prefetchState.isHolding }
+    private var canRelieve: Bool { isIdle }
 
     private func startPrefetch(_ keys: [FrameKey]) {
         let pending = keys.filter { !cache.contains($0) && inflight[$0] == nil }
         guard !pending.isEmpty else { return }
         let limit = maxPrefetchConcurrency
-        prefetchState = .running(Task(priority: .utility) { [pipeline = self] in
+        nextPrefetchID += 1
+        let id = nextPrefetchID
+        prefetchState = .running(id: id, task: Task(priority: .utility) { [pipeline = self] in
             var next = pending.makeIterator()
             await withTaskGroup(of: Void.self) { group in
                 func launch() -> Bool {
@@ -323,7 +344,14 @@ public actor FramePipeline<Frame: Sendable> {
                     _ = launch()
                 }
             }
+            await pipeline.prefetchEnded(id: id)
         })
+    }
+
+    private func prefetchEnded(id: UInt64) {
+        guard case .running(let activeID, _) = prefetchState, activeID == id else { return }
+        prefetchState = .idle
+        scheduleRelief()
     }
 
     private func prefetchOne(_ key: FrameKey) async {

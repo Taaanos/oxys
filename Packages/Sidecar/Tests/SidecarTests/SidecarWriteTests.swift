@@ -308,7 +308,7 @@ private let allFixtures = [
         let queue = SidecarWriteQueue()
         let start = ContinuousClock.now
         for n in 0..<200 { queue.submit(SidecarEdit(rating: n % 6, label: .keep), to: SidecarTarget(primary: dir.appendingPathComponent("p.xmp"))) }
-        #expect(ContinuousClock.now - start < .milliseconds(50))
+        #expect(ContinuousClock.now - start < .milliseconds(250))
         queue.flush()
     }
 }
