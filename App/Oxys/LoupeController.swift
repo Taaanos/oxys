@@ -676,11 +676,35 @@ final class LoupeController {
     }
     @ObservationIgnored private var earlyQuick: (key: FrameKey, task: Task<LoupeFrame?, Never>)?
 
+    /// Clears the frame on screen when no photo is selected (for example when a filter matches nothing).
+    private func clearPresented() {
+        lastRequest = nil
+        lastIndex = nil
+        rawNeighbors = []
+        restoreTask?.cancel()
+        restoreTask = nil
+        earlyQuick?.task.cancel()
+        earlyQuick = nil
+        stopDeveloping()
+        video.clear()
+        livePhoto.clear()
+        presented = .empty
+        zoomInfo = nil
+        clippingStats = nil
+        setExif(nil, loaded: false, redrawMarks: false)
+        canvas?.show(nil)
+        if let token = takeToken() { Perf.end(token) }
+    }
+
     /// Shows `photo`'s preview. A newer call cancels an older one (and the pipeline cancels the old request's
     /// read and decode); the previous frame stays up until something for `photo` is ready, and `shown`
     /// changes with it. While the full preview loads, its disk thumbnail stands in if there is one.
     func load(_ photo: Photo?, in folder: FolderModel) async {
-        guard let photo, isActive else { return }
+        guard isActive else { return }
+        guard let photo else {
+            clearPresented()
+            return
+        }
         lastRequest = (photo, folder)
         guard isDecodingAllowed, let canvas else { return }
         if inflightDevelop?.url != photo.url { stopDeveloping() }

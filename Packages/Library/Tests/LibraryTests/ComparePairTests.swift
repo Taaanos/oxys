@@ -174,4 +174,27 @@ import Testing
         let p = pair(2, 4, active: .candidate)
         #expect(p.reconciled(in: urls) == p)
     }
+
+    @Test func reconcileOutcomeKeepsPairWhenTwoOrMoreStillsRemain() {
+        let p = pair(1, 3)
+        let shown = urls.filter { $0 != urls[1] }
+        let expected = p.reconciled(in: shown)!
+        #expect(p.reconcileOutcome(in: shown, visibleURLs: shown) == .keep(expected))
+    }
+
+    @Test func reconcileOutcomeExitsToLoupeWithRemainingStill() {
+        let p = pair(0, 1)
+        #expect(p.reconcileOutcome(in: [urls[4]], visibleURLs: [urls[4]]) == .exitToLoupe(photo: urls[4]))
+    }
+
+    @Test func reconcileOutcomeExitsToLoupeWithFirstVisibleVideoWhenNoStillsRemain() {
+        let p = pair(0, 1)
+        let video = URL(fileURLWithPath: "/p/clip.MOV")
+        #expect(p.reconcileOutcome(in: [], visibleURLs: [video]) == .exitToLoupe(photo: video))
+    }
+
+    @Test func reconcileOutcomeExitsToLoupeWithNilWhenNothingMatches() {
+        let p = pair(0, 1)
+        #expect(p.reconcileOutcome(in: [], visibleURLs: []) == .exitToLoupe(photo: nil))
+    }
 }

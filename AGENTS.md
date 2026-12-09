@@ -46,6 +46,7 @@
 - Use native macOS controls, window patterns, and menu conventions. Do not use iOS patterns.
 - Apply Liquid Glass restraint, ensure accessibility, and keep a neutral photo canvas.
 - Follow `ADR-016` when adding commands, menu items, or shortcuts.
+- Run a **Cognitive Walkthrough** when you design or review a user flow. Trace real key routing and state transitions across Grid, Loupe, and Compare, and check boundaries (empty filters, collapsed stacks, active selections, and `Esc` focus) against user expectations.
 
 ## Architecture Decision Records (ADRs)
 - Read `docs/decisions.md` before architectural or cross-cutting changes. Open `docs/decisions/NNN-slug.md` only when full context is needed.

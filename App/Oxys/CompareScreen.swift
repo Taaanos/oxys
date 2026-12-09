@@ -49,6 +49,7 @@ struct CompareScreen: View {
         }
         .onChange(of: model.folder.filter) { compare.listChanged() }
         .onChange(of: model.folder.photos.count) { compare.listChanged() }
+        .onChange(of: model.folder.visible.count) { compare.listChanged() }
         .onDisappear { compare.end() }
     }
 }

@@ -13,6 +13,12 @@ public struct ComparePair: Equatable, Sendable {
         public var title: String { self == .select ? "Select" : "Candidate" }
     }
 
+    /// Outcome of reconciling a Compare pair when the visible list changes.
+    public enum ReconcileOutcome: Equatable, Sendable {
+        case keep(ComparePair)
+        case exitToLoupe(photo: URL?)
+    }
+
     public private(set) var select: URL
     public private(set) var candidate: URL
     public private(set) var active: Side
@@ -61,6 +67,17 @@ public struct ComparePair: Equatable, Sendable {
         pair.selectHint = urls.firstIndex(of: pair.select) ?? pair.selectHint
         pair.candidateHint = urls.firstIndex(of: pair.candidate) ?? pair.candidateHint
         return pair
+    }
+
+    /// Reconciles the pair against still `compareURLs`, or returns the fallback target for Loupe when fewer than two stills remain.
+    public func reconcileOutcome(in compareURLs: [URL], visibleURLs: [URL]) -> ReconcileOutcome {
+        if let fixed = reconciled(in: compareURLs) {
+            return .keep(fixed)
+        }
+        if compareURLs.count == 1 {
+            return .exitToLoupe(photo: compareURLs[0])
+        }
+        return .exitToLoupe(photo: visibleURLs.first)
     }
 
     /// A click on a pane.

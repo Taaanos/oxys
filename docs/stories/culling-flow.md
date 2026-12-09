@@ -14,13 +14,13 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Handle fewer than two matching photos in Compare without leaving stale panes frozen.
 
 **Open questions**
-- `B-37/Q1`: When a filter leaves 1 matching photo in Compare, should Compare show an inline notice with "Open in Loupe" and "Clear Filter", or exit to Loupe automatically? *Proposed:* Show an inline notice with both actions; challenge during refinement.
-- `B-37/Q2`: Should Grid and Loupe use native `ContentUnavailableView` (per V-35) or a glass overlay plate? *Proposed:* Use native `ContentUnavailableView` with a Clear Filter button.
+- `B-37/Q1`: When a filter leaves 1 matching photo in Compare, should Compare show an inline notice with "Open in Loupe" and "Clear Filter", or exit to Loupe automatically? *Decided:* Exit to Loupe automatically.
+- `B-37/Q2`: Should Grid and Loupe use native `ContentUnavailableView` (per V-35) or a glass overlay plate? *Decided:* Use native `ContentUnavailableView` with a Clear Filter button.
 
 **Acceptance criteria**
-- [ ] Filtering to zero photos clears the active photo in Loupe.
-- [ ] Grid and Loupe show a clear message and a Clear Filter action when zero photos match.
-- [ ] Compare handles zero or one matching photo without stale panes or silent cull failures.
+- [x] Filtering to zero photos clears the active photo in Loupe.
+- [x] Grid and Loupe show a clear message and a Clear Filter action when zero photos match.
+- [x] Compare handles zero or one matching photo without stale panes or silent cull failures.
 
 ---
 

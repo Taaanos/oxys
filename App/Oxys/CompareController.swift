@@ -297,6 +297,7 @@ final class CompareController {
     }
 
     private(set) var pair: ComparePair?
+    @ObservationIgnored var onExitToLoupe: (() -> Void)?
     @ObservationIgnored private(set) var isDecodingAllowed = true
     let select = ComparePane(side: .select)
     let candidate = ComparePane(side: .candidate)
@@ -481,8 +482,7 @@ final class CompareController {
         var next = current
         let updatedURLs = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
         if advance, let destination { next.show(destination, in: updatedURLs); direction = .forward }
-        commit(next.reconciled(in: updatedURLs) ?? next, token: nil)
-        if advance { announceActive() }
+        reconcile(next, announceActive: advance)
     }
 
     /// ⌘Z and ⇧⌘Z. The restored photo is shown, as in Loupe: on its own side if it is on one, else on the active side.
@@ -500,7 +500,7 @@ final class CompareController {
         guard let url, var next = pair, let photo = folder.photos.first(where: { $0.url == url }) else { return }
         let urls = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
         if url == next.url(of: next.active.other) { next.switchSide() } else { next.show(url, in: urls) }
-        commit(next, token: nil)
+        reconcile(next, announceActive: false)
         confirm(side: next.active,
                 phrase: "\(verb). \(photo.name), \(photo.decision.summary)", token: Perf.begin(.cullFeedback))
     }
@@ -508,12 +508,24 @@ final class CompareController {
     /// The filter, the sort or the folder changed under the panes.
     func listChanged() {
         guard let current = pair else { return }
-        guard let fixed = current.reconciled(in: MediaActionPolicy.compareCandidateURLs(in: folder.visible)) else {
-            // Fewer than two photos are left: Compare has nothing to compare.
-            announce("Fewer than two photos are shown")
-            return
+        reconcile(current, announceActive: false, onlyIfChanged: true)
+    }
+
+    private func reconcile(_ candidatePair: ComparePair, announceActive shouldAnnounce: Bool, onlyIfChanged: Bool = false) {
+        let compareURLs = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
+        let visibleURLs = folder.visible.map(\.url)
+        switch candidatePair.reconcileOutcome(in: compareURLs, visibleURLs: visibleURLs) {
+        case .keep(let fixed):
+            if !onlyIfChanged || fixed != pair {
+                commit(fixed, token: nil)
+            }
+            if shouldAnnounce { announceActive() }
+        case .exitToLoupe(let photo):
+            end()
+            if let photo { folder.setCurrent(photo) }
+            announce(photo != nil ? "Switched to Loupe. Fewer than two photos to compare" : "Switched to Loupe. No matching photos")
+            onExitToLoupe?()
         }
-        if fixed != current { commit(fixed, token: nil) }
     }
 
     // MARK: zoom, pan and link (V-09)

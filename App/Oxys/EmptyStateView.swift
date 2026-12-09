@@ -1,4 +1,5 @@
 import AppKit
+import Canvas
 import SwiftUI
 
 /// The empty, loading, and error states shown when no photos are on screen.
@@ -114,6 +115,33 @@ struct EmptyStateView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Shown over Grid or Loupe when an active filter matches no photos.
+struct EmptyFilterView: View {
+    let summary: String
+    let clearFilter: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color(white: LoupeView.canvasGray)
+                .ignoresSafeArea()
+            VStack(spacing: 16) {
+                ContentUnavailableView {
+                    Label("No Matching Photos", systemImage: "line.3.horizontal.decrease.circle")
+                } description: {
+                    Text("No photos match the current filter (\(summary)).")
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Button("Clear Filter", action: clearFilter)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            }
+            .padding(24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, .dark)
     }
 }
 

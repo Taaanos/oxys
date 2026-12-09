@@ -48,6 +48,12 @@ struct FolderView: View {
                             .accessibilityHidden(!loupeActive)
                         if mode == .compare { CompareScreen(model: model) }
                         if mode == .grid { GridScreen(controller: model.grid) }
+                        if folder.visible.isEmpty, folder.filter.isNarrowing, mode != .compare {
+                            EmptyFilterView(summary: folder.filter.summary) {
+                                model.commands.perform("filter.clear")
+                            }
+                            .simultaneousGesture(TapGesture().onEnded { model.releaseKeyboardFromFilterBar() })
+                        }
                     }
                     // With the chrome hidden the photo reclaims the titlebar strip unless the filter bar or tab bar needs it.
                     .ignoresSafeArea(.container, edges: !model.toolbarVisible && !model.filterBarVisible && !model.isTabBarVisible ? .top : [])

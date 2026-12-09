@@ -161,6 +161,7 @@ final class SessionModel: Identifiable {
         loupe.compareCanvases = { [compare] in compare.canvases }
         loupe.compareExifLoaded = { [compare] in compare.anyExifLoaded }
         loupe.onLensCorrectionChange = { [compare] in compare.lensCorrectionChanged() }
+        compare.onExitToLoupe = { [unowned self] in commands.mode = .loupe }
         grid.onOpen = { [unowned self] in commands.mode = .loupe }
         grid.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: true) }
         grid.onBeginDrag = { [unowned self] urls, event, view in beginPhotoDrag(targets: urls, event: event, in: view) }
@@ -1636,6 +1637,7 @@ final class SessionModel: Identifiable {
         commands.register("filter.clear", isAvailable: { [unowned self] in folder.filter.hasCriteria }) { [unowned self] _ in
             folder.updateFilter { $0.clearCriteria() }
             announceFilter("Filter cleared", hud: true)
+            releaseKeyboardFromFilterBar()
         }
         for n in 0...5 {
             commands.register(CommandID(rawValue: "filter.stars.\(n)"), isOn: { [unowned self] in folder.filter.stars == (n > 0 ? Set(n...5) : []) }) { [unowned self] _ in
