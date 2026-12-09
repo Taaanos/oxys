@@ -86,6 +86,7 @@ public final class LoupeView: NSView {
     private var image: PreparedImage? { displayed.prepared }
     private var pendingToken: Perf.Token?
     private var lastDrawableSize = CGSize.zero
+    private var pendingTransactionPresents = 0
     private var cachedOneToOne: CGFloat?
 
     /// Fit or a scale, and the image point (0...1) at the middle of the view while zoomed in.
@@ -606,6 +607,8 @@ public final class LoupeView: NSView {
         if let window {
             NotificationCenter.default.addObserver(self, selector: #selector(displayChanged), name: NSWindow.didChangeScreenNotification, object: window)
             NotificationCenter.default.addObserver(self, selector: #selector(displayChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        } else {
+            pendingTransactionPresents = 0
         }
         window?.makeFirstResponder(self)
         let attached = window != nil
@@ -777,9 +780,12 @@ public final class LoupeView: NSView {
         layer.colorspace = image?.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)
         // During a live resize the new frame must reach the screen in the same transaction as the layout.
         // The same goes for any resize (fullscreen, zoom): present with the layout, never a frame later.
+        // Keep transaction presentation active until in-flight transaction drawables complete, so flipping
+        // `presentsWithTransaction` back to false mid-transaction cannot wedge `CAMetalLayer`.
         let resized = layer.drawableSize != lastDrawableSize
         lastDrawableSize = layer.drawableSize
-        layer.presentsWithTransaction = inLiveResize || resized
+        let useTransaction = inLiveResize || resized || pendingTransactionPresents > 0
+        layer.presentsWithTransaction = useTransaction
 
         guard let drawable = layer.nextDrawable() else {
             OxysLog.canvas.error("render failed: nextDrawable returned nil size=\(Int(pixelSize.width), privacy: .public)x\(Int(pixelSize.height), privacy: .public)")
@@ -850,13 +856,22 @@ public final class LoupeView: NSView {
         let token = pendingToken
         pendingToken = nil
         let hadImage = image != nil
-        OxysLog.canvas.debug("render size=\(Int(pixelSize.width), privacy: .public)x\(Int(pixelSize.height), privacy: .public) hasImage=\(hadImage, privacy: .public) resized=\(resized, privacy: .public) transaction=\(layer.presentsWithTransaction, privacy: .public) deferred=\(needsDeferredAnalysis, privacy: .public)")
+        if useTransaction {
+            pendingTransactionPresents += 1
+        }
+        OxysLog.canvas.debug("render size=\(Int(pixelSize.width), privacy: .public)x\(Int(pixelSize.height), privacy: .public) hasImage=\(hadImage, privacy: .public) resized=\(resized, privacy: .public) transaction=\(useTransaction, privacy: .public) deferred=\(needsDeferredAnalysis, privacy: .public)")
         // Presented handlers run off the main thread; the token is a value and Perf.end is thread-safe.
-        drawable.addPresentedHandler { _ in
+        drawable.addPresentedHandler { [weak self] _ in
             if let token { Perf.end(token) }
             OxysLog.canvas.debug("presentedHandler completed hasImage=\(hadImage, privacy: .public)")
+            if useTransaction {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.pendingTransactionPresents > 0 else { return }
+                    self.pendingTransactionPresents -= 1
+                }
+            }
         }
-        if layer.presentsWithTransaction {
+        if useTransaction {
             buffer.commit()
             buffer.waitUntilScheduled()
             drawable.present()
