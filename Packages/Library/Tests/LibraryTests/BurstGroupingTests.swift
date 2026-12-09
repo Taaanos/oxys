@@ -553,6 +553,14 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
                 }
             }
             #expect(accounted == photos.count, "seed=\(seed) trial=\(trial) accounted=\(accounted) != count=\(photos.count)")
+            for photo in photos {
+                let matching = entries.filter { $0.contains(photo.url) }
+                #expect(matching.count == 1, "seed=\(seed) trial=\(trial) photo in \(matching.count) entries")
+                if let entry = matching.first {
+                    #expect(BurstGrouping.gridCoverURL(for: photo.url, in: entries) == entry.photo.url,
+                            "seed=\(seed) trial=\(trial) gridCoverURL mismatch")
+                }
+            }
         }
     }
 
@@ -682,5 +690,94 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
                 #expect(member.count >= 2, "seed=\(seed) trial=\(trial) singleton in custom gap stack")
             }
         }
+    }
+
+    @Test func gridCoverURLResolvesHiddenCollapsedMembersToCover() {
+        let photos = [
+            makePhoto("s0.ARW", at: 0.0),
+            makePhoto("b0_0.ARW", at: 5.0),
+            makePhoto("b0_1.ARW", at: 5.3, decision: Decision(rating: 4)),
+            makePhoto("b0_2.ARW", at: 5.6),
+            makePhoto("b1_0.ARW", at: 20.0),
+            makePhoto("b1_1.ARW", at: 20.4),
+            makePhoto("b2_0.ARW", at: 30.0),
+            makePhoto("b2_1.ARW", at: 30.2),
+        ]
+        let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+        var state = BurstExpansionState(defaultMode: .collapsed)
+        state.setExpanded(2)
+        let entries = BurstGrouping.gridEntries(from: photos, members: members, expansion: state)
+
+        // Highest-rated frame is the cover for burst 0; non-cover members resolve to it.
+        #expect(BurstGrouping.gridCoverURL(for: photos[1].url, in: entries) == photos[2].url)
+        #expect(BurstGrouping.gridCoverURL(for: photos[3].url, in: entries) == photos[2].url)
+        #expect(BurstGrouping.gridCoverURL(for: photos[2].url, in: entries) == photos[2].url)
+
+        // Default first-frame cover for unrated burst 1.
+        #expect(BurstGrouping.gridCoverURL(for: photos[5].url, in: entries) == photos[4].url)
+        #expect(BurstGrouping.gridCoverURL(for: photos[4].url, in: entries) == photos[4].url)
+
+        // Expanded burst members and singletons resolve to themselves.
+        #expect(BurstGrouping.gridCoverURL(for: photos[0].url, in: entries) == photos[0].url)
+        #expect(BurstGrouping.gridCoverURL(for: photos[6].url, in: entries) == photos[6].url)
+        #expect(BurstGrouping.gridCoverURL(for: photos[7].url, in: entries) == photos[7].url)
+
+        // Nil and absent URLs pass through unchanged.
+        #expect(BurstGrouping.gridCoverURL(for: nil, in: entries) == nil)
+        let missing = URL(fileURLWithPath: "/tmp/missing.ARW")
+        #expect(BurstGrouping.gridCoverURL(for: missing, in: entries) == missing)
+    }
+
+    @MainActor
+    @Test func normalizeForGridEntrySyncsCollapsedCoverAndDropsStaleSelection() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        _ = try writeJPEG(named: "01.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "100", in: folder)
+        _ = try writeJPEG(named: "02.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "400", in: folder)
+        _ = try writeJPEG(named: "03.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "700", in: folder)
+
+        let model = FolderModel()
+        model.stackRule = .gap(value: 1, unit: .seconds)
+        model.burstExpansion = BurstExpansionState(defaultMode: .collapsed)
+        model.open(folder.url)
+        for _ in 0..<500 where model.content != .photos || model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<500 where model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        let entries = model.gridEntries
+        #expect(entries.count == 1)
+        guard case .collapsed(_, _, let memberURLs) = entries[0].burst, memberURLs.count == 3 else {
+            Issue.record("Expected 1 collapsed burst of 3 photos")
+            return
+        }
+        let initialCover = entries[0].photo.url
+        let hiddenFrame = memberURLs.first { $0 != initialCover }!
+
+        // Simulate stepping to a hidden non-cover frame in Loupe, then returning to Grid.
+        #expect(model.setCurrent(hiddenFrame))
+        #expect(model.currentURL == hiddenFrame)
+        #expect(model.normalizeForGridEntry())
+        #expect(model.currentURL == initialCover)
+        #expect(model.cullTargets == [initialCover])
+        #expect(model.fileActionTargets(in: .grid) == [initialCover])
+        #expect(!model.normalizeForGridEntry())
+
+        // Select the old cover in Grid, then rate a different frame in Loupe so the cover changes.
+        model.clickInGrid(initialCover, mode: .replace)
+        #expect(model.selection.contains(initialCover))
+        #expect(model.setCurrent(hiddenFrame))
+        model.apply(.setRating(5))
+        let newCover = model.gridEntries[0].photo.url
+        #expect(newCover == hiddenFrame)
+
+        // Returning to Grid drops stale old-cover selection and keeps currentURL on the new cover.
+        #expect(!model.normalizeForGridEntry())
+        #expect(!model.selection.contains(initialCover))
+        #expect(model.currentURL == newCover)
+        #expect(model.cullTargets == [newCover])
+        #expect(model.fileActionTargets(in: .grid) == [newCover])
     }
 }

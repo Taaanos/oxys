@@ -1104,13 +1104,28 @@ public final class FolderModel {
         return mode
     }
 
+    /// Synchronizes `currentURL` and Grid `selection` with visible Grid cells (B-40).
+    /// Normalizes `currentURL` to the stack cover when it points to a hidden frame inside a collapsed stack.
+    @discardableResult
+    public func normalizeForGridEntry() -> Bool {
+        let entries = gridEntries
+        let shownPhotos = entries.map(\.photo)
+        selection.retain(shownPhotos)
+        guard let resolved = BurstGrouping.gridCoverURL(for: currentURL, in: entries),
+              resolved != currentURL else {
+            return false
+        }
+        currentURL = resolved
+        return true
+    }
+
     private func normalizeSelectionForCollapsedBursts() {
         let entries = gridEntries
         let shownPhotos = entries.map(\.photo)
         selection.retain(shownPhotos)
         loupeSelection.retain(visible)
-        if let currentURL, let entry = entries.first(where: { $0.contains(currentURL) }), entry.photo.url != currentURL {
-            self.currentURL = entry.photo.url
+        if let resolved = BurstGrouping.gridCoverURL(for: currentURL, in: entries), resolved != currentURL {
+            self.currentURL = resolved
         }
     }
 

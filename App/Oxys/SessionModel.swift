@@ -199,7 +199,10 @@ final class SessionModel: Identifiable {
                     self.folder.reload()
                 }
                 let rule = BurstSettings.configuredRule
-                if self.folder.stackRule != rule { self.folder.stackRule = rule }
+                if self.folder.stackRule != rule {
+                    self.folder.stackRule = rule
+                    if self.commands.mode == .grid { self.folder.normalizeForGridEntry() }
+                }
                 let livePhotoMode = LivePhotoSettings.defaultExpansionMode
                 if self.folder.livePhotoExpansion.defaultMode != livePhotoMode {
                     self.folder.setLivePhotoDefaultExpansionMode(livePhotoMode)
@@ -1239,6 +1242,7 @@ final class SessionModel: Identifiable {
         commands.register("view.burstGrouping", isOn: { [unowned self] in folder.isBurstGroupingEnabled }) { [unowned self] _ in
             let next = BurstSettings.toggle()
             folder.stackRule = next
+            if commands.mode == .grid { folder.normalizeForGridEntry() }
             let phrase = next.isEnabled ? "Stacking on (\(next.title))" : "Stacking off"
             HUD.shared.show(phrase)
             announce(phrase)
@@ -1331,7 +1335,10 @@ final class SessionModel: Identifiable {
         }
         commands.keyActivity = { [unowned self] in if filmStripVisible { filmStrip.keyPressed() } }
         commands.register("view.loupe") { [unowned self] _ in commands.mode = .loupe }
-        commands.register("view.grid") { [unowned self] _ in commands.mode = .grid }
+        commands.register("view.grid") { [unowned self] _ in
+            folder.normalizeForGridEntry()
+            commands.mode = .grid
+        }
         commands.register("view.chrome", title: { [unowned self] in toolbarVisible ? "Hide Toolbar" : "Show Toolbar" }) { [unowned self] _ in
             panelKey(.toolbar, saved: showToolbar, toggle: { setToolbar(!showToolbar) }, turnOn: { setToolbar(true) })
         }

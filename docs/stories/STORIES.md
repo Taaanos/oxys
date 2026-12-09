@@ -158,7 +158,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-37 | Empty filter state across Grid, Loupe, and Compare | M-20, V-08, V-35 | todo |
 | B-38 | Mode-scoped file actions and Loupe thumbnail multi-selection | M-19, V-12, V-20, V-21 | todo |
 | B-39 | Compare mode defaults to Candidate active | V-08 | done |
-| B-40 | Collapsed stack cover sync between Loupe and Grid | M-12, V-20 | todo |
+| B-40 | Collapsed stack cover sync between Loupe and Grid | M-12, V-20 | done |
 | B-41 | Return to previous mode on Esc from Compare | M-13, V-08 | todo |
 | B-42 | HIG-aligned Undo and Redo feedback | M-09, D-12 | todo |
 | B-43 | Single-stack expand and collapse shortcut in Grid | M-05, M-12 | todo |

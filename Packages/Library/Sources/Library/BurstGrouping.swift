@@ -592,6 +592,14 @@ public enum BurstGrouping {
         return entries
     }
 
+    /// Resolves `currentURL` to the displayed Grid cell's photo URL when `currentURL` is a hidden frame
+    /// inside a collapsed stack. Returns `currentURL` unchanged if it already matches a displayed cell or is absent.
+    public static func gridCoverURL(for currentURL: URL?, in entries: [BurstGridEntry]) -> URL? {
+        guard let currentURL else { return nil }
+        guard let entry = entries.first(where: { $0.contains(currentURL) }) else { return currentURL }
+        return entry.photo.url
+    }
+
     /// Returns all visible frames belonging to the same burst as `url`, in `displayed` order,
     /// or an empty array when `url` is not in a multi-frame visible burst.
     public static func burstPhotos(for url: URL, in displayed: [Photo], members: [URL: BurstMember]) -> [Photo] {

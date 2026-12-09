@@ -77,11 +77,11 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Keep the displayed Grid thumbnail and `currentURL` / action target synchronized when returning from Loupe to a collapsed stack in Grid.
 
 **Open questions**
-- `B-40/Q1`: On returning to Grid from a non-cover frame of a collapsed stack, should Oxys normalize `currentURL` to the stack cover, display the last-viewed frame as temporary cover, or expand that stack? *Proposed:* Normalize `currentURL` to the stack cover on Grid entry; challenge all three options before building.
+- `B-40/Q1`: On returning to Grid from a non-cover frame of a collapsed stack, should Oxys normalize `currentURL` to the stack cover, display the last-viewed frame as temporary cover, or expand that stack? *Decided:* Normalize `currentURL` to the stack cover on Grid entry.
 
 **Acceptance criteria**
-- [ ] Returning to Grid from any frame in a collapsed stack leaves `currentURL` and the displayed cell thumbnail in sync.
-- [ ] Pressing `Return` or `⌘C` on the focused collapsed stack acts on the photo shown on that cell.
+- [x] Returning to Grid from any frame in a collapsed stack leaves `currentURL` and the displayed cell thumbnail in sync.
+- [x] Pressing `Return` or `⌘C` on the focused collapsed stack acts on the photo shown on that cell.
 
 ---
 
