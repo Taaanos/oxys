@@ -94,7 +94,7 @@ public struct KeymapEditor: Sendable {
         guard let command = table[id] else { return .ok }
         let own = shortcuts(for: id).filter { $0 != old }
         if own.contains(where: { USLayout.press(of: $0) == USLayout.press(of: shortcut) }) { return .duplicate }
-        if let reason = ReservedShortcuts.reason(for: shortcut, modes: command.modes) { return .reserved(reason) }
+        if let reason = ReservedShortcuts.reason(for: shortcut, modes: command.modes(for: shortcut)) { return .reserved(reason) }
 
         let wanted = command.bindings(for: shortcut).map { (press: USLayout.press(of: Shortcut($0.key, $0.modifiers)), modes: $0.modes) }
         var found: [CommandID: KeyConflict] = [:]

@@ -93,6 +93,6 @@ func aFullCullLoopRunsOnANonLatinLayout(id: String) throws {
     #expect(try press(.r, [.command]) == [.perform("file.reveal")])
     #expect(try press(.slash, [.shift]) == [.perform("help.cheatsheet")])
     #expect(try press(.g) == [.perform("view.grid")])
-    #expect(try press(.escape, mode: .compare) == [.perform("view.grid")])
+    #expect(try press(.escape, mode: .compare) == [.perform("compare.exit")])
     #expect(try press(.a, [.command], mode: .grid) == [.perform("select.all")])
 }

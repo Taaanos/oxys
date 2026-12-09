@@ -96,12 +96,12 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Make `Esc` return to that mode, while `G` always switches to Grid.
 
 **Open questions**
-- `B-41/Q1`: Should `Esc` in Compare use a dedicated `compare.exit` command in `CommandTable` (per ADR-016) so menus and the Command Bar show "Exit Compare"? *Proposed:* Add `compare.exit` bound to `Esc` in Compare mode.
+- `B-41/Q1`: Should `Esc` in Compare use a dedicated `compare.exit` command in `CommandTable` (per ADR-016) so menus and the Command Bar show "Exit Compare"? *Decided:* Add `compare.exit` bound to `Esc` in Compare mode.
 
 **Acceptance criteria**
-- [ ] Pressing `Esc` in Compare returns to Loupe when Compare opened from Loupe.
-- [ ] Pressing `Esc` in Compare returns to Grid when Compare opened from Grid.
-- [ ] Pressing `G` in Compare always switches to Grid.
+- [x] Pressing `Esc` in Compare returns to Loupe when Compare opened from Loupe.
+- [x] Pressing `Esc` in Compare returns to Grid when Compare opened from Grid.
+- [x] Pressing `G` in Compare always switches to Grid.
 
 ---
 

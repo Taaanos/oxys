@@ -121,6 +121,11 @@ extension Keymap {
         bindings.filter { $0.command == command && !$0.advances }.map { Shortcut($0.key, $0.modifiers) }
     }
 
+    /// Bindings for one command that apply in `mode`, in order.
+    public func shortcuts(for command: CommandID, in mode: ViewMode) -> [Shortcut] {
+        bindings.filter { $0.command == command && !$0.advances && $0.applies(in: mode) }.map { Shortcut($0.key, $0.modifiers) }
+    }
+
     /// The Default preset with the user's overrides applied. Bad entries are skipped and reported; an
     /// unreadable file leaves the defaults alone. A file that names a preset gets that preset's keys between the two.
     public static func resolve(table: CommandTable, userFile: Data?, presets: [KeymapPreset] = KeymapPreset.bundled) -> ResolvedKeymap {
@@ -169,12 +174,13 @@ extension Keymap {
                 case .failure(let error):
                     problems.append("\(label): \(name): \(error.message)")
                 case .success(let shortcut):
+                    let bindingModes = command.modes(for: shortcut)
                     if let other = claimed.first(where: {
-                        $0.shortcut == shortcut && overlap($0.modes, command.modes)
+                        $0.shortcut == shortcut && overlap($0.modes, bindingModes)
                     }) {
                         problems.append("\(label): \(name) and \(other.command.rawValue) both use the same key; kept \(other.command.rawValue).")
                     } else {
-                        claimed.append((command.id, shortcut, command.modes))
+                        claimed.append((command.id, shortcut, bindingModes))
                     }
                 }
             }

@@ -82,6 +82,8 @@ public struct Command: Sendable, Identifiable, Equatable {
     public var menu: MenuPlacement?
     /// Empty means every mode. Applies to the command's keys too.
     public var modes: Set<ViewMode>
+    /// Optional per-shortcut mode overrides; when absent, `modes` applies.
+    public var shortcutModes: [Shortcut: Set<ViewMode>]
     public var requires: Requirements
     public var requiresWindow: Bool
     public var kind: CommandKind
@@ -98,12 +100,14 @@ public struct Command: Sendable, Identifiable, Equatable {
     public var shiftAdvances: Bool { kind == .action(.shiftAdvancing) }
 
     public init(_ id: CommandID, _ title: String, menu: MenuPlacement?, modes: Set<ViewMode> = [],
+                shortcutModes: [Shortcut: Set<ViewMode>] = [:],
                 requires: Requirements = [], requiresWindow: Bool = true, kind: CommandKind = .action,
                 symbol: String? = nil, keys: [Shortcut] = [], aliases: [String] = []) {
         self.id = id
         self.title = title
         self.menu = menu
         self.modes = modes
+        self.shortcutModes = shortcutModes
         self.requires = requires
         self.requiresWindow = requiresWindow
         self.kind = kind
@@ -127,11 +131,16 @@ public struct Command: Sendable, Identifiable, Equatable {
             && (!requires.contains(.photos) || context.hasPhotos)
     }
 
+    public func modes(for shortcut: Shortcut) -> Set<ViewMode> {
+        shortcutModes[shortcut] ?? modes
+    }
+
     /// The binding for a shortcut, plus its `⇧` twin when the command has one. A character key cannot carry
     /// `⇧`, so its twin is the character `⇧` types on a US layout (`[` becomes `{`); keys without a known
     /// shifted character get no twin.
     func bindings(for shortcut: Shortcut) -> [KeyBinding] {
-        var result = [KeyBinding(shortcut.key, shortcut.modifiers, modes: modes, command: id, behavior: behavior)]
+        let bindingModes = modes(for: shortcut)
+        var result = [KeyBinding(shortcut.key, shortcut.modifiers, modes: bindingModes, command: id, behavior: behavior)]
         guard shiftAdvances, !shortcut.modifiers.contains(.shift) else { return result }
         let twin: KeySpec? = switch shortcut.key {
         case .position: shortcut.key
@@ -139,7 +148,7 @@ public struct Command: Sendable, Identifiable, Equatable {
         }
         if let twin {
             let modifiers: KeyModifiers = if case .position = twin { shortcut.modifiers.union(.shift) } else { shortcut.modifiers }
-            result.append(KeyBinding(twin, modifiers, modes: modes, command: id, behavior: .shiftAdvancing))
+            result.append(KeyBinding(twin, modifiers, modes: bindingModes, command: id, behavior: .shiftAdvancing))
         }
         return result
     }

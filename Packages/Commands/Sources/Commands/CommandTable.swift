@@ -200,7 +200,7 @@ public struct CommandTable: Sendable {
                 keys: [Shortcut(.position(.leftArrow), [.command, .option])], aliases: ["burst", "sequence", "group"]),
 
         // Grid (M-12) and the mode diagram (M-13). Up and down move by a row. Return, Space and E open the
-        // photo in Loupe; G and Esc go back to Grid. Compare (V-08) is below.
+        // photo in Loupe; G and Loupe's Esc go back to Grid. Compare (V-08, B-41) is below; its Esc exits to origin.
         Command("nav.up", "Up a Row", menu: .init(.photo, group: 0), modes: grid, requires: .photos, kind: .action(.repeating),
                 keys: [Shortcut(.position(.upArrow))]),
         Command("nav.down", "Down a Row", menu: .init(.photo, group: 0), modes: grid, requires: .photos, kind: .action(.repeating),
@@ -208,7 +208,8 @@ public struct CommandTable: Sendable {
         Command("view.loupe", "Open in Loupe", menu: .init(.view, group: 0), modes: [.grid, .compare], requires: .photos,
                 keys: [Shortcut(.position(.e)), Shortcut(.position(.return)), Shortcut(.position(.space))],
                 aliases: ["single", "preview", "viewer"]),
-        Command("view.grid", "Show Grid", menu: .init(.view, group: 0), modes: [.loupe, .compare], requires: .photos,
+        Command("view.grid", "Show Grid", menu: .init(.view, group: 0), modes: [.loupe, .compare],
+                shortcutModes: [Shortcut(.position(.escape)): loupe], requires: .photos,
                 keys: [Shortcut(.position(.g)), Shortcut(.position(.escape))],
                 aliases: ["thumbnails", "contact", "sheet", "gallery", "overview"]),
         // Compare (V-08). `C` opens two photos side by side; `←` `→` (the Photo menu's commands) step the active side,
@@ -221,6 +222,8 @@ public struct CommandTable: Sendable {
                 keys: [Shortcut(.position(.downArrow))], aliases: ["switch", "flip"]),
         Command("compare.advance", "Next Pair", menu: .init(.view, group: 6), modes: compare, requires: .photos, kind: .action(.repeating),
                 keys: [Shortcut(.position(.upArrow))]),
+        Command("compare.exit", "Exit Compare", menu: .init(.view, group: 6), modes: compare, requires: .photos,
+                keys: [Shortcut(.position(.escape))], aliases: ["leave", "close", "back", "return"]),
         Command("grid.smaller", "Smaller Thumbnails", menu: .init(.view, group: 1), modes: grid, requires: .photos, kind: .action(.repeating),
                 keys: [Shortcut(.character("-")), Shortcut(.position(.minus), [.command])]),
         Command("grid.larger", "Larger Thumbnails", menu: .init(.view, group: 1), modes: grid, requires: .photos, kind: .action(.repeating),

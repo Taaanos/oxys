@@ -297,6 +297,7 @@ final class CompareController {
     }
 
     private(set) var pair: ComparePair?
+    private(set) var origin: ComparePair.Origin?
     @ObservationIgnored var onExitToLoupe: (() -> Void)?
     @ObservationIgnored private(set) var isDecodingAllowed = true
     let select = ComparePane(side: .select)
@@ -357,6 +358,7 @@ final class CompareController {
             return false
         }
         pair = started
+        origin = mode == .grid ? .grid : .loupe
         direction = .forward
         if case .linked = linkMode { linkMode = .linked(ViewLink()) }
         folder.setCurrent(started.activeURL)
@@ -368,6 +370,7 @@ final class CompareController {
     /// Compare went behind Grid or Loupe.
     func end() {
         pair = nil
+        origin = nil
         developChain?.cancel()
         developChain = nil
         select.clear()

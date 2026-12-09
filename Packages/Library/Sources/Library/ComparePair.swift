@@ -19,6 +19,12 @@ public struct ComparePair: Equatable, Sendable {
         case exitToLoupe(photo: URL?)
     }
 
+    /// The view mode Compare opened from, so `Esc` (`compare.exit`) returns there (B-41).
+    public enum Origin: Sendable, Equatable {
+        case grid
+        case loupe
+    }
+
     public private(set) var select: URL
     public private(set) var candidate: URL
     public private(set) var active: Side

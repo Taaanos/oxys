@@ -205,7 +205,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(press(.c, .compare).isEmpty)
     #expect(press(.e, .compare) == [.perform("view.loupe")])
     #expect(press(.g, .compare) == [.perform("view.grid")])
-    #expect(press(.escape, .compare) == [.perform("view.grid")])
+    #expect(press(.escape, .compare) == [.perform("compare.exit")])
     // Esc in Grid cancels the selection (the command is unavailable when nothing is selected); G does nothing in Grid.
     #expect(press(.escape, .grid) == [.perform("select.cancel")])
     #expect(press(.g, .grid).isEmpty)
@@ -775,4 +775,41 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(router.handle(KeyInput(keyCode: PhysicalKey.l.rawValue, modifiers: [.command, .option], timestamp: 1), mode: .grid, focus: .canvas).actions == [.perform("view.livePhotoToggleExpand")])
     #expect(router.handle(KeyInput(keyCode: PhysicalKey.l.rawValue, modifiers: [.command, .option, .shift], timestamp: 2), mode: .grid, focus: .canvas).actions == [.perform("view.livePhotoExpandAll")])
     #expect(router.handle(KeyInput(keyCode: PhysicalKey.delete.rawValue, modifiers: [.command], timestamp: 3), mode: .grid, focus: .canvas).actions == [.perform("file.moveToTrash")])
+}
+
+@Test func compareExitCommandAndCheatSheetModeScoping() throws {
+    let table = CommandTable.standard
+    let exit = try #require(table["compare.exit"])
+    #expect(exit.title == "Exit Compare")
+    #expect(exit.menu == .init(.view, group: 6))
+    #expect(exit.modes == [.compare])
+    #expect(exit.defaultKeys == [Shortcut(.position(.escape))])
+
+    let keymap = resolve(nil).keymap
+    let compareEntries = CheatSheet.sections(table: table, keymap: keymap, mode: .compare).flatMap(\.entries)
+    let compareGridEntry = try #require(compareEntries.first { $0.id == "view.grid" })
+    let compareExitEntry = try #require(compareEntries.first { $0.id == "compare.exit" })
+    #expect(compareGridEntry.shortcuts == [Shortcut(.position(.g))])
+    #expect(compareExitEntry.shortcuts == [Shortcut(.position(.escape))])
+
+    let loupeEntries = CheatSheet.sections(table: table, keymap: keymap, mode: .loupe).flatMap(\.entries)
+    let loupeGridEntry = try #require(loupeEntries.first { $0.id == "view.grid" })
+    #expect(loupeGridEntry.shortcuts == [Shortcut(.position(.g)), Shortcut(.position(.escape))])
+    #expect(!loupeEntries.contains { $0.id == "compare.exit" })
+}
+
+@Test func editingViewGridDoesNotStealEscapeFromCompareExit() throws {
+    var editor = KeymapEditor()
+    #expect(editor.assign(Shortcut(.position(.q)), to: "view.grid") == .ok)
+    #expect(editor.resolved.problems.isEmpty)
+    #expect(editor.resolved.keymap.shortcuts(for: "compare.exit") == [Shortcut(.position(.escape))])
+
+    editor.remove(Shortcut(.position(.g)), from: "view.grid")
+    #expect(editor.resolved.problems.isEmpty)
+    #expect(editor.resolved.keymap.shortcuts(for: "compare.exit") == [Shortcut(.position(.escape))])
+
+    let data = try editor.file.encoded()
+    let reloaded = Keymap.resolve(table: .standard, userFile: data)
+    #expect(reloaded.problems.isEmpty)
+    #expect(reloaded.keymap.shortcuts(for: "compare.exit") == [Shortcut(.position(.escape))])
 }

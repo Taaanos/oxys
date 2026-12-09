@@ -1378,6 +1378,15 @@ final class SessionModel: Identifiable {
         commands.register("compare.switchSide") { [unowned self] _ in compare.switchSide() }
         commands.register("compare.swap") { [unowned self] _ in compare.swap() }
         commands.register("compare.advance") { [unowned self] _ in compare.advance() }
+        commands.register("compare.exit") { [unowned self] _ in
+            switch compare.origin ?? .grid {
+            case .grid:
+                folder.normalizeForGridEntry()
+                commands.mode = .grid
+            case .loupe:
+                commands.mode = .loupe
+            }
+        }
         commands.register("grid.smaller") { [unowned self] _ in grid.resize(by: -1) }
         commands.register("grid.larger") { [unowned self] _ in grid.resize(by: 1) }
         let allowsLoupeInspection: @MainActor () -> Bool = { [unowned self] in

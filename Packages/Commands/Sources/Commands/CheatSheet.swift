@@ -96,7 +96,7 @@ public enum CheatSheet {
                     group: group,
                     title: title(command),
                     symbol: command.symbol,
-                    shortcuts: keymap.shortcuts(for: command.id),
+                    shortcuts: keymap.shortcuts(for: command.id, in: mode),
                     advances: command.shiftAdvances,
                     isEnabled: isEnabled(command),
                     isOn: isOn(command),
