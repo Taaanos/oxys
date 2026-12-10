@@ -508,9 +508,9 @@ final class LoupeController {
     @ObservationIgnored private(set) var isDecodingAllowed = true
     @ObservationIgnored private var restoreTask: Task<Void, Never>?
 
-    /// Loupe came to the front or went behind Grid. Going behind blanks the canvas so the next entry never
-    /// flashes the photo Loupe last showed.
-    func setActive(_ active: Bool) {
+    /// Loupe came to the front or went behind Grid. Going behind blanks the canvas unless `keepCanvas` holds
+    /// the frame for a dissolve back to Grid.
+    func setActive(_ active: Bool, keepCanvas: Bool = false) {
         guard active != isActive else { return }
         isActive = active
         OxysLog.loupe.info("setActive active=\(active, privacy: .public)")
@@ -522,7 +522,45 @@ final class LoupeController {
             livePhoto.clear()
             presented = .empty
             setExif(nil, loaded: false, redrawMarks: false)
-            canvas?.show(nil)
+            if !keepCanvas { canvas?.show(nil) }
+        }
+    }
+
+    func clearCanvasIfInactive() {
+        guard !isActive else { return }
+        canvas?.show(nil)
+    }
+
+    /// Pre-seeds Loupe with a cached RAW frame or Grid thumbnail and starts the screen-size decode before
+    /// SwiftUI's `.task` runs, so the dissolve from Grid never flashes a blank canvas.
+    func seedFromGrid(thumbnail: CGImage?, for photo: Photo, in folder: FolderModel) {
+        guard !photo.isVideo, isDecodingAllowed, let canvas else { return }
+        if !isActive {
+            isActive = true
+            OxysLog.loupe.info("setActive active=true")
+        }
+        let target = FrameLoader.key(for: photo)
+        let wantsRaw = rawWanted.contains(photo.url) || (rawMode == .always && photo.showsRaw && !previewHeld.contains(photo.url))
+        if wantsRaw, rawSetting != .never, let developed = rawCache.cached(target) {
+            earlyQuick?.task.cancel()
+            presented = .raw(photo: photo,
+                             pixels: PixelSize(width: developed.width, height: developed.height),
+                             histogram: developed.histogram,
+                             lensCorrection: developed.lensCorrection ?? .off)
+            updateExif(for: photo, redrawMarks: false)
+            canvas.show(developed.image, sameZoom: false)
+            lastPreviewLongSide = CGFloat(max(developed.width, developed.height))
+            canvas.setAccessibilityLabel("\(photo.name), RAW, \(developed.width) by \(developed.height) pixels")
+            return
+        }
+        _ = quickFrame(for: photo, key: target)
+        if let thumbnail, let gpu = LoupeGPU.shared, let prepared = gpu.prepare(thumbnail, orientation: .up) {
+            let long = max(prepared.displaySize.width, prepared.displaySize.height)
+            let factor = lastPreviewLongSide.map { long > 0 ? $0 / long : 1 } ?? 1
+            presented = .thumbnail(photo: photo, developing: isDeveloping(photo))
+            updateExif(for: photo, redrawMarks: false)
+            canvas.setAccessibilityLabel(photo.name)
+            canvas.show(prepared, sameZoom: false, zoomSizeFactor: factor, isStandIn: true)
         }
     }
 
@@ -812,7 +850,8 @@ final class LoupeController {
             defer { finished.withLock { $0 = true } }
             do { return .success(try await pipeline.frame(for: target, prefetch: neighbors)) } catch { return .failure(error) }
         }
-        if !quickShown, !(await pipeline.isCached(target)) {
+        let alreadySeeded = if case .thumbnail(let shownPhoto, _) = presented, shownPhoto.url == photo.url { true } else { false }
+        if !quickShown, !alreadySeeded, !(await pipeline.isCached(target)) {
             let stand = await Task.detached(priority: .userInitiated) {
                 FrameLoader.placeholder(for: target, thumbnails: thumbnails)
             }.value

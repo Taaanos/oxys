@@ -10,6 +10,7 @@ struct LoupeScreen: View {
     let model: SessionModel
     /// False while Grid is in front; the screen stays in the hierarchy so its canvas lives on.
     let active: Bool
+    let keepsCanvasFrame: Bool
 
     var body: some View {
         let folder = model.folder
@@ -114,7 +115,7 @@ struct LoupeScreen: View {
         }
         .background(Color(white: LoupeView.canvasGray))
         .task(id: LoadKey(url: folder.currentURL, active: active)) {
-            loupe.setActive(active)
+            loupe.setActive(active, keepCanvas: keepsCanvasFrame)
             if active { await loupe.load(folder.currentPhoto, in: folder) }
         }
         .onChange(of: folder.folder) { loupe.reset() }

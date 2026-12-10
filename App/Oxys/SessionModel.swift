@@ -72,6 +72,7 @@ final class SessionModel: Identifiable {
     /// True while this window's native macOS tab bar is visible (prevents Focus Mode from overlapping tabs).
     private(set) var isTabBarVisible = false
     private(set) var memoryLifecycle = SessionMemoryLifecycle()
+    private(set) var modeTransition: ModeTransition
 
     private(set) var modalOverlay: ModalOverlay = .none
     private(set) var subfolderSelector: SubfolderSelectorRequest?
@@ -139,6 +140,7 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private var lastSavedSession: SessionState?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var addFolderTask: Task<Void, Never>?
+    @ObservationIgnored private var modeTransitionTask: Task<Void, Never>?
     @ObservationIgnored private var isClosed = false
 
     /// The sidecar naming style chosen in Settings (`name.xmp` until changed).
@@ -155,16 +157,21 @@ final class SessionModel: Identifiable {
         self.store = store
         self.folder = FolderModel(registry: store.folderRegistry)
         self.loupe = LoupeController(cache: store.imageCache)
-        self.commands = CommandCenter(folder: folder, keymap: store.keymapStore.resolved)
+        let commands = CommandCenter(folder: folder, keymap: store.keymapStore.resolved)
+        self.commands = commands
+        self.modeTransition = ModeTransition(initial: commands.mode)
         self.grid = GridController(folder: folder, loupe: loupe)
         self.compare = CompareController(folder: folder, loupe: loupe)
         self.filmStrip = FilmStripController(folder: folder)
 
+        commands.onModeChange = { [unowned self] from, to in handleModeChange(from: from, to: to) }
+        grid.onInitialLayoutReady = { [weak self] in self?.advanceGridFadeIfPreparing() }
+
         loupe.compareCanvases = { [compare] in compare.canvases }
         loupe.compareExifLoaded = { [compare] in compare.anyExifLoaded }
         loupe.onLensCorrectionChange = { [compare] in compare.lensCorrectionChanged() }
-        compare.onExitToLoupe = { [unowned self] in commands.mode = .loupe }
-        grid.onOpen = { [unowned self] in commands.mode = .loupe }
+        compare.onExitToLoupe = { [unowned self] in self.commands.mode = .loupe }
+        grid.onOpen = { [unowned self] in self.commands.mode = .loupe }
         grid.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: true) }
         grid.onBeginDrag = { [unowned self] urls, event, view in beginPhotoDrag(targets: urls, event: event, in: view) }
         filmStrip.onContextMenu = { [unowned self] url in photoContextMenu(clicking: url, inGrid: false) }
@@ -382,6 +389,8 @@ final class SessionModel: Identifiable {
         watchTask = nil
         addFolderTask?.cancel()
         addFolderTask = nil
+        modeTransitionTask?.cancel()
+        modeTransitionTask = nil
         if let defaultsObserver {
             NotificationCenter.default.removeObserver(defaultsObserver)
             self.defaultsObserver = nil
@@ -422,6 +431,7 @@ final class SessionModel: Identifiable {
                folder.folder?.resolvingSymlinksInPath().standardizedFileURL == target.folder.resolvingSymlinksInPath().standardizedFileURL,
                folder.focus(names: target.focusedNames) {
                 commands.mode = .grid
+        resetModeTransition(to: .grid)
                 return
             }
             openFolder(target.folder, forcedMode: .grid, focusing: target.focusedNames)
@@ -439,6 +449,7 @@ final class SessionModel: Identifiable {
         saveSession()
         let session = store.sessions?.load(for: url)
         commands.mode = forcedMode ?? session.flatMap { ViewMode(rawValue: $0.mode) }.flatMap { $0 == .compare ? nil : $0 } ?? .grid
+        resetModeTransition(to: commands.mode)
         OxysLog.navigation.info("openFolder mode=\(self.commands.mode.rawValue, privacy: .public) folder=\(url.lastPathComponent)")
         grid.noteOpening()
         folder.open(url, restoring: session, focusing: focusedNames)
@@ -511,6 +522,7 @@ final class SessionModel: Identifiable {
         subfolderSelector = nil
         saveSession()
         commands.mode = .grid
+        resetModeTransition(to: .grid)
         OxysLog.navigation.info("openMerged folders=\(urls.count, privacy: .public)")
         grid.noteOpening()
         folder.open(urls)
@@ -1339,11 +1351,15 @@ final class SessionModel: Identifiable {
             HUD.shared.show(phrase)
             announce(phrase)
         }
-        commands.keyActivity = { [unowned self] in if filmStripVisible { filmStrip.keyPressed() } }
+        commands.keyActivity = { [unowned self] in
+            cancelModeTransition()
+            if filmStripVisible { filmStrip.keyPressed() }
+        }
         commands.register("view.loupe") { [unowned self] _ in commands.mode = .loupe }
         commands.register("view.grid") { [unowned self] _ in
             folder.normalizeForGridEntry()
             commands.mode = .grid
+        resetModeTransition(to: .grid)
         }
         commands.register("view.chrome", title: { [unowned self] in toolbarVisible ? "Hide Toolbar" : "Show Toolbar" }) { [unowned self] _ in
             panelKey(.toolbar, saved: showToolbar, toggle: { setToolbar(!showToolbar) }, turnOn: { setToolbar(true) })
@@ -1389,6 +1405,7 @@ final class SessionModel: Identifiable {
             case .grid:
                 folder.normalizeForGridEntry()
                 commands.mode = .grid
+        resetModeTransition(to: .grid)
             case .loupe:
                 commands.mode = .loupe
             }
@@ -1773,5 +1790,64 @@ final class SessionModel: Identifiable {
                            ("select.extendUp", .up), ("select.extendDown", .down)] {
             commands.register(CommandID(rawValue: id)) { [unowned self] _ in grid.extend(move) }
         }
+    }
+
+    private func handleModeChange(from: ViewMode, to: ViewMode) {
+        modeTransitionTask?.cancel()
+        modeTransitionTask = nil
+        if from == .grid, to == .loupe, folder.content == .photos, let photo = folder.currentPhoto {
+            loupe.seedFromGrid(thumbnail: grid.cachedThumbnail(for: photo), for: photo, in: folder)
+        }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard let generation = modeTransition.switchTo(to, reduceMotion: reduceMotion) else {
+            if modeTransition.activeMode != .loupe { loupe.clearCanvasIfInactive() }
+            return
+        }
+        switch to {
+        case .loupe:
+            modeTransitionTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: ModeTransition.dissolveDuration)
+                guard !Task.isCancelled else { return }
+                self?.completeModeTransition(generation: generation)
+            }
+        case .grid:
+            modeTransitionTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: ModeTransition.prepareTimeout)
+                guard !Task.isCancelled else { return }
+                self?.advanceGridFadeIfPreparing()
+            }
+        case .compare:
+            break
+        }
+    }
+
+    private func advanceGridFadeIfPreparing() {
+        guard let generation = modeTransition.generation, modeTransition.beginFade(generation: generation) else { return }
+        modeTransitionTask?.cancel()
+        modeTransitionTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: ModeTransition.dissolveDuration)
+            guard !Task.isCancelled else { return }
+            self?.completeModeTransition(generation: generation)
+        }
+    }
+
+    private func completeModeTransition(generation: UInt64) {
+        guard modeTransition.complete(generation: generation) else { return }
+        modeTransitionTask = nil
+        if modeTransition.activeMode != .loupe { loupe.clearCanvasIfInactive() }
+    }
+
+    private func cancelModeTransition() {
+        modeTransitionTask?.cancel()
+        modeTransitionTask = nil
+        guard modeTransition.cancel() else { return }
+        if modeTransition.activeMode != .loupe { loupe.clearCanvasIfInactive() }
+    }
+
+    private func resetModeTransition(to mode: ViewMode) {
+        modeTransitionTask?.cancel()
+        modeTransitionTask = nil
+        modeTransition.reset(to: mode)
+        if mode != .loupe { loupe.clearCanvasIfInactive() }
     }
 }

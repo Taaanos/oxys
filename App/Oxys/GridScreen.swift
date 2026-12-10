@@ -121,6 +121,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     var onOpen: (() -> Void)?
     var onContextMenu: ((URL) -> NSMenu?)?
     var onBeginDrag: (([URL], NSEvent, NSView) -> Bool)?
+    var onInitialLayoutReady: (() -> Void)?
 
     init(folder: FolderModel, loupe: LoupeController) {
         self.folder = folder
@@ -191,6 +192,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             self?.applyInitialScrollIfReady()
             self?.viewportChanged(force: true)
             self?.updateBurstBands()
+            self?.onInitialLayoutReady?()
         }
         return scroll
     }

@@ -23,8 +23,10 @@ final class CommandCenter {
         didSet {
             guard mode != oldValue else { return }
             OxysLog.navigation.info("mode changed from=\(oldValue.rawValue, privacy: .public) to=\(self.mode.rawValue, privacy: .public)")
+            onModeChange?(oldValue, mode)
         }
     }
+    @ObservationIgnored var onModeChange: ((ViewMode, ViewMode) -> Void)?
     /// Whether the main window is currently open (used to disable window-scoped menus after closing the window).
     var mainWindowOpen = true
     /// Offered every bare or `⌥` key first (M-18): code, shift, option. True when the inspector used the key.

@@ -39,15 +39,22 @@ struct FolderView: View {
             case .photos:
                 let mode = model.commands.mode
                 let loupeActive = mode == .loupe
+                let transition = model.modeTransition
                 // The strip is layout under the picture, not a layer on it: the Loupe view's bounds shrink by the band.
                 VStack(spacing: 0) {
                     ZStack {
-                        LoupeScreen(model: model, active: loupeActive)
-                            .opacity(loupeActive ? 1 : 0)
+                        LoupeScreen(model: model, active: loupeActive, keepsCanvasFrame: transition.keepsLoupeVisible)
+                            .opacity(transition.keepsLoupeVisible ? 1 : 0)
                             .allowsHitTesting(loupeActive)
                             .accessibilityHidden(!loupeActive)
                         if mode == .compare { CompareScreen(model: model) }
-                        if mode == .grid { GridScreen(controller: model.grid) }
+                        if transition.isGridMounted {
+                            GridScreen(controller: model.grid)
+                                .opacity(transition.gridOpacity)
+                                .allowsHitTesting(mode == .grid)
+                                .accessibilityHidden(mode != .grid)
+                                .animation(reduceMotion || !transition.animatesGridOpacity ? nil : .easeOut(duration: 0.12), value: transition.gridOpacity)
+                        }
                         if folder.visible.isEmpty, folder.filter.isNarrowing, mode != .compare {
                             EmptyFilterView(summary: folder.filter.summary) {
                                 model.commands.perform("filter.clear")
@@ -60,7 +67,10 @@ struct FolderView: View {
                     .safeAreaBar(edge: .top, spacing: 0) {
                         if model.filterBarVisible { FilterBar(model: model) }
                     }
-                    if model.filmStripVisible { FilmStripView(controller: model.filmStrip) }
+                    if model.filmStripVisible {
+                        FilmStripView(controller: model.filmStrip)
+                            .transition(reduceMotion ? .identity : .opacity)
+                    }
                 }
             }
         }
