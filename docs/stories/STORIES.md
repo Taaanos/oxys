@@ -168,6 +168,9 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-47 | Post-stack navigation after Reject Rest of Stack | M-12, V-11 | todo |
 | **Phase 3** | **Diagnostics & observability** | | |
 | B-48 | Unified logging (`os.Logger`) without disk overhead | F-02, M-03, M-04 | done |
+| **Phase 3** | **Light Table** | | |
+| B-49 | Light Table core model and session persistence | B-25, B-31, B-34, M-09 | todo |
+| B-50 | Light Table window, sequence preview, and hand-off | B-49, B-26, B-32, B-33, V-21, D-12, D-13 | todo |
 
 
 
@@ -186,3 +189,4 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 - [Video culling and mixed-media timeline](video-culling.md)
 - [Live Photo pairs](live-photos.md)
 - [Culling flow and navigation polish](culling-flow.md)
+- [Light Table](light-table.md)
