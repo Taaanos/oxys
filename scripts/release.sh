@@ -49,7 +49,7 @@ fail() { echo "$1" >&2; exit 1; }
 git fetch --quiet origin main --tags
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main differs from origin/main: push or pull first, so the release is what GitHub has"
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null && fail "tag $tag already exists"
-[ "$unsigned" = 1 ] || [ -n "${OXYS_SIGNING_KEY:-}" ] || fail "set OXYS_SIGNING_KEY to the release signing key (docs/release-signing.md), or pass --unsigned"
+[ "$unsigned" = 1 ] || [ -n "${OXYS_SIGNING_KEY:-}" ] || fail "set OXYS_SIGNING_KEY to the release signing key, or pass --unsigned"
 if [ -n "$tap_abs" ]; then
 	[ -z "$(git -C "$tap_abs" status --porcelain)" ] || fail "the tap working tree is not clean: $tap_abs"
 	git -C "$tap_abs" rev-parse --abbrev-ref '@{upstream}' >/dev/null 2>&1 || fail "the tap branch has no upstream: push it once with git push -u origin HEAD"

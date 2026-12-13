@@ -78,7 +78,7 @@ Oxys uses ad-hoc signing ("Sign to Run Locally"), so no Apple Developer account 
 | `App/` | Xcode project and SwiftUI/AppKit application target |
 | `Packages/` | Local Swift packages: `Commands`, `Library`, `Containers`, `Imaging`, `Canvas`, `Sidecar`, `Metadata`, `Diagnostics` |
 | `scripts/` | Build, release, benchmark, and verification scripts |
-| `docs/` | Design and performance reports, audits, spikes, and release-signing notes (user guide: [oxys.thanosam.com/docs](https://oxys.thanosam.com/docs/)) |
+| `docs/` | Design and performance reports, audits, spikes, and release signers (user guide: [oxys.thanosam.com/docs](https://oxys.thanosam.com/docs/)) |
 
 See [CHANGELOG.md](CHANGELOG.md) for release history, [PRD.md](PRD.md) for product specifications, and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
 

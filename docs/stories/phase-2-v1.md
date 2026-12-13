@@ -616,7 +616,7 @@
 - `scripts/make-cask.sh <version> <tap-checkout>` writes `Casks/oxys.rb` (sha256 from the release, macOS 27 and arm64 only, removes the quarantine mark in `postflight`).
 
 **Waiting for you**
-- [ ] Make the release key and commit `docs/release-signers` (steps in `docs/release-signing.md`); publish its fingerprint in the README and two places outside the repository. Until then no signed release is possible.
+- [ ] Make the release key and commit `docs/release-signers`; publish its fingerprint in the README and two places outside the repository. Until then no signed release is possible.
 - [ ] Create the public repository `Taaanos/homebrew-tap`; then run `scripts/make-cask.sh` into it and push.
 - [ ] Screenshots of System Settings → Privacy & Security → Open Anyway for `docs/guide/install.md`.
 - [ ] Publish the next release (it carries the new bundle ID), then the two acceptance checks: install on a clean Mac from the notes, and `brew install --cask taaanos/tap/oxys`.
