@@ -2,7 +2,16 @@
 
 All notable changes to Oxys. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH, and the tag is `v` plus the version.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-13
+
+1.1.0 adds several new features:
+
+- Open multiple folders for culling in a new tab or a merged view.
+- Oxys now supports videos.
+- Group photos into stacks by timestamp for bursts or per-day views.
+- View the autofocus point overlay for Sony and Nikon Z cameras.
+- The Command Bar now searches by intent (semantic search).
+- Exports now include quality sliders.
 
 ### Added
 - Video culling: Grid shows video thumbnails with a duration badge and a media type filter. Loupe plays videos with scrub controls. Photo-only actions are blocked on videos.
