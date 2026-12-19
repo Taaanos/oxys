@@ -129,10 +129,21 @@ Observed baseline (`sample 50174 5 1`, `heap -s 50174`, `footprint 50174`):
 - Replace the `O(N)` linear-scan `entries.min` eviction in `Packages/Imaging/Sources/Imaging/ByteBudgetCache.swift` with an `O(1)` LRU structure (doubly-linked list or index-based queue).
 - Add unit tests for `ByteBudgetCache` proving LRU order, budget shrink, and performance at 10,000+ entries.
 
+**Measured results**
+- Chosen intermediate tier: `640 px` (`GridThumbnailTier.medium`). It matches step 3 (`320 pt` at `2×`) at exact 1:1 physical pixels.
+- Step-3 probe on four `TestData` RAWs (`JPEG q=0.85` round-trip, rendered to `640 × 640`):
+  - `640 px`: `1.04–1.17 MB` (avg `1.11 MB`), `231` thumbnails per `256 MB` cache, `PSNR 36.61–47.82 dB`, sharpness ratio `0.903–1.415`.
+  - `768 px`: `1.50–1.69 MB` (avg `1.59 MB`), `160` thumbnails per `256 MB` cache, `PSNR 37.33–50.54 dB`, sharpness ratio `0.677–1.010`.
+  - `1024 px`: `2.64–3.00 MB` (avg `2.74 MB`), `93` thumbnails per `256 MB` cache.
+  - `512 px` (upscaled): `PSNR 30.62–49.09 dB`, sharpness ratio drops to `0.354` on `IMG_8248.DNG` and `0.389` on `DJI_20260908055536_0845_D.DNG`.
+- Simulated 500-photo step-3 scroll and backtrack: hit rate rose from `75.0%` (`1024 px`, `228` misses) to `82.5%` (`640 px`, `160` misses).
+- `ByteBudgetCache` uses a value-type slot-arena doubly-linked LRU list with amortized `O(1)` lookup, insert, remove, and eviction.
+- `cacheHandlesTenThousandPlusEntriesInLinearTime` (`10,000` live entries, `20,000` evictions, shrink to `100`) passed in `0.040 s` in Debug.
+
 **Acceptance criteria**
-- [ ] `ByteBudgetCache` lookup, insert, and eviction do not linearly scan all entries.
-- [ ] Grid thumbnail cache hit rate and decoded memory footprint at step 3 (`320 pt`) are measured and improved without visible blur.
-- [ ] `make test` passes for `Packages/Imaging`, including high-entry-count LRU tests.
+- [x] `ByteBudgetCache` lookup, insert, and eviction do not linearly scan all entries.
+- [x] Grid thumbnail cache hit rate and decoded memory footprint at step 3 (`320 pt`) are measured and improved without visible blur.
+- [x] `make test` passes for `Packages/Imaging`, including high-entry-count LRU tests.
 
 ---
 

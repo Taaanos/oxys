@@ -88,3 +88,27 @@ import Testing
     #expect(g.indices(in: CGRect(x: 0, y: 120, width: 330, height: 200), count: 100) == 3..<9)
     #expect(g.indices(in: CGRect(x: 0, y: 0, width: 330, height: 200), count: 4) == 0..<4)
 }
+
+@Test func thumbnailTierMapsAllGridStepsWithoutUpscaling() {
+    let oneX = GridGeometry.itemSizes.map { GridThumbnailTier.forDisplay(itemSize: $0, backingScale: 1).longEdge }
+    let twoX = GridGeometry.itemSizes.map { GridThumbnailTier.forDisplay(itemSize: $0, backingScale: 2).longEdge }
+    let threeX = GridGeometry.itemSizes.map { GridThumbnailTier.forDisplay(itemSize: $0, backingScale: 3).longEdge }
+    #expect(oneX == [512, 512, 512, 512, 512])
+    #expect(twoX == [512, 512, 512, 640, 1024])
+    #expect(threeX == [512, 512, 1024, 1024, 1024])
+
+    #expect(GridThumbnailTier.forDisplay(itemSize: 512, backingScale: 1) == .standard)
+    #expect(GridThumbnailTier.forDisplay(itemSize: 513, backingScale: 1) == .medium)
+    #expect(GridThumbnailTier.forDisplay(itemSize: 640, backingScale: 1) == .medium)
+    #expect(GridThumbnailTier.forDisplay(itemSize: 641, backingScale: 1) == .large)
+}
+
+@Test func thumbnailTierFallbacksPreferHigherResolutionAndExcludeSelf() {
+    for tier in GridThumbnailTier.allCases {
+        #expect(!tier.fallbackTiers.contains(tier))
+        #expect(Set(tier.fallbackTiers) == Set(GridThumbnailTier.allCases).subtracting([tier]))
+    }
+    #expect(GridThumbnailTier.standard.fallbackTiers == [.medium, .large])
+    #expect(GridThumbnailTier.medium.fallbackTiers == [.large, .standard])
+    #expect(GridThumbnailTier.large.fallbackTiers == [.medium, .standard])
+}

@@ -267,10 +267,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         .grid(itemSize: size, width: attached?.scrollView.contentView.bounds.width ?? 800)
     }
 
-    private var edge: Int {
+    private var tier: GridThumbnailTier {
         let scale = attached?.scrollView.window?.backingScaleFactor ?? 2
-        return size * scale <= 512 ? 512 : 1024
+        return GridThumbnailTier.forDisplay(itemSize: size, backingScale: scale)
     }
+
+    private var edge: Int { tier.longEdge }
 
     private func key(for photo: Photo, edge: Int) -> GridThumbnailLoader.Key {
         .init(frame: FrameLoader.key(for: photo), edge: edge)
@@ -686,25 +688,13 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     fileprivate func presentation(at index: Int) -> GridCellView.Content {
         let entry = entries[index]
         let photo = entry.photo
-        let primary = key(for: photo, edge: edge)
-        let other = key(for: photo, edge: edge == 512 ? 1024 : 512)
+        let activeTier = tier
+        let primary = key(for: photo, edge: activeTier.longEdge)
         let isVideo = photo.isVideo
-        let shownKey: GridThumbnailLoader.Key?
-        let plain: CGImage?
-        let failed: Bool
-        if isVideo {
-            let primaryImg = videoLoader.image(for: primary)
-            let otherImg = primaryImg == nil ? videoLoader.image(for: other) : nil
-            shownKey = primaryImg != nil ? primary : otherImg != nil ? other : nil
-            plain = primaryImg ?? otherImg
-            failed = videoLoader.isFailed(primary)
-        } else {
-            let primaryImg = loader.image(for: primary)
-            let otherImg = primaryImg == nil ? loader.image(for: other) : nil
-            shownKey = primaryImg != nil ? primary : otherImg != nil ? other : nil
-            plain = primaryImg ?? otherImg
-            failed = loader.isFailed(primary)
-        }
+        let hit = cachedThumbnailEntry(for: photo, primary: primary, fallbacks: activeTier.fallbackTiers)
+        let shownKey = hit?.key
+        let plain = hit?.image
+        let failed = isVideo ? videoLoader.isFailed(primary) : loader.isFailed(primary)
         let duration = isVideo ? videoLoader.duration(for: primary.frame) : nil
         let isCurrent = folder.currentURL.map { entry.contains($0) } ?? false
         let look = GlassCellLens.Look.bevel
@@ -747,12 +737,30 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     }
 
     func cachedThumbnail(for photo: Photo) -> CGImage? {
-        let k1 = key(for: photo, edge: edge)
-        let k2 = key(for: photo, edge: edge == 512 ? 1024 : 512)
+        let activeTier = tier
+        let primary = key(for: photo, edge: activeTier.longEdge)
+        return cachedThumbnailEntry(for: photo, primary: primary, fallbacks: activeTier.fallbackTiers)?.image
+    }
+
+    private func cachedThumbnailEntry(
+        for photo: Photo,
+        primary: GridThumbnailLoader.Key,
+        fallbacks: [GridThumbnailTier]
+    ) -> (key: GridThumbnailLoader.Key, image: CGImage)? {
         if photo.isVideo {
-            return videoLoader.image(for: k1) ?? videoLoader.image(for: k2)
+            if let image = videoLoader.image(for: primary) { return (primary, image) }
+            for fallback in fallbacks {
+                let candidate = key(for: photo, edge: fallback.longEdge)
+                if let image = videoLoader.image(for: candidate) { return (candidate, image) }
+            }
+            return nil
         }
-        return loader.image(for: k1) ?? loader.image(for: k2)
+        if let image = loader.image(for: primary) { return (primary, image) }
+        for fallback in fallbacks {
+            let candidate = key(for: photo, edge: fallback.longEdge)
+            if let image = loader.image(for: candidate) { return (candidate, image) }
+        }
+        return nil
     }
 
     fileprivate func dragTargets(startingAt anchorURL: URL) -> [URL] {

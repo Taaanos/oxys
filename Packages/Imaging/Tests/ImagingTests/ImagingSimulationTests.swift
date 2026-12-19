@@ -135,6 +135,38 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
             }
         }
     }
+
+    @Test(arguments: [UInt64(0xD001), 0xD002])
+    func cacheMatchesOracleAcrossCompaction(seed: UInt64) {
+        var rng = SeededRNG(seed: seed)
+        var cache = ByteBudgetCache<Int, Int>(budget: 2500)
+        var oracle = LRUOracle(budget: 2500)
+        let keySpace = 0...2500
+
+        for step in 0..<1500 {
+            let k = rng.int(in: keySpace)
+            cache.insert(step, cost: 1, for: k)
+            oracle.insert(step, cost: 1, for: k)
+            if step % 7 == 0 {
+                let probe = rng.int(in: keySpace)
+                #expect(cache.value(for: probe) == oracle.value(for: probe),
+                        "seed=\(hex(seed)) step=\(step) value(\(probe)) mismatch")
+            }
+            if step == 1200 {
+                cache.budget = 50
+                oracle.budget = 50
+            } else if step == 1300 {
+                cache.budget = 2500
+                oracle.budget = 2500
+            }
+            #expect(cache.count == oracle.count, "seed=\(hex(seed)) step=\(step): count mismatch")
+            #expect(cache.totalCost == oracle.totalCost, "seed=\(hex(seed)) step=\(step): totalCost mismatch")
+        }
+        for k in keySpace {
+            #expect(cache.contains(k) == oracle.contains(k),
+                    "seed=\(hex(seed)): final contains(\(k)) mismatch")
+        }
+    }
 }
 
 // MARK: - Suite 2: MemoryBudget Property Tests (100% Deterministic by Seed)

@@ -35,6 +35,74 @@ private func key(_ n: Int, modified: Date = Date(timeIntervalSince1970: 0)) -> F
     #expect(cache.count <= 2)
 }
 
+@Test func cacheLRUOrderAcrossAccessRemovalAndBudgetShrink() {
+    var cache = ByteBudgetCache<Int, String>(budget: 50)
+    cache.insert("one", cost: 10, for: 1)
+    cache.insert("two", cost: 10, for: 2)
+    cache.insert("three", cost: 10, for: 3)
+    cache.insert("four", cost: 10, for: 4)
+    cache.insert("zero", cost: 0, for: 0)
+
+    // Remove middle and tail, then touch head to make it newest.
+    cache.remove(2)
+    cache.remove(0)
+    #expect(cache.value(for: 1) == "one")
+    cache.insert("zero-again", cost: 0, for: 0)
+    // Order from oldest to newest: 3, 4, 1, 0 (cost = 30).
+    cache.retain([3, 4, 1, 0])
+    cache.budget = 20
+    #expect(!cache.contains(3))
+    #expect(cache.contains(4) && cache.contains(1) && cache.contains(0))
+    #expect(cache.totalCost == 20)
+
+    // Shrinking to 0 evicts every entry including zero-cost ones when totalCost > 0.
+    cache.budget = 0
+    #expect(cache.totalCost == 0)
+    #expect(!cache.contains(4) && !cache.contains(1))
+    #expect(cache.contains(0))
+    cache.remove(0)
+    #expect(cache.count == 0)
+}
+
+@Test func cacheHandlesTenThousandPlusEntriesInLinearTime() {
+    let clock = ContinuousClock()
+    let start = clock.now
+    var cache = ByteBudgetCache<Int, Int>(budget: 10_000)
+    for i in 0..<10_000 {
+        cache.insert(i, cost: 1, for: i)
+    }
+    for i in stride(from: 0, to: 10_000, by: 2) {
+        #expect(cache.value(for: i) == i)
+    }
+    // Insert 20,000 more entries, triggering 20,000 LRU evictions.
+    for i in 10_000..<30_000 {
+        cache.insert(i, cost: 1, for: i)
+    }
+    #expect(cache.count == 10_000)
+    #expect(cache.totalCost == 10_000)
+    // Trigger compaction by shrinking from 10,000 down to 100.
+    cache.budget = 100
+    #expect(cache.count == 100)
+    #expect(cache.totalCost == 100)
+    for i in 29_900..<30_000 {
+        #expect(cache.contains(i))
+    }
+    #expect(!cache.contains(29_899))
+    let elapsed = start.duration(to: clock.now)
+    #expect(elapsed < .seconds(2), "elapsed=\(elapsed)")
+}
+
+@Test func cacheValueSemanticsCopyIsIndependent() {
+    var original = ByteBudgetCache<Int, String>(budget: 20)
+    original.insert("a", cost: 10, for: 1)
+    original.insert("b", cost: 10, for: 2)
+    var copy = original
+    copy.insert("c", cost: 10, for: 3)
+    copy.remove(2)
+    #expect(original.contains(1) && original.contains(2) && !original.contains(3))
+    #expect(!copy.contains(1) && !copy.contains(2) && copy.contains(3))
+}
+
 // MARK: - PrefetchPlan
 
 @Test func prefetchFavorsDirectionOfTravel() {
