@@ -107,13 +107,13 @@ Observed baseline (`sample 50174 5 1`, `heap -s 50174`, `footprint 50174`):
 - Keep context-menu actions (`Remove from View`, `Reveal Folder in Finder`) and VoiceOver labels accessible for every folder.
 
 **Open questions**
-- `B-54/Q1`: At what folder count should `FilterBar` switch from inline pills to a searchable folder picker popover? *Proposed:* Keep inline pills up to 12 folders; switch to a searchable popover button ("Folders: All" / "Folders: 3 selected") at 13 or more folders.
+- `B-54/Q1`: At what folder count should `FilterBar` switch from inline pills to a searchable folder picker popover? **Decided:** Keep inline pills up to 12 folders; switch to a searchable popover button ("Folders: All" / "Folders: 3 selected") at 13 or more folders.
 
 **Acceptance criteria**
-- [ ] Opening a 470-folder merged view with the Filter Bar visible does not instantiate 470 eager SwiftUI pill view trees.
-- [ ] Heap `PropertyList.Element` count and `GlassContainer` tracking memory drop sharply compared to the 41.9 MB baseline.
-- [ ] Users can still filter to one or more folders, clear the folder filter, remove a folder from the view, and reveal a folder in Finder by keyboard and pointer.
-- [ ] VoiceOver announces selected folder count and individual folder rows.
+- [x] Opening a 470-folder merged view with the Filter Bar visible does not instantiate 470 eager SwiftUI pill view trees.
+- [ ] Heap `PropertyList.Element` count and `GlassContainer` tracking memory drop sharply compared to the 41.9 MB baseline. *(Needs a live 470-folder GUI `heap -s` measurement.)*
+- [x] Users can still filter to one or more folders, clear the folder filter, remove a folder from the view, and reveal a folder in Finder by keyboard and pointer.
+- [x] VoiceOver announces selected folder count and individual folder rows.
 
 ---
 

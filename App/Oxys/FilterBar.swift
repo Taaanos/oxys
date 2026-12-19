@@ -11,6 +11,7 @@ struct FilterBar: View {
     @FocusState private var searchFocused: Bool
     /// The last `⌘F` this bar acted on, so showing the bar later does not count as a new request.
     @State private var handledFind = 0
+    @State private var showFolderPicker = false
 
     private static let swatches: [ColorLabel: Color] = [
         .red: .red, .yellow: .yellow, .green: .green, .blue: .blue, .purple: .purple,
@@ -18,6 +19,7 @@ struct FilterBar: View {
 
     var body: some View {
         let filter = model.folder.filter
+        let folderDisplayMode = FolderFilterDisplayMode.resolve(folderCount: model.folder.sources.count)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Toggle("Filter", isOn: Binding(get: { filter.isOn }, set: { _ in model.commands.perform("filter.enabled") }))
@@ -49,8 +51,8 @@ struct FilterBar: View {
                 )
                 .frame(minWidth: 140, maxWidth: 180)
             }
-            if model.folder.folders.count >= 2 {
-                foldersRow(filter)
+            if folderDisplayMode != .hidden {
+                foldersRow(filter, mode: folderDisplayMode)
             }
         }
         .controlSize(.small)
@@ -60,6 +62,16 @@ struct FilterBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Filter and sort")
         .onChange(of: model.findRequest) { handledFind = model.findRequest; searchFocused = true }
+        .onChange(of: model.folder.sources.count) {
+            if FolderFilterDisplayMode.resolve(folderCount: model.folder.sources.count) != .compactPopover {
+                showFolderPicker = false
+            }
+        }
+        .onChange(of: showFolderPicker) {
+            if !showFolderPicker {
+                model.releaseKeyboardFromFilterBar()
+            }
+        }
         .onAppear {
             if model.findRequest != handledFind {
                 handledFind = model.findRequest
@@ -148,41 +160,94 @@ struct FilterBar: View {
         }
     }
 
-    @ViewBuilder private func foldersRow(_ filter: PhotoFilter) -> some View {
-        let folders = model.folder.folders
-        let labels = model.folder.folderLabels
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Text("Folders")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                folderPill(title: "All", isSelected: filter.folders.isEmpty, help: "Show photos from all open folders") {
-                    model.setFilter { $0.folders = [] }
-                }
-                ForEach(folders, id: \.self) { url in
-                    let label = labels[url] ?? url.lastPathComponent
-                    let selected = filter.folders.contains {
-                        FolderSourceRegistry.canonicalURL(for: $0) == FolderSourceRegistry.canonicalURL(for: url)
+    @ViewBuilder private func foldersRow(_ filter: PhotoFilter, mode: FolderFilterDisplayMode) -> some View {
+        switch mode {
+        case .hidden:
+            EmptyView()
+        case .inlinePills:
+            let items = FolderFilterControl.items(
+                sources: model.folder.sources,
+                labels: model.folder.folderLabels,
+                selectedFolders: filter.folders
+            )
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Text("Folders")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    folderPill(title: "All", isSelected: filter.folders.isEmpty, help: "Show photos from all open folders") {
+                        model.setFilter { $0.folders = [] }
                     }
-                    folderPill(title: label, isSelected: selected, help: url.path) {
-                        let canonical = FolderSourceRegistry.canonicalURL(for: url)
-                        model.setFilter { next in
-                            if let existing = next.folders.first(where: { FolderSourceRegistry.canonicalURL(for: $0) == canonical }) {
-                                next.folders.remove(existing)
-                            } else {
-                                next.folders.insert(url)
+                    .accessibilityLabel("All folders")
+                    ForEach(items) { item in
+                        folderPill(title: item.label, isSelected: item.isSelected, help: item.path) {
+                            model.setFilter { next in
+                                FolderFilterControl.toggle(url: item.url, canonicalURL: item.canonicalURL, in: &next.folders)
                             }
                         }
-                    }
-                    .contextMenu {
-                        Button("Remove “\(label)” from View") {
-                            model.removeFolder(url)
+                        .contextMenu {
+                            Button("Remove “\(item.label)” from View") {
+                                model.removeFolder(item.url)
+                            }
+                            Button("Reveal Folder in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                            }
                         }
-                        Button("Reveal Folder in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        .accessibilityAction(named: "Remove “\(item.label)” from View") {
+                            model.removeFolder(item.url)
+                        }
+                        .accessibilityAction(named: "Reveal Folder in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([item.url])
                         }
                     }
                 }
+            }
+        case .compactPopover:
+            let summary = FolderFilterControl.summary(
+                sources: model.folder.sources,
+                selectedFolders: filter.folders,
+                labels: { model.folder.folderLabels }
+            )
+            HStack(spacing: 8) {
+                Button {
+                    showFolderPicker.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder")
+                            .accessibilityHidden(true)
+                        Text(summary.buttonTitle)
+                            .monospacedDigit()
+                        Image(systemName: "chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .help(summary.helpText)
+                .accessibilityLabel("Folder filter")
+                .accessibilityValue(summary.accessibilityValue)
+                .popover(isPresented: $showFolderPicker, arrowEdge: .bottom) {
+                    FolderFilterPopover(model: model) {
+                        showFolderPicker = false
+                    }
+                }
+
+                if summary.hasActiveFilter {
+                    Button("Show All") {
+                        model.setFilter { $0.folders = [] }
+                    }
+                    .help("Show photos from all open folders")
+                    .accessibilityLabel("Show all folders")
+                }
+
+                Text(summary.inlineCaption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 0)
             }
         }
     }
