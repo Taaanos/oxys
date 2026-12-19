@@ -135,7 +135,7 @@ struct FolderView: View {
 
     static func subtitle(_ folder: FolderModel, selectedCount: Int, reloadKey: String) -> String {
         guard case .photos = folder.content else { return "" }
-        let totalVideos = folder.photos.reduce(0) { $0 + ($1.isVideo ? 1 : 0) }
+        let totalVideos = folder.videoCount
         let totalPhotos = folder.photos.count - totalVideos
         let shownCount = folder.filter.isNarrowing ? folder.visible.count : folder.photos.count
         let counts = TimelineSubtitle.Counts(

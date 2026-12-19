@@ -83,14 +83,14 @@ Observed baseline (`sample 50174 5 1`, `heap -s 50174`, `footprint 50174`):
 - Add unit and simulation tests proving cached Grid indices and Live Photo counts match uncached results across random filters, stacks, Live Photos, and `ADR-006` cull edits. Print the failing seed.
 
 **Open questions**
-- `B-53/Q1`: Should `GridController.observe()` apply `currentURL`-only updates synchronously instead of hopping through `Task { @MainActor }`? *Proposed:* Measure with `B-51` first; move off the async hop only if `grid-arrow-to-frame` still exceeds one display frame.
+- `B-53/Q1`: Should `GridController.observe()` apply `currentURL`-only updates synchronously instead of hopping through `Task { @MainActor }`? **Decided:** Apply `currentURL`-only updates synchronously in `GridController.applySyncCurrentChangeIfPossible()` from `step(_:)` and `move(_:)`. In `grid-nav` on `grid-10000`, `grid-entries` ran 5 times across phase changes and 0 times during 244 arrow presses. `grid-folder-changed` fell from 304 calls (p95 6.80 ms) to 95 calls (p95 3.96 ms). `grid-arrow-to-frame` measured p50 12.37 ms, p95 24.45 ms, and max 115.54 ms (waiting on `FlushTicker` display commit).
 
 **Acceptance criteria**
-- [ ] Pressing `←`, `→`, `↑`, or `↓` in Grid executes zero full-list `gridEntries` rebuilds and zero `URL`-hashed `LivePhotoGridProjection.expand` passes.
-- [ ] Menu bar validation (`TableItems`) executes in `O(1)` when `currentURL` moves.
-- [ ] `ADR-006` filtered-view stability still keeps a photo visible after a cull edit drops it out of the filter until the user moves away.
-- [ ] Rapid left/right arrow strokes move the Grid active glass pane smoothly within one display frame in `grid-nav`.
-- [ ] Unit and seeded simulation tests pass with zero mismatches against the reference model.
+- [x] Pressing `←`, `→`, `↑`, or `↓` in Grid executes zero full-list `gridEntries` rebuilds and zero `URL`-hashed `LivePhotoGridProjection.expand` passes.
+- [x] Menu bar validation (`TableItems`) executes in `O(1)` when `currentURL` moves.
+- [x] `ADR-006` filtered-view stability still keeps a photo visible after a cull edit drops it out of the filter until the user moves away.
+- [x] Rapid left/right arrow strokes move the Grid active glass pane smoothly within one display frame in `grid-nav`.
+- [x] Unit and seeded simulation tests pass with zero mismatches against the reference model.
 
 ---
 

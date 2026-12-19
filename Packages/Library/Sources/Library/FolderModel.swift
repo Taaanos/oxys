@@ -142,7 +142,9 @@ public final class FolderModel {
     public private(set) var content: Content = .none
     public private(set) var isReadingCaptureTimes = false
     public private(set) var isReadingSidecars = false
-    public private(set) var livePhotoPairs: [URL: LivePhotoPair] = [:]
+    public private(set) var livePhotoPairs: [URL: LivePhotoPair] = [:] {
+        didSet { livePhotoPairsEpoch &+= 1 }
+    }
     public private(set) var splitLivePhotoStills: Set<URL> = []
     public private(set) var splitLivePhotoPairs: [URL: LivePhotoPair] = [:]
     public private(set) var isResolvingLivePhotos = false
@@ -175,31 +177,103 @@ public final class FolderModel {
     public var burstScope: BurstScope = .acrossFolders
 
     /// Collapsed/expanded state for bursts in Grid.
-    public var burstExpansion = BurstExpansionState()
+    public var burstExpansion = BurstExpansionState() {
+        didSet {
+            if burstExpansion != oldValue {
+                burstExpansionEpoch &+= 1
+            }
+        }
+    }
 
     /// Collapsed/expanded state for Live Photo pairs in Grid (ADR-018, B-35).
-    public var livePhotoExpansion = LivePhotoExpansionState()
+    public var livePhotoExpansion = LivePhotoExpansionState() {
+        didSet {
+            if livePhotoExpansion != oldValue {
+                livePhotoExpansionEpoch &+= 1
+            }
+        }
+    }
 
     /// The filter and sort bar's settings (M-20).
     public private(set) var filter = PhotoFilter() { didSet { visibleVersion &+= 1 } }
 
+    private struct GridProjectionKey: Equatable {
+        let listEpoch: Int
+        let visibleVersion: Int
+        let effectiveKeeping: URL?
+        let stackRule: StackRule
+        let burstScope: BurstScope
+        let burstExpansionEpoch: Int
+        let livePhotoPairsEpoch: Int
+        let livePhotoExpansionEpoch: Int
+    }
+
     @ObservationIgnored private var visibleVersion = 0
-    @ObservationIgnored private var visibleCache: (version: Int, keeping: URL?, photos: [Photo])?
+    @ObservationIgnored private var visibleCache: (version: Int, keeping: URL?, photos: [Photo], indexByURL: [URL: Int]?)?
+    @ObservationIgnored internal private(set) var visibleBuildCount = 0
     @ObservationIgnored private var burstCache: (epoch: Int, rule: StackRule, scope: BurstScope, members: [URL: BurstMember])?
+    @ObservationIgnored private var burstExpansionEpoch = 0
+    @ObservationIgnored private var livePhotoPairsEpoch = 0
+    @ObservationIgnored private var livePhotoExpansionEpoch = 0
+    @ObservationIgnored private var gridProjectionRevision = 0
+    @ObservationIgnored private var gridProjectionCache: (key: GridProjectionKey, snapshot: GridProjectionSnapshot)?
+    @ObservationIgnored internal private(set) var gridProjectionBuildCount = 0
+    @ObservationIgnored private var videoCountCache: (epoch: Int, count: Int)?
+    @ObservationIgnored internal private(set) var videoCountBuildCount = 0
     @ObservationIgnored private var folderLabelsCache: (ids: [ObjectIdentifier], labels: [URL: String])?
     @ObservationIgnored internal private(set) var folderLabelsBuildCount = 0
+
+    /// Total video count in `photos`, cached with `listEpoch`.
+    public var videoCount: Int {
+        let all = photos
+        if let cache = videoCountCache, cache.epoch == listEpoch {
+            return cache.count
+        }
+        let count = all.reduce(0) { $0 + ($1.isVideo ? 1 : 0) }
+        videoCountCache = (listEpoch, count)
+        videoCountBuildCount &+= 1
+        return count
+    }
+
+    private func effectiveKeepingURL(for currentFilter: PhotoFilter) -> URL? {
+        guard currentFilter.isNarrowing, let currentURL else { return nil }
+        guard let index = position(of: currentURL) else { return nil }
+        return currentFilter.matches(photos[index]) ? nil : currentURL
+    }
+
+    private func visibleIndex(of url: URL) -> Int? {
+        _ = photos
+        let currentFilter = filter
+        if !currentFilter.isNarrowing && currentFilter.isDefaultSort {
+            return position(of: url)
+        }
+        _ = visible
+        guard var cache = visibleCache else { return nil }
+        if cache.indexByURL == nil {
+            var map: [URL: Int] = [:]
+            map.reserveCapacity(cache.photos.count)
+            for (index, photo) in cache.photos.enumerated() where map[photo.url] == nil {
+                map[photo.url] = index
+            }
+            cache.indexByURL = map
+            visibleCache = cache
+        }
+        return cache.indexByURL?[url]
+    }
 
     /// The photos that pass the filter, in the chosen order: what Grid shows and what the arrow keys walk. The
     /// current photo stays in the list after a decision takes it out of the filter, until it stops being
     /// current, so the view never jumps under the photographer's fingers (G-6).
     public var visible: [Photo] {
         let all = photos
-        guard filter.isNarrowing || !filter.isDefaultSort else { return all }
-        let keeping = filter.isNarrowing ? currentURL : nil
+        let currentFilter = filter
+        guard currentFilter.isNarrowing || !currentFilter.isDefaultSort else { return all }
+        let keeping = effectiveKeepingURL(for: currentFilter)
         if let cache = visibleCache, cache.version == visibleVersion, cache.keeping == keeping { return cache.photos }
-        let labels = filter.sortKey.usesFolderLabels ? folderLabels : [:]
-        let result = filter.apply(to: all, keeping: keeping, folderLabels: labels)
-        visibleCache = (visibleVersion, keeping, result)
+        let labels = currentFilter.sortKey.usesFolderLabels ? folderLabels : [:]
+        let result = currentFilter.apply(to: all, keeping: keeping, folderLabels: labels)
+        visibleCache = (visibleVersion, keeping, result, nil)
+        visibleBuildCount &+= 1
         return result
     }
 
@@ -268,6 +342,7 @@ public final class FolderModel {
     @ObservationIgnored private var observerTokens: [(source: FolderSource, id: UUID)] = []
     @ObservationIgnored private var sourcesByFolder: [URL: FolderSource] = [:]
     @ObservationIgnored private var positionCache: [URL: Int] = [:]
+    @ObservationIgnored private var positionCacheEpoch = -1
     @ObservationIgnored private var contentIdentifierCache: [ContentIDCacheKey: ContentIdentifier?] = [:]
     @ObservationIgnored private var stillURLByVideoURL: [URL: URL] = [:]
     @ObservationIgnored private var splitStillURLByVideoURL: [URL: URL] = [:]
@@ -333,6 +408,7 @@ public final class FolderModel {
         photos = []
         listEpoch &+= 1
         positionCache.removeAll(keepingCapacity: true)
+        positionCacheEpoch = -1
         livePhotoResolutionTask?.cancel()
         livePhotoResolutionTask = nil
         livePhotoGeneration &+= 1
@@ -586,6 +662,7 @@ public final class FolderModel {
         photos = merged
         listEpoch &+= 1
         positionCache.removeAll(keepingCapacity: true)
+        positionCacheEpoch = -1
         registerScannedFolderAliasesIfCached()
         content = resolvedContent(hasPhotos: !merged.isEmpty)
 
@@ -727,10 +804,20 @@ public final class FolderModel {
     }
 
     private func position(of url: URL) -> Int? {
-        if let i = positionCache[url], i < photos.count, photos[i].url == url { return i }
-        positionCache.removeAll(keepingCapacity: true)
-        for (i, photo) in photos.enumerated() { positionCache[photo.url] = i }
+        if positionCacheEpoch != listEpoch {
+            positionCache.removeAll(keepingCapacity: true)
+            positionCache.reserveCapacity(photos.count)
+            for (i, photo) in photos.enumerated() where positionCache[photo.url] == nil {
+                positionCache[photo.url] = i
+            }
+            positionCacheEpoch = listEpoch
+        }
         return positionCache[url]
+    }
+
+    /// Returns the photo in `photos` matching `url` in `O(1)` time.
+    public func photo(for url: URL) -> Photo? {
+        position(of: url).map { photos[$0] }
     }
 
     // MARK: session (V-15)
@@ -830,15 +917,14 @@ public final class FolderModel {
 
     public var currentIndex: Int? {
         guard let currentURL else { return nil }
-        return visible.firstIndex { $0.url == currentURL }
+        return visibleIndex(of: currentURL)
     }
 
     /// One-based position of `url` in `visible` (B-44). Maps a Live Photo video URL to its still photo.
     public func visiblePosition(for url: URL) -> PhotoPosition? {
         let canonical = stillURLByVideoURL[url] ?? url
-        let shown = visible
-        guard let offset = shown.firstIndex(where: { $0.url == canonical }) else { return nil }
-        return PhotoPosition(zeroBasedIndex: offset, total: shown.count)
+        guard let offset = visibleIndex(of: canonical) else { return nil }
+        return PhotoPosition(zeroBasedIndex: offset, total: visible.count)
     }
 
     /// Every file Reveal in Finder selects: each target frame's RAW and, for a pair, its JPEG (V-10/Q5).
@@ -945,21 +1031,58 @@ public final class FolderModel {
     /// True when bursts can be grouped and collapsed in Grid.
     public var canCollapseBursts: Bool { stackRule.isEnabled && filter.sortKey == .captureTime }
 
-    /// Grid cells after folding collapsed multi-frame bursts and expanding any expanded Live Photo pairs.
-    public var gridEntries: [BurstGridEntry] {
-        Perf.measure(.gridEntries) {
+    /// Cached Grid projection containing projected entries, URL index lookup, and Live Photo/burst summaries (B-53).
+    public var gridProjection: GridProjectionSnapshot {
+        // Always read every observable input so SwiftUI and `withObservationTracking` register dependencies on cache hits.
+        _ = photos
+        let currentFilter = filter
+        let rule = stackRule
+        let scope = burstScope
+        let bExpansion = burstExpansion
+        let pairs = livePhotoPairs
+        let lpExpansion = livePhotoExpansion
+        let keeping = effectiveKeepingURL(for: currentFilter)
+
+        let key = GridProjectionKey(
+            listEpoch: listEpoch,
+            visibleVersion: visibleVersion,
+            effectiveKeeping: keeping,
+            stackRule: rule,
+            burstScope: scope,
+            burstExpansionEpoch: burstExpansionEpoch,
+            livePhotoPairsEpoch: livePhotoPairsEpoch,
+            livePhotoExpansionEpoch: livePhotoExpansionEpoch
+        )
+        if let cache = gridProjectionCache, cache.key == key {
+            return cache.snapshot
+        }
+
+        let snapshot = Perf.measure(.gridEntries) {
             let shown = visible
-            let base = canCollapseBursts
-                ? BurstGrouping.gridEntries(from: shown, members: burstMembers, expansion: burstExpansion)
-                : shown.map { BurstGridEntry(photo: $0, burst: nil) }
-            let allowExpandedVideo = !(filter.isNarrowing && filter.mediaType == .photos)
-            return LivePhotoGridProjection.expand(
-                entries: base,
-                pairs: livePhotoPairs,
-                expansion: livePhotoExpansion,
-                allowExpandedVideo: allowExpandedVideo
+            let collapsible = rule.isEnabled && currentFilter.sortKey == .captureTime
+            let members = collapsible ? burstMembers : [:]
+            let allowExpandedVideo = !(currentFilter.isNarrowing && currentFilter.mediaType == .photos)
+            gridProjectionRevision &+= 1
+            return GridProjectionSnapshot.build(
+                revision: gridProjectionRevision,
+                shown: shown,
+                canCollapseBursts: collapsible,
+                burstMembers: members,
+                burstExpansion: bExpansion,
+                livePhotoPairs: pairs,
+                livePhotoExpansion: lpExpansion,
+                allowExpandedVideo: allowExpandedVideo,
+                trustPhotoLivePhotoFlag: true
             )
         }
+        gridProjectionBuildCount &+= 1
+        gridProjectionCache = (key, snapshot)
+        return snapshot
+    }
+
+    /// Grid cells after folding collapsed multi-frame bursts and expanding any expanded Live Photo pairs.
+    public var gridEntries: [BurstGridEntry] {
+        gridProjection.entries
     }
 
     /// Still URL for `url` when it belongs to a Live Photo pair (still or paired MOV), else nil.
@@ -970,18 +1093,12 @@ public final class FolderModel {
 
     /// Distinct Live Photo still URLs currently visible as expandable cells in Grid (excludes collapsed burst covers).
     public var visibleLivePhotoStillURLs: Set<URL> {
-        var result = Set<URL>()
-        for entry in gridEntries where entry.burst?.isCollapsed != true {
-            if let livePhoto = entry.livePhoto {
-                result.insert(livePhoto.stillURL)
-            }
-        }
-        return result
+        gridProjection.visibleLivePhotoStillURLs
     }
 
     /// True when every visible Live Photo in Grid is expanded (or default mode is expanded when none are visible).
     public var areAllLivePhotosExpanded: Bool {
-        livePhotoExpansion.areAllExpanded(in: visibleLivePhotoStillURLs)
+        gridProjection.areAllLivePhotosExpanded
     }
 
     /// Toggles a single Live Photo pair between collapsed (1 cell) and expanded (2 cells) in Grid.
@@ -1122,23 +1239,22 @@ public final class FolderModel {
 
     /// Multi-frame burst IDs currently visible in Grid.
     public var visibleBurstIDs: Set<Int> {
-        guard canCollapseBursts else { return [] }
-        return Set(gridEntries.compactMap { $0.burst?.burstID })
+        gridProjection.visibleBurstIDs
     }
 
     /// True when every visible burst in Grid is collapsed (or default mode is collapsed when no bursts exist).
     public var areAllBurstsCollapsed: Bool {
-        burstExpansion.areAllCollapsed(in: visibleBurstIDs)
+        gridProjection.areAllBurstsCollapsed
     }
 
     /// Index in `gridEntries` for `url`, matching either a visible cell or a hidden frame inside a collapsed stack.
     public func gridIndex(for url: URL) -> Int? {
-        gridEntries.firstIndex { $0.contains(url) }
+        gridProjection.index(for: url)
     }
 
     /// The active photo's cell index in Grid.
     public var currentGridIndex: Int? {
-        currentURL.flatMap { gridIndex(for: $0) }
+        currentURL.flatMap { gridProjection.index(for: $0) }
     }
 
     /// All visible photos in the active photo's burst, for Loupe's burst mini-filmstrip.
@@ -1150,13 +1266,12 @@ public final class FolderModel {
     /// Returns collapsed burst IDs represented by any URL in `urls`.
     public func collapsedBurstIDs(for urls: [URL]) -> Set<Int> {
         guard canCollapseBursts, !urls.isEmpty else { return [] }
-        let targetSet = Set(urls)
+        let projection = gridProjection
         var ids = Set<Int>()
-        for entry in gridEntries {
-            if case .collapsed(let burstID, _, let members) = entry.burst,
-               targetSet.contains(entry.photo.url) || members.contains(where: { targetSet.contains($0) }) {
-                ids.insert(burstID)
-            }
+        for url in urls {
+            guard let index = projection.index(for: url),
+                  case .collapsed(let burstID, _, _) = projection.entries[index].burst else { continue }
+            ids.insert(burstID)
         }
         return ids
     }
@@ -1185,33 +1300,39 @@ public final class FolderModel {
     /// Normalizes `currentURL` to the stack cover when it points to a hidden frame inside a collapsed stack.
     @discardableResult
     public func normalizeForGridEntry() -> Bool {
-        let entries = gridEntries
-        let shownPhotos = entries.map(\.photo)
+        let projection = gridProjection
+        let shownPhotos = projection.entries.map(\.photo)
         selection.retain(shownPhotos)
-        guard let resolved = BurstGrouping.gridCoverURL(for: currentURL, in: entries),
-              resolved != currentURL else {
+        guard let currentURL,
+              let index = projection.index(for: currentURL) else {
             return false
         }
-        currentURL = resolved
+        let resolved = projection.entries[index].photo.url
+        guard resolved != currentURL else { return false }
+        self.currentURL = resolved
         return true
     }
 
     private func normalizeSelectionForCollapsedBursts() {
-        let entries = gridEntries
-        let shownPhotos = entries.map(\.photo)
+        let projection = gridProjection
+        let shownPhotos = projection.entries.map(\.photo)
         selection.retain(shownPhotos)
         loupeSelection.retain(visible)
-        if let resolved = BurstGrouping.gridCoverURL(for: currentURL, in: entries), resolved != currentURL {
-            self.currentURL = resolved
+        if let currentURL, let index = projection.index(for: currentURL) {
+            let resolved = projection.entries[index].photo.url
+            if resolved != currentURL {
+                self.currentURL = resolved
+            }
         }
     }
 
     /// Moves the active photo across `gridEntries` (skipping hidden frames inside collapsed stacks).
     @discardableResult
     public func moveInGrid(_ step: Step) -> Bool {
-        let entries = gridEntries
+        let projection = gridProjection
+        let entries = projection.entries
         guard !entries.isEmpty else { return false }
-        let from = currentGridIndex ?? 0
+        let from = currentURL.flatMap { projection.index(for: $0) } ?? 0
         let to = switch step {
         case .next: min(from + 1, entries.count - 1)
         case .previous: max(from - 1, 0)
@@ -1227,7 +1348,7 @@ public final class FolderModel {
     /// Makes the Grid cell at `index` active.
     @discardableResult
     public func setCurrentInGrid(index: Int) -> Bool {
-        let entries = gridEntries
+        let entries = gridProjection.entries
         guard entries.indices.contains(index) else { return false }
         let targetURL = entries[index].photo.url
         guard targetURL != currentURL else { return false }
@@ -1259,9 +1380,10 @@ public final class FolderModel {
     @discardableResult
     public func moveBurstInGrid(direction: Int) -> Bool {
         guard canCollapseBursts else { return false }
-        let entries = gridEntries
+        let projection = gridProjection
+        let entries = projection.entries
         guard !entries.isEmpty else { return false }
-        let from = currentGridIndex ?? 0
+        let from = currentURL.flatMap { projection.index(for: $0) } ?? 0
         let to = BurstGrouping.stepInGrid(entries: entries, current: from, direction: direction)
         let targetURL = entries[to].photo.url
         guard targetURL != currentURL else { return false }
@@ -1354,8 +1476,13 @@ public final class FolderModel {
     /// Makes the photo at `url` the current one (a click in Grid, an arrow key). Ignored for a URL not in the folder.
     @discardableResult
     public func setCurrent(_ url: URL) -> Bool {
-        guard url != currentURL,
-              visible.contains(where: { $0.url == url }) || gridEntries.contains(where: { $0.photo.url == url }) else { return false }
+        guard url != currentURL else { return false }
+        let isPresent = visibleIndex(of: url) != nil || {
+            let projection = gridProjection
+            guard let index = projection.index(for: url) else { return false }
+            return projection.entries[index].photo.url == url
+        }()
+        guard isPresent else { return false }
         currentURL = url
         return true
     }

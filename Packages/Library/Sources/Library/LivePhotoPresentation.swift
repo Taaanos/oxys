@@ -109,25 +109,75 @@ public enum LivePhotoGridProjection {
         entries: [BurstGridEntry],
         pairs: [URL: LivePhotoPair],
         expansion: LivePhotoExpansionState,
-        allowExpandedVideo: Bool = true
+        allowExpandedVideo: Bool = true,
+        trustPhotoLivePhotoFlag: Bool = false
     ) -> [BurstGridEntry] {
         guard !entries.isEmpty, !pairs.isEmpty else { return entries }
-        var result: [BurstGridEntry] = []
-        result.reserveCapacity(entries.count)
+        let mayExpand = allowExpandedVideo && (expansion.defaultMode == .expanded || !expansion.overrides.isEmpty)
 
-        for entry in entries {
+        func pairedValue(for photo: Photo) -> LivePhotoPair? {
+            if trustPhotoLivePhotoFlag {
+                guard photo.livePhotoVideo != nil else { return nil }
+                return pairs[photo.url]
+            }
+            guard LivePhotoPairing.isEligibleStill(photo) else { return nil }
+            return pairs[photo.url]
+        }
+
+        if !mayExpand {
+            var result: [BurstGridEntry]?
+            for index in entries.indices {
+                let entry = entries[index]
+                let desiredState: LivePhotoCellState? = pairedValue(for: entry.photo).map { _ in
+                    .collapsed(stillURL: entry.photo.url)
+                }
+                if entry.livePhoto != desiredState {
+                    if result == nil {
+                        result = entries
+                    }
+                    result?[index] = BurstGridEntry(photo: entry.photo, burst: entry.burst, livePhoto: desiredState)
+                }
+            }
+            return result ?? entries
+        }
+
+        var result: [BurstGridEntry]?
+        for index in entries.indices {
+            let entry = entries[index]
             if entry.burst?.isCollapsed == true {
-                let state: LivePhotoCellState? = pairs[entry.photo.url] != nil ? .collapsed(stillURL: entry.photo.url) : nil
-                result.append(BurstGridEntry(photo: entry.photo, burst: entry.burst, livePhoto: state))
+                let state: LivePhotoCellState? = pairedValue(for: entry.photo).map { _ in
+                    .collapsed(stillURL: entry.photo.url)
+                }
+                if entry.livePhoto != state {
+                    if result == nil {
+                        var copy: [BurstGridEntry] = []
+                        copy.reserveCapacity(entries.count + pairs.count)
+                        copy.append(contentsOf: entries[..<index])
+                        result = copy
+                    }
+                }
+                result?.append(BurstGridEntry(photo: entry.photo, burst: entry.burst, livePhoto: state))
                 continue
             }
 
-            guard let pair = pairs[entry.photo.url] else {
-                result.append(BurstGridEntry(photo: entry.photo, burst: entry.burst, livePhoto: nil))
+            guard let pair = pairedValue(for: entry.photo) else {
+                if entry.livePhoto != nil, result == nil {
+                    var copy: [BurstGridEntry] = []
+                    copy.reserveCapacity(entries.count + pairs.count)
+                    copy.append(contentsOf: entries[..<index])
+                    result = copy
+                }
+                result?.append(BurstGridEntry(photo: entry.photo, burst: entry.burst, livePhoto: nil))
                 continue
             }
 
-            if allowExpandedVideo && expansion.isExpanded(pair.still.url) {
+            if expansion.isExpanded(pair.still.url) {
+                if result == nil {
+                    var copy: [BurstGridEntry] = []
+                    copy.reserveCapacity(entries.count + pairs.count)
+                    copy.append(contentsOf: entries[..<index])
+                    result = copy
+                }
                 let stillBurst: BurstCellState?
                 let videoBurst: BurstCellState?
                 switch entry.burst {
@@ -138,7 +188,7 @@ public enum LivePhotoGridProjection {
                     stillBurst = entry.burst
                     videoBurst = nil
                 }
-                result.append(BurstGridEntry(
+                result?.append(BurstGridEntry(
                     photo: entry.photo,
                     burst: stillBurst,
                     livePhoto: .expandedStill(stillURL: pair.still.url)
@@ -146,21 +196,28 @@ public enum LivePhotoGridProjection {
                 var syncedVideo = pair.video
                 syncedVideo.decision = entry.photo.decision
                 syncedVideo.sidecar = entry.photo.sidecar
-                result.append(BurstGridEntry(
+                result?.append(BurstGridEntry(
                     photo: syncedVideo,
                     burst: videoBurst,
                     livePhoto: .expandedVideo(stillURL: pair.still.url)
                 ))
             } else {
-                result.append(BurstGridEntry(
+                let state = LivePhotoCellState.collapsed(stillURL: pair.still.url)
+                if entry.livePhoto != state, result == nil {
+                    var copy: [BurstGridEntry] = []
+                    copy.reserveCapacity(entries.count + pairs.count)
+                    copy.append(contentsOf: entries[..<index])
+                    result = copy
+                }
+                result?.append(BurstGridEntry(
                     photo: entry.photo,
                     burst: entry.burst,
-                    livePhoto: .collapsed(stillURL: pair.still.url)
+                    livePhoto: state
                 ))
             }
         }
 
-        return result
+        return result ?? entries
     }
 }
 

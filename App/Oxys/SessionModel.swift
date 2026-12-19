@@ -1328,7 +1328,7 @@ final class SessionModel: Identifiable {
             modalOverlay = .editorChooser(index: index)
         }
         commands.register("file.extract", isAvailable: { [unowned self] in
-            !extract.isRunning && MediaActionPolicy.allowsExport(targets: fileActionTargets, in: folder.photos)
+            !extract.isRunning && MediaActionPolicy.allowsExport(targets: fileActionTargets) { folder.photo(for: $0) }
         }) { [unowned self] _ in
             exportPhotos()
         }
@@ -1392,7 +1392,8 @@ final class SessionModel: Identifiable {
                 inGrid: commands.mode == .grid,
                 current: folder.currentPhoto,
                 selection: folder.selection.urls,
-                visible: folder.visible
+                visible: folder.visible,
+                hasAtLeastTwoPhotos: !folder.filter.isNarrowing ? (folder.photos.count - folder.videoCount >= 2) : nil
             )
         }) { [unowned self] _ in
             if compare.begin(from: commands.mode) { commands.mode = .compare }

@@ -85,12 +85,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private var entries: [BurstGridEntry] = []
     private var photos: [Photo] = []
     private var burstMarks: [BurstMark?] = []
+    /// Maps every displayed cell URL and collapsed burst member URL to its cell index.
     private var indexByURL: [URL: Int] = [:]
-    /// Maps hidden member URLs of collapsed bursts to their collapsed Grid cell index.
-    private var indexByCollapsedMemberURL: [URL: Int] = [:]
     /// The positions of the pairs by the file whose pixels the cell shows (the JPEG of a RAW+JPEG pair, V-10);
     /// any other photo shows its own file, so `index(ofShown:)` falls back to `indexByURL`.
     private var indexByShownURL: [URL: Int] = [:]
+    private var shownProjectionRevision: Int?
     private var shownCurrent: URL?
     private var wantedRange: Range<Int> = 0..<0
     private var wantedEdge = 0
@@ -181,12 +181,15 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         videoLoader.batchHost = scroll
         loupe.fallbackHost = scroll
 
-        entries = folder.gridEntries
+        let projection = folder.gridProjection
+        shownProjectionRevision = projection.revision
+        entries = projection.entries
         photos = entries.map(\.photo)
+        indexByURL = projection.indexByURL
         burstMarks = folder.burstMarks(for: photos)
         shownRevision = currentRevision
         syncLayoutSections()
-        reindex()
+        rebuildShownURLIndex()
         shownCurrent = folder.currentURL
         shownSelection = folder.selection.urls
         observe()
@@ -302,6 +305,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         }
         if attached != nil {
             pendingArrowTokens.append(token)
+            applySyncCurrentChangeIfPossible()
         } else {
             Perf.end(token)
         }
@@ -317,9 +321,26 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         }
         if attached != nil {
             pendingArrowTokens.append(token)
+            applySyncCurrentChangeIfPossible()
         } else {
             Perf.end(token)
         }
+    }
+
+    private func applySyncCurrentChangeIfPossible() {
+        guard let attached else { return }
+        let projection = folder.gridProjection
+        guard projection.revision == shownProjectionRevision,
+              shownCurrent != folder.currentURL else { return }
+        let previous = shownCurrent
+        shownCurrent = folder.currentURL
+        if let previous, let i = gridIndex(for: previous) { refresh(index: i) }
+        if let current = shownCurrent, let i = gridIndex(for: current) {
+            refresh(index: i)
+            announce(label(for: entries[i]))
+            scrollToIndex(i)
+        }
+        flushPendingArrowTokens(on: attached.scrollView)
     }
 
     /// `⇧`-arrow: moves the active photo like the plain arrow and selects the range to it (M-19).
@@ -360,6 +381,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             _ = folder.currentURL
             _ = folder.selection
             _ = folder.stackRule
+            _ = folder.burstScope
             _ = folder.burstExpansion
             _ = folder.livePhotoExpansion
             _ = folder.livePhotoPairs
@@ -394,17 +416,48 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private func folderChanged() {
         guard let attached else { return }
         defer { observe() }
+        let projection = folder.gridProjection
+        if projection.revision == shownProjectionRevision
+            && folder.selection.urls == shownSelection
+            && shownCurrent == folder.currentURL {
+            flushPendingArrowTokens(on: attached.scrollView)
+            return
+        }
         let token = Perf.begin(.gridFolderChanged)
         defer { Perf.end(token) }
-        let newEntries = folder.gridEntries
+        if projection.revision == shownProjectionRevision {
+            let selection = folder.selection.urls
+            if selection != shownSelection {
+                for url in selection.symmetricDifference(shownSelection) {
+                    if let i = gridIndex(for: url) { refresh(index: i) }
+                }
+                announceSelection(selection.count)
+                shownSelection = selection
+            }
+            if shownCurrent != folder.currentURL {
+                let previous = shownCurrent
+                shownCurrent = folder.currentURL
+                if let previous, let i = gridIndex(for: previous) { refresh(index: i) }
+                if let current = shownCurrent, let i = gridIndex(for: current) {
+                    refresh(index: i)
+                    announce(label(for: entries[i]))
+                    scrollToIndex(i)
+                }
+            }
+            flushPendingArrowTokens(on: attached.scrollView)
+            return
+        }
+        let newEntries = projection.entries
         let new = newEntries.map(\.photo)
         let old = photos
         let entriesChanged = newEntries != entries
         let revision = currentRevision
         let sameList = new.count == old.count && ((revision != nil && revision == shownRevision) || zip(new, old).allSatisfy { $0.url == $1.url })
         shownRevision = revision
+        shownProjectionRevision = projection.revision
         entries = newEntries
         photos = new
+        indexByURL = projection.indexByURL
         let newMarks = folder.burstMarks(for: new)
         let marksChanged = newMarks != burstMarks
         burstMarks = newMarks
@@ -415,7 +468,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             // place in the middle of the flick.
             let currentWasOnScreen = shownCurrent.flatMap { gridIndex(for: $0) }.map { wantedRange.contains($0) } ?? true
             let keepsPlace = new.count == old.count && !currentWasOnScreen
-            reindex()
+            rebuildShownURLIndex()
             // The same number of photos in another order (the capture times arriving): the cells on screen stay and
             // show their new photos. A reload would drop them and make about a hundred new ones, 30 ms (P-08).
             if new.count == old.count { refreshAllVisible() } else { attached.collectionView.reloadData() }
@@ -447,8 +500,8 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             if let current = shownCurrent, let i = gridIndex(for: current) {
                 refresh(index: i)
                 announce(label(for: entries[i]))
+                scrollToIndex(i)
             }
-            scrollToCurrent()
         }
         if marksChanged || decisionChanged || entriesChanged { updateBurstBands() }
         flushPendingArrowTokens(on: attached.scrollView)
@@ -463,33 +516,30 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         return folder.listRevision
     }
 
-    private func reindex() {
-        // One pass, sized at once: hashing a URL is the cost (about 4 ms per 10,000), so a photo whose shown file is
-        // its own is left out of the second table.
-        indexByURL = [:]
-        indexByURL.reserveCapacity(photos.count)
-        indexByCollapsedMemberURL = [:]
+    private func rebuildShownURLIndex() {
         indexByShownURL = [:]
         for (i, entry) in entries.enumerated() {
-            let photo = entry.photo
-            indexByURL[photo.url] = i
-            if case .collapsed(_, _, let members) = entry.burst {
-                for url in members where url != photo.url { indexByCollapsedMemberURL[url] = i }
+            if let companion = entry.photo.companion {
+                indexByShownURL[companion.url] = i
             }
-            if let companion = photo.companion { indexByShownURL[companion.url] = i }
         }
     }
 
-    private func gridIndex(for url: URL) -> Int? { indexByURL[url] ?? indexByCollapsedMemberURL[url] }
+    private func gridIndex(for url: URL) -> Int? { indexByURL[url] }
 
     private func index(ofShown url: URL) -> Int? { indexByShownURL[url] ?? indexByURL[url] }
 
-    private func scrollToCurrent() {
-        guard let collectionView = attached?.collectionView, let index = folder.currentGridIndex else { return }
+    private func scrollToIndex(_ index: Int) {
+        guard let collectionView = attached?.collectionView else { return }
         collectionView.layoutSubtreeIfNeeded()
         let g = effectiveGeometry
         let rect = NSRect(x: 0, y: g.rowOrigin(of: index) - g.base.spacing, width: 1, height: g.base.itemSize + 2 * g.base.spacing)
         collectionView.scrollToVisible(rect)
+    }
+
+    private func scrollToCurrent() {
+        guard let index = shownCurrent.flatMap({ gridIndex(for: $0) }) ?? folder.currentGridIndex else { return }
+        scrollToIndex(index)
     }
 
     private func handleLayout() {
@@ -508,7 +558,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
         let g = effectiveGeometry
         let contentHeight = g.contentHeight(count: photos.count)
-        let currentRowOrigin = folder.currentGridIndex.map { g.rowOrigin(of: $0) }
+        let currentRowOrigin = (shownCurrent.flatMap { gridIndex(for: $0) } ?? folder.currentGridIndex).map { g.rowOrigin(of: $0) }
         let originY = state.restoredOriginY(
             contentHeight: contentHeight,
             viewportHeight: clip.bounds.height,

@@ -8,9 +8,23 @@ public enum MediaActionPolicy: Sendable {
     }
 
     /// True when Compare mode can open from the current Grid selection or active Loupe item.
-    public static func canEnterCompare(inGrid: Bool, current: Photo?, selection: Set<URL>, visible: [Photo]) -> Bool {
-        let photoCount = visible.reduce(0) { $0 + ($1.isVideo ? 0 : 1) }
-        guard photoCount >= 2 else { return false }
+    public static func canEnterCompare(
+        inGrid: Bool,
+        current: Photo?,
+        selection: Set<URL>,
+        visible: [Photo],
+        hasAtLeastTwoPhotos: Bool? = nil
+    ) -> Bool {
+        if let hasAtLeastTwoPhotos {
+            guard hasAtLeastTwoPhotos else { return false }
+        } else {
+            var photoCount = 0
+            for item in visible where !item.isVideo {
+                photoCount += 1
+                if photoCount >= 2 { break }
+            }
+            guard photoCount >= 2 else { return false }
+        }
         if inGrid {
             if !selection.isEmpty {
                 let selectedVisible = visible.filter { selection.contains($0.url) }
@@ -39,5 +53,13 @@ public enum MediaActionPolicy: Sendable {
     /// True when at least one selected or active target can be exported as a still photo.
     public static func allowsExport(targets: [URL], in photos: [Photo]) -> Bool {
         !exportablePhotoURLs(from: targets, in: photos).isEmpty
+    }
+
+    /// True when at least one target resolves to a non-video photo via `lookup`.
+    public static func allowsExport(targets: [URL], lookup: (URL) -> Photo?) -> Bool {
+        targets.contains { url in
+            guard let item = lookup(url) else { return false }
+            return !item.isVideo
+        }
     }
 }
