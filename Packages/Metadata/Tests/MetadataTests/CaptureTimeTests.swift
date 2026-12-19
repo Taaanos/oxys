@@ -226,6 +226,7 @@ import UniformTypeIdentifiers
         dateTimeOriginal: String = "2026:09:30 14:05:09",
         subseconds: String? = "25",
         offset: String? = "+02:00",
+        extraStrings: [(UInt16, String)] = [],
         exifPointerType: UInt16 = 4
     ) -> Data {
         var exifStrings: [(UInt16, Data)] = [
@@ -236,6 +237,9 @@ import UniformTypeIdentifiers
         }
         if let offset {
             exifStrings.append((0x9011, Data((offset + "\0").utf8)))
+        }
+        for (tag, value) in extraStrings {
+            exifStrings.append((tag, Data((value + "\0").utf8)))
         }
 
         // TIFF header (8) + IFD0 (2 + 12 + 4 = 18) -> Exif IFD starts at offset 26.
@@ -382,6 +386,74 @@ import UniformTypeIdentifiers
         #expect(CaptureTime.readDirect(in: Data(tiff.prefix(10))) == nil)
     }
 
+    @Test func readDirectFieldsUsesOnlyOffsetTimeOriginal() throws {
+        let conflicting = Self.buildTIFFWithExif(
+            dateTimeOriginal: "2026:08:25 13:37:24",
+            subseconds: "525",
+            offset: "+01:00",
+            extraStrings: [(0x9010, "+02:00"), (0x9012, "+03:00")]
+        )
+        let conflictingFields = try #require(CaptureTime.readDirectFields(in: conflicting))
+        #expect(conflictingFields == CaptureTime.Fields(
+            dateTimeOriginal: "2026:08:25 13:37:24",
+            subseconds: "525",
+            offset: "+01:00"
+        ))
+
+        let missingOriginalOffset = Self.buildTIFFWithExif(
+            dateTimeOriginal: "2026:08:25 13:37:24",
+            subseconds: nil,
+            offset: nil,
+            extraStrings: [(0x9010, "+02:00"), (0x9012, "+03:00")]
+        )
+        let missingFields = try #require(CaptureTime.readDirectFields(in: missingOriginalOffset))
+        #expect(missingFields == CaptureTime.Fields(
+            dateTimeOriginal: "2026:08:25 13:37:24",
+            subseconds: nil,
+            offset: nil
+        ))
+    }
+
+    @Test func syntheticTIFFAgreesAcrossDirectImageIOAndExifReader() throws {
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oxys-capturetime-tiff-\(UUID().uuidString).tif")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try #require(CGContext(
+            data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(ctx.makeImage())
+        let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 1, nil))
+        let props: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifDateTimeOriginal: "2026:09:30 14:05:09",
+                kCGImagePropertyExifSubsecTimeOriginal: "25",
+                kCGImagePropertyExifOffsetTimeOriginal: "+02:00",
+            ],
+        ]
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let expected = try #require(CaptureTime.parse(
+            dateTimeOriginal: "2026:09:30 14:05:09",
+            subseconds: "25",
+            offset: "+02:00",
+            timeZone: utc
+        ))
+        let direct = try #require(CaptureTime.readDirect(from: url, timeZone: utc))
+        let viaImageIO = try #require(CaptureTime.readViaImageIO(from: url, timeZone: utc))
+        let read = try #require(CaptureTime.read(from: url, timeZone: utc))
+        let exif = try #require(ExifReader.read(from: url)?.captureTime)
+
+        #expect(abs(direct.timeIntervalSince(expected)) < 1e-6)
+        #expect(abs(viaImageIO.timeIntervalSince(expected)) < 1e-6)
+        #expect(abs(read.timeIntervalSince(expected)) < 1e-6)
+        #expect(abs(exif.timeIntervalSince(expected)) < 1e-6)
+    }
+
     @Test func directFuzzNeverTrapsAcrossSeededMutations() {
         struct SplitMix64 {
             var state: UInt64
@@ -432,11 +504,9 @@ private let captureTimeTestDataDir = URL(fileURLWithPath: #filePath)
     .appendingPathComponent("TestData")
 
 @Suite struct CaptureTimeCorpusTests {
-    @Test(
-        .disabled("Pre-existing OffsetTimeOriginal mismatch between readDirect (tag 0x9011) and readViaImageIO on real TestData RAWs; surfaced after fixing 4-hop TestData path"),
-        .enabled(if: FileManager.default.fileExists(atPath: captureTimeTestDataDir.path))
-    )
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: captureTimeTestDataDir.path)))
     func directMatchesImageIOOnRealTestDataFiles() throws {
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
         let entries = try FileManager.default.contentsOfDirectory(
             at: captureTimeTestDataDir,
             includingPropertiesForKeys: [.isRegularFileKey],
@@ -446,13 +516,42 @@ private let captureTimeTestDataDir = URL(fileURLWithPath: #filePath)
         let files = entries.filter { photoExts.contains($0.pathExtension.lowercased()) }.sorted { $0.path < $1.path }
 
         var compared = 0
+        var withOffset = 0
+        var withoutOffset = 0
         for url in files {
             // Sequential: ImageIO / RawCamera must not be called concurrently in tests.
-            guard let viaImageIO = CaptureTime.readViaImageIO(from: url) else { continue }
-            let direct = try #require(CaptureTime.readDirect(from: url), "readDirect returned nil for \(url.lastPathComponent)")
-            #expect(abs(direct.timeIntervalSince(viaImageIO)) < 1e-6, "Mismatch for \(url.lastPathComponent)")
+            guard let imageIOFields = CaptureTime.readViaImageIOFields(from: url) else { continue }
+            let directFields = try #require(
+                CaptureTime.readDirectFields(from: url),
+                "readDirectFields returned nil for \(url.lastPathComponent)"
+            )
+            #expect(directFields.dateTimeOriginal == imageIOFields.dateTimeOriginal, "DateTimeOriginal mismatch for \(url.lastPathComponent)")
+            #expect(directFields.subseconds == imageIOFields.subseconds, "SubsecTimeOriginal mismatch for \(url.lastPathComponent)")
+
+            let viaImageIO = try #require(CaptureTime.readViaImageIO(from: url, timeZone: utc))
+            let direct = try #require(CaptureTime.readDirect(from: url, timeZone: utc))
+            if directFields.offset == imageIOFields.offset {
+                #expect(abs(direct.timeIntervalSince(viaImageIO)) < 1e-6, "Mismatch for \(url.lastPathComponent)")
+            } else {
+                #expect(imageIOFields.offset == nil, "ImageIO reported unexpected offset \(String(describing: imageIOFields.offset)) for \(url.lastPathComponent)")
+                let directOffset = try #require(directFields.offset, "Missing direct offset for \(url.lastPathComponent)")
+                let offsetSeconds = try #require(CaptureTime.secondsFromGMT(directOffset), "Invalid direct offset \(directOffset) for \(url.lastPathComponent)")
+                #expect(abs(viaImageIO.timeIntervalSince(direct) - Double(offsetSeconds)) < 1e-6, "Offset mismatch for \(url.lastPathComponent)")
+            }
+
+            let expectedRead = try #require(CaptureTime.read(from: url), "CaptureTime.read returned nil for \(url.lastPathComponent)")
+            let exifRead = try #require(ExifReader.read(from: url)?.captureTime, "ExifReader.read returned nil captureTime for \(url.lastPathComponent)")
+            #expect(abs(exifRead.timeIntervalSince(expectedRead)) < 1e-6, "ExifReader parity mismatch for \(url.lastPathComponent)")
+
+            if directFields.offset != nil {
+                withOffset += 1
+            } else {
+                withoutOffset += 1
+            }
             compared += 1
         }
         #expect(compared > 0)
+        #expect(withOffset > 0)
+        #expect(withoutOffset > 0)
     }
 }

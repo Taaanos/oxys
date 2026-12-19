@@ -109,6 +109,23 @@ import UniformTypeIdentifiers
         #expect(labels == ["Camera", "Lens", "Focal length", "Aperture", "Shutter", "ISO", "Exposure bias", "White balance",
                            "Metering", "Flash", "Taken", "Dimensions", "GPS"])
     }
+
+    @Test func parseHonorsOffsetTimeOriginal() throws {
+        let withOffset: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifDateTimeOriginal: "2026:09:30 14:05:09",
+                kCGImagePropertyExifSubsecTimeOriginal: "25",
+                kCGImagePropertyExifOffsetTimeOriginal: "+02:00",
+            ] as [CFString: Any],
+        ]
+        let actual = try #require(ExifReader.parse(withOffset).captureTime)
+        let expected = try #require(CaptureTime.parse(
+            dateTimeOriginal: "2026:09:30 14:05:09",
+            subseconds: "25",
+            offset: "+02:00"
+        ))
+        #expect(abs(actual.timeIntervalSince(expected)) < 1e-6)
+    }
 }
 
 @Suite struct ExifCacheTests {

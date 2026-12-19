@@ -2,13 +2,18 @@ import Foundation
 import ImageIO
 import Synchronization
 
-/// Reads EXIF through ImageIO without decoding pixels (M-16). The capture time comes from the same properties
-/// dictionary the other fields do, so M-01's scan and the info panel agree.
+/// Reads EXIF through ImageIO without decoding pixels (M-16). Capture times prefer direct header reads
+/// so the info panel and M-01's folder scan agree.
 public enum ExifReader {
     public static func read(from url: URL) -> ExifInfo? {
         guard let properties = properties(of: url) else { return nil }
         var info = parse(properties)
-        info.maker = MakerNoteReader.read(from: url)
+        let mapped = try? Data(contentsOf: url, options: .alwaysMapped)
+        // Apple's RawCamera plugin omits EXIF tag 0x9011 on RAW files; read directly so M-16 matches M-01.
+        if let mapped, let directTime = CaptureTime.readDirect(in: mapped) {
+            info.captureTime = directTime
+        }
+        info.maker = mapped.flatMap(MakerNoteReader.read(from:))
         if info.lens == nil { info.lens = info.maker?.lens }
         if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize { info.fileSize = ExifFormat.fileSize(size) }
         return info
@@ -44,11 +49,7 @@ public enum ExifReader {
         info.metering = number(exif[kCGImagePropertyExifMeteringMode]).flatMap { ExifFormat.meteringMode(Int($0)) }
         info.flash = number(exif[kCGImagePropertyExifFlash]).map { ExifFormat.flash(Int($0)) }
 
-        if let original = exif[kCGImagePropertyExifDateTimeOriginal] as? String {
-            info.captureTime = CaptureTime.parse(dateTimeOriginal: original,
-                                                 subseconds: exif[kCGImagePropertyExifSubsecTimeOriginal] as? String,
-                                                 offset: exif["OffsetTimeOriginal" as CFString] as? String)
-        }
+        info.captureTime = CaptureTime.imageIOFields(from: properties).flatMap { CaptureTime.parse($0) }
         if let w = number(properties[kCGImagePropertyPixelWidth]), let h = number(properties[kCGImagePropertyPixelHeight]), w > 0, h > 0 {
             info.dimensions = "\(Int(w)) × \(Int(h))"
         }

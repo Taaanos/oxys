@@ -5,42 +5,75 @@ import ImageIO
 
 /// Reads when a photo was taken without decoding any pixels (M-01). `ExifReader` (M-16) reads the same properties.
 public enum CaptureTime {
+    struct Fields: Sendable, Equatable {
+        let dateTimeOriginal: String
+        let subseconds: String?
+        let offset: String?
+    }
+
     /// `DateTimeOriginal` plus sub-seconds and the UTC offset when the camera recorded one.
     /// Reads directly from memory-mapped container headers first to avoid RawCamera concurrency races,
     /// falling back to ImageIO when needed.
-    public static func read(from url: URL) -> Date? {
-        readDirect(from: url) ?? readViaImageIO(from: url)
+    public static func read(from url: URL, timeZone: TimeZone = .current) -> Date? {
+        readDirect(from: url, timeZone: timeZone) ?? readViaImageIO(from: url, timeZone: timeZone)
     }
 
     /// Reads `DateTimeOriginal`, `SubSecTimeOriginal`, and `OffsetTimeOriginal` directly from a memory-mapped file
     /// without calling ImageIO or RawCamera.
-    public static func readDirect(from url: URL) -> Date? {
-        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
-        return readDirect(in: data)
+    public static func readDirect(from url: URL, timeZone: TimeZone = .current) -> Date? {
+        readDirectFields(from: url).flatMap { parse($0, timeZone: timeZone) }
     }
 
     /// Pure-Swift bounds-checked capture-time reader for TIFF-based RAWs, RAF, CR3, JPEG, and JXL.
     public static func readDirect(in data: Data, timeZone: TimeZone = .current) -> Date? {
-        guard let exif = exifDirectory(in: data),
-              let original = exif.string(0x9003)
-        else { return nil }
-        return parse(
-            dateTimeOriginal: original,
-            subseconds: exif.string(0x9291),
-            offset: exif.string(0x9011),
-            timeZone: timeZone
-        )
+        readDirectFields(in: data).flatMap { parse($0, timeZone: timeZone) }
     }
 
     /// Fallback ImageIO reader for formats not handled by `readDirect` (for example HEIC).
-    public static func readViaImageIO(from url: URL) -> Date? {
-        guard let properties = ExifReader.properties(of: url),
-              let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
+    /// Apple's RawCamera plugin omits EXIF tag `0x9011` (`OffsetTimeOriginal`) on RAW files,
+    /// so `readDirect` runs first for those containers.
+    public static func readViaImageIO(from url: URL, timeZone: TimeZone = .current) -> Date? {
+        readViaImageIOFields(from: url).flatMap { parse($0, timeZone: timeZone) }
+    }
+
+    static func readDirectFields(from url: URL) -> Fields? {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
+        return readDirectFields(in: data)
+    }
+
+    static func readDirectFields(in data: Data) -> Fields? {
+        guard let exif = exifDirectory(in: data),
+              let original = exif.string(0x9003)
+        else { return nil }
+        return Fields(
+            dateTimeOriginal: original,
+            subseconds: exif.string(0x9291),
+            offset: exif.string(0x9011)
+        )
+    }
+
+    static func imageIOFields(from properties: [CFString: Any]) -> Fields? {
+        guard let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any],
               let original = exif[kCGImagePropertyExifDateTimeOriginal] as? String
         else { return nil }
-        return parse(dateTimeOriginal: original,
-                     subseconds: exif[kCGImagePropertyExifSubsecTimeOriginal] as? String,
-                     offset: exif["OffsetTimeOriginal" as CFString] as? String)
+        return Fields(
+            dateTimeOriginal: original,
+            subseconds: exif[kCGImagePropertyExifSubsecTimeOriginal] as? String,
+            offset: exif[kCGImagePropertyExifOffsetTimeOriginal] as? String
+        )
+    }
+
+    static func readViaImageIOFields(from url: URL) -> Fields? {
+        ExifReader.properties(of: url).flatMap(imageIOFields(from:))
+    }
+
+    static func parse(_ fields: Fields, timeZone: TimeZone = .current) -> Date? {
+        parse(
+            dateTimeOriginal: fields.dateTimeOriginal,
+            subseconds: fields.subseconds,
+            offset: fields.offset,
+            timeZone: timeZone
+        )
     }
 
     private static func exifDirectory(in data: Data) -> TIFFDirectory? {
