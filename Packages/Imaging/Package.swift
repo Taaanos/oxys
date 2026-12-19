@@ -19,6 +19,12 @@ let package = Package(
         .executableTarget(name: "RawSpike", dependencies: ["Imaging"]),
         // B-21 spike tool: native macOS JXL decode, thumbnail, metadata, and encode capability probe.
         .executableTarget(name: "JxlSpike", dependencies: ["Imaging"]),
+        // B-58 spike tool: Vision FeaturePrint throughput, tiled BLAS matrix latency, and threshold calibration.
+        .executableTarget(
+            name: "SimilaritySpike",
+            dependencies: ["Imaging"],
+            cSettings: [.define("ACCELERATE_NEW_LAPACK")]
+        ),
         .testTarget(name: "ImagingTests", dependencies: ["Imaging", "Containers"]),
     ]
 )

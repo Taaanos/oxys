@@ -19,9 +19,9 @@ Keep originals untouched, keep photo folders clean, and keep rating edits stable
 - Record hardware, macOS build, raw numbers, and recommendations in `docs/spikes/visual-similarity.md`.
 
 **Acceptance criteria**
-- [ ] `SimilaritySpike` runs on `TestData/` and a synthetic 7,000-vector benchmark.
-- [ ] `docs/spikes/visual-similarity.md` records optimal concurrency, memory peaks, and preset thresholds.
-- [ ] `ADR-020` updates with measured values and moves to `Accepted` after review.
+- [x] `SimilaritySpike` runs on `TestData/` and a synthetic 7,000-vector benchmark.
+- [x] `docs/spikes/visual-similarity.md` records optimal concurrency, memory peaks, and preset thresholds.
+- [x] `ADR-020` updates with measured values and moves to `Accepted` after review.
 
 ---
 
