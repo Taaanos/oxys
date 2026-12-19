@@ -97,6 +97,7 @@ bench-folders: manifest
 # Latency table for a run: scripts/perf-record.sh <app> [seconds] records and prints it;
 # `make perf-report TRACE=build/traces/x.trace` prints it for an existing trace.
 # M-26: one in-app scenario, e.g. `make perf-bench SCENARIO=nav-cold FOLDER=TestData/bench/24mp-1000`.
+# B-51: merged-view Grid navigation benchmark: `make perf-bench SCENARIO=grid-nav FOLDER=<merged-root>`.
 perf-bench: build-bench
 	scripts/perf-bench.sh $(SCENARIO) $(FOLDER)
 

@@ -78,6 +78,8 @@ final class VideoThumbnailLoader {
         cache.value(for: key)
     }
 
+    var cachedBytes: Int { cache.totalCost }
+
     func duration(for frame: FrameKey) -> VideoDuration? {
         durations[frame]
     }

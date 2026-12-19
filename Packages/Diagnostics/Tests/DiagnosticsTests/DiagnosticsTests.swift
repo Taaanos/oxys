@@ -51,6 +51,20 @@ import Testing
         struct Boom: Error {}
         #expect(throws: Boom.self) { try Perf.measure(.decode) { throw Boom() } }
     }
+
+    @Test func gridNavIntervalsRoundTrip() {
+        let expected = [
+            "folder-labels",
+            "grid-entries",
+            "grid-folder-changed",
+            "grid-arrow-to-frame",
+            "filter-apply",
+        ]
+        for raw in expected {
+            #expect(PerfInterval(rawValue: raw)?.rawValue == raw)
+        }
+        #expect(Perf.measure(.gridEntries) { 42 } == 42)
+    }
 }
 
 @Suite struct OxysLogTests {

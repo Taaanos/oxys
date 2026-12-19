@@ -17,7 +17,7 @@ import Metadata
 /// `compare` (V-08: checks the pair rules, then steps both sides), `compare-link` (V-09: linked zoom and pan, overlays and `R` on both panes),
 /// `compare-view` (Compare stays up for 40 s, for a screenshot), `overlays`, `peaking` (V-06: F on and off, then browsing with it on),
 /// `peaking-still` (the overlay on one photo), `peaking-view` (stays up for 40 s; `OXYS_BENCH_ZOOM=1` goes to 1:1 first),
-/// `clipping` and `clipping-still` (the same for H and S, V-07), `grid` (scroll 10,000 files), `idle`,
+/// `clipping` and `clipping-still` (the same for H and S, V-07), `grid` (scroll 10,000 files), `grid-nav` (B-51: rapid Grid arrow bursts across default, filtered, Inspector, and collapsed-stack states), `idle`,
 /// `load-memory` (P-02: the working memory of one frame load), `zoom-from-screen` (P-03: 1:1 over a screen-size frame),
 /// `contrast` (D-01: every label on the test frames, captured by `scripts/contrast.sh`; see `ContrastProbe`).
 /// `scripts/perf-gate.sh` (P-01) runs the ones in `scripts/perf-targets.tsv` against the PRD limits.
@@ -44,18 +44,39 @@ enum PerfBench {
         if scenario != "idle" { monitor.start() }
         defer { if scenario != "idle" { monitor.finish() } }
 
+        let staysInGrid = scenario == "grid" || scenario == "grid-nav"
         let opened = ContinuousClock.now
-        model.open(url)   // always lands in Grid, as for a user
-        if scenario != "grid" { commands.mode = .loupe }
-        // Folder open to first image: the first preview on the canvas (Loupe) or a settled Grid.
-        if scenario != "grid" {
-            while loupe.shown == nil, opened.duration(to: .now) < .seconds(30) { try? await Task.sleep(for: .milliseconds(1)) }
-            Perf.record("folder-open-to-first-image", ms(opened.duration(to: .now)))
+        if scenario == "grid-nav" {
+            let targets = await discoverGridNavFolders(root: url)
+            if targets.count >= 2 {
+                model.openMerged(targets)
+            } else {
+                model.open(targets[0])
+                commands.mode = .grid
+            }
+            while opened.duration(to: .now) < .seconds(120) {
+                let allScanned = folder.sources.allSatisfy { $0.state != .idle && $0.state != .opening }
+                if allScanned && !folder.isReadingCaptureTimes && !folder.isReadingSidecars && !folder.isResolvingLivePhotos {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            Perf.record("folder-count", Double(folder.folders.count))
+            Perf.record("folder-photos", Double(folder.photos.count))
+            await settle(.seconds(2))
+        } else {
+            model.open(url)   // always lands in Grid, as for a user
+            if !staysInGrid { commands.mode = .loupe }
+            // Folder open to first image: the first preview on the canvas (Loupe) or a settled Grid.
+            if !staysInGrid {
+                while loupe.shown == nil, opened.duration(to: .now) < .seconds(30) { try? await Task.sleep(for: .milliseconds(1)) }
+                Perf.record("folder-open-to-first-image", ms(opened.duration(to: .now)))
+            }
+            while folder.isReadingCaptureTimes || folder.isReadingSidecars { try? await Task.sleep(for: .milliseconds(20)) }
+            Perf.record("folder-photos", Double(folder.photos.count))
+            await settle(.seconds(2))
+            if !staysInGrid { commands.perform("nav.first"); await settle(.seconds(1)) }
         }
-        while folder.isReadingCaptureTimes || folder.isReadingSidecars { try? await Task.sleep(for: .milliseconds(20)) }
-        Perf.record("folder-photos", Double(folder.photos.count))
-        await settle(.seconds(2))
-        if scenario != "grid" { commands.perform("nav.first"); await settle(.seconds(1)) }
 
         switch scenario {
         case "open": break
@@ -236,6 +257,8 @@ enum PerfBench {
             commands.perform("overlay.peaking")
         case "grid":
             await scrollGrid(model)
+        case "grid-nav":
+            await gridNav(model)
         case "load-memory":
             await loadMemory(model)
         case "idle":
@@ -426,6 +449,104 @@ enum PerfBench {
         }
     }
 
+    /// Discovers media-bearing subfolders when `root` is a parent directory, otherwise returns `[root]`.
+    private static func discoverGridNavFolders(root: URL) async -> [URL] {
+        let hasDirect = await Task.detached(priority: .userInitiated) {
+            FolderTreeScanner.hasDirectPhotos(in: root)
+        }.value
+        if hasDirect { return [root] }
+        guard let scan = try? await FolderTreeScanner.scan(root: root) else { return [root] }
+        let discovered = FolderTreeSelectorState().selectableURLs(in: scan.children)
+        return discovered.isEmpty ? [root] : discovered
+    }
+
+    /// B-51: drives rapid Grid arrow bursts across default, narrowing filter, Inspector ON, and collapsed-stack states.
+    private static func gridNav(_ model: SessionModel) async {
+        let folder = model.folder, commands = model.commands
+        let savedInspector = model.showInspector
+        let savedStackRule = folder.stackRule
+        let savedBurstMode = folder.burstExpansion.defaultMode
+        defer {
+            model.setInspector(savedInspector)
+            folder.stackRule = savedStackRule
+            folder.burstExpansion.setAll(savedBurstMode)
+            folder.updateFilter { $0 = PhotoFilter() }
+        }
+
+        // 1. Default state (no filter, Inspector closed).
+        model.setInspector(false)
+        folder.updateFilter { $0 = PhotoFilter() }
+        folder.burstExpansion.setAll(.expanded)
+        commands.perform("nav.first")
+        await settle(.milliseconds(500))
+        await gridNavBurst(commands)
+        await settle(.milliseconds(500))
+        await recordGridNavMemory(model)
+
+        // 2. Narrowing filter ON (prefer 2-star filter, fall back when fixture lacks 2-star items).
+        let twoStarCount = folder.photos.filter { !$0.decision.isReject && $0.decision.stars == 2 }.count
+        let unstarredCount = folder.photos.filter { !$0.decision.isReject && $0.decision.stars == 0 }.count
+        if twoStarCount >= 2 {
+            folder.updateFilter { $0.stars = [2]; $0.isOn = true }
+        } else if unstarredCount >= 2 {
+            folder.updateFilter { $0.stars = [0]; $0.isOn = true }
+        } else {
+            folder.updateFilter { $0.rejects = .hideRejected; $0.isOn = true }
+        }
+        Perf.record("grid-nav-filter-visible", Double(folder.visible.count))
+        commands.perform("nav.first")
+        await settle(.milliseconds(500))
+        await gridNavBurst(commands)
+        await settle(.milliseconds(500))
+        await recordGridNavMemory(model)
+
+        // 3. Inspector ON.
+        folder.updateFilter { $0 = PhotoFilter() }
+        model.setInspector(true)
+        commands.perform("nav.first")
+        await settle(.milliseconds(500))
+        await gridNavBurst(commands)
+        await settle(.milliseconds(500))
+        await recordGridNavMemory(model)
+
+        // 4. Collapsed stacks ON.
+        model.setInspector(false)
+        if !folder.isBurstGroupingEnabled { folder.stackRule = .defaultRule }
+        folder.burstExpansion.setAll(.collapsed)
+        commands.perform("nav.first")
+        await settle(.milliseconds(500))
+        await gridNavBurst(commands)
+        await settle(.milliseconds(500))
+        await recordGridNavMemory(model)
+    }
+
+    private static func gridNavBurst(_ commands: CommandCenter, every interval: Duration = .milliseconds(33)) async {
+        let sequence: [CommandID] = Array(repeating: "nav.next", count: 20)
+            + Array(repeating: "nav.down", count: 10)
+            + Array(repeating: "nav.previous", count: 10)
+            + Array(repeating: "nav.up", count: 10)
+            + Array(repeating: "nav.next", count: 10)
+        let clock = ContinuousClock()
+        var next = clock.now
+        for id in sequence {
+            commands.perform(id)
+            next += interval
+            try? await clock.sleep(until: next)
+        }
+    }
+
+    private static func recordGridNavMemory(_ model: SessionModel) async {
+        let loupe = model.loupe
+        let grid = model.grid
+        let footprint = footprintStatsMB()
+        Perf.record("frames-cache-mb", Double(await loupe.pipeline.cachedBytes) / 1_048_576)
+        Perf.record("raw-cache-mb", Double(loupe.rawCache.totalCost) / 1_048_576)
+        Perf.record("grid-thumbs-mb", Double(grid.gridThumbnailsCachedBytes) / 1_048_576)
+        Perf.record("video-thumbs-mb", Double(grid.videoThumbnailsCachedBytes) / 1_048_576)
+        Perf.record("phys-footprint-mb", footprint.current)
+        Perf.record("phys-footprint-peak-mb", footprint.peak)
+    }
+
     /// Scrolls Grid from top to bottom at a fast flick twice: the first pass fills the thumbnail cache (its frames
     /// are logged apart), the second is the measurement ("thumbnails from disk cache").
     private static func scrollGrid(_ model: SessionModel) async {
@@ -509,13 +630,18 @@ enum PerfBench {
         }
     }
 
-    fileprivate nonisolated static func footprintMB() -> Double {
+    fileprivate nonisolated static func footprintStatsMB() -> (current: Double, peak: Double) {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
-        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+        guard result == KERN_SUCCESS else { return (0, 0) }
+        return (Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
+    }
+
+    fileprivate nonisolated static func footprintMB() -> Double {
+        footprintStatsMB().current
     }
 
     /// Samples memory every 250 ms and how late a 10 ms main-thread timer fires (a blocked main thread shows as lateness).

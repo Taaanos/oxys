@@ -97,6 +97,9 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private var lastLowerBound = 0
     private var direction: GridPrefetch.Direction = .down
     private var firstScreenToken: Perf.Token?
+    private var pendingArrowTokens: [Perf.Token] = []
+    private var committedArrowTokens: [Perf.Token] = []
+    private var arrowFrameTicker: FlushTicker?
     private var shownSelection = Set<URL>()
     private var shownRevision: Int?
     private var scrollState: GridScrollState = .unset
@@ -211,6 +214,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         videoLoader.batchHost = nil
         if let token = firstScreenToken { Perf.end(token) }
         firstScreenToken = nil
+        arrowFrameTicker?.stop()
+        arrowFrameTicker = nil
+        for token in pendingArrowTokens { Perf.end(token) }
+        pendingArrowTokens.removeAll()
+        for token in committedArrowTokens { Perf.end(token) }
+        committedArrowTokens.removeAll()
     }
 
     /// A folder is being opened: the first-screen interval runs from here until its thumbnails are drawn.
@@ -224,6 +233,9 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     }
 
     // MARK: bench (M-26)
+
+    var gridThumbnailsCachedBytes: Int { loader.cachedBytes }
+    var videoThumbnailsCachedBytes: Int { videoLoader.cachedBytes }
 
     /// What the bench logs at the start of a pass: the columns, the document height and the clip width in points.
     var layoutSummary: (columns: Int, documentHeight: Double, clipWidth: Double) {
@@ -282,10 +294,32 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     // MARK: commands
 
+    func step(_ step: FolderModel.Step) {
+        let token = Perf.begin(.gridArrowToFrame)
+        guard folder.moveInGrid(step) else {
+            Perf.end(token)
+            return
+        }
+        if attached != nil {
+            pendingArrowTokens.append(token)
+        } else {
+            Perf.end(token)
+        }
+    }
+
     func move(_ move: GridGeometry.Move) {
         guard !photos.isEmpty else { return }
+        let token = Perf.begin(.gridArrowToFrame)
         let from = folder.currentGridIndex ?? 0
-        folder.setCurrentInGrid(index: effectiveGeometry.moved(from: from, move, count: photos.count))
+        guard folder.setCurrentInGrid(index: effectiveGeometry.moved(from: from, move, count: photos.count)) else {
+            Perf.end(token)
+            return
+        }
+        if attached != nil {
+            pendingArrowTokens.append(token)
+        } else {
+            Perf.end(token)
+        }
     }
 
     /// `⇧`-arrow: moves the active photo like the plain arrow and selects the range to it (M-19).
@@ -336,9 +370,32 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         }
     }
 
+    private func flushPendingArrowTokens(on scrollView: NSScrollView) {
+        guard !pendingArrowTokens.isEmpty else { return }
+        committedArrowTokens.append(contentsOf: pendingArrowTokens)
+        pendingArrowTokens.removeAll()
+        guard arrowFrameTicker == nil else { return }
+        let ticker = FlushTicker { [weak self] in self?.endCommittedArrowTokens() }
+        guard ticker.start(on: scrollView) else {
+            endCommittedArrowTokens()
+            return
+        }
+        arrowFrameTicker = ticker
+    }
+
+    private func endCommittedArrowTokens() {
+        arrowFrameTicker?.stop()
+        arrowFrameTicker = nil
+        let tokens = committedArrowTokens
+        committedArrowTokens.removeAll()
+        for token in tokens { Perf.end(token) }
+    }
+
     private func folderChanged() {
         guard let attached else { return }
         defer { observe() }
+        let token = Perf.begin(.gridFolderChanged)
+        defer { Perf.end(token) }
         let newEntries = folder.gridEntries
         let new = newEntries.map(\.photo)
         let old = photos
@@ -368,6 +425,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             if !keepsPlace { scrollToCurrent() }
             viewportChanged(force: true)
             updateBurstBands()
+            flushPendingArrowTokens(on: attached.scrollView)
             return
         }
         let selection = folder.selection.urls
@@ -393,6 +451,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             scrollToCurrent()
         }
         if marksChanged || decisionChanged || entriesChanged { updateBurstBands() }
+        flushPendingArrowTokens(on: attached.scrollView)
     }
 
     /// `folder.listRevision` while the list shown is all of the photos in their own order, else nil (a filter, sort,

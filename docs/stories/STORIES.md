@@ -171,6 +171,13 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | **Phase 3** | **Light Table** | | |
 | B-49 | Light Table core model and session persistence | B-25, B-31, B-34, M-09 | todo |
 | B-50 | Light Table window, sequence preview, and hand-off | B-49, B-26, B-32, B-33, V-21, D-12, D-13 | todo |
+| **Phase 3** | **Merged-view & Grid performance** | | |
+| B-51 | Merged-view observability and Grid navigation benchmark | F-02, M-12, P-01, B-25 | done |
+| B-52 | Cache `folderLabels` and remove eager label evaluation | B-51, B-25, M-20, M-18 | todo |
+| B-53 | Cache `gridEntries`, index lookup, and Live Photo summary | B-51, M-12, B-25, B-35, B-40 | todo |
+| B-54 | Scalable folder filter control in `FilterBar` | B-51, M-20, B-25, B-27 | todo |
+| B-55 | Grid thumbnail tiering and `ByteBudgetCache` eviction | B-51, M-12, P-04, P-08 | todo |
+| B-56 | Memory budget telemetry, Grid return policy, and Settings guidance | B-51, P-04, M-22, B-25 | todo |
 
 
 
@@ -190,3 +197,4 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 - [Live Photo pairs](live-photos.md)
 - [Culling flow and navigation polish](culling-flow.md)
 - [Light Table](light-table.md)
+- [Merged-view and Grid navigation performance](merged-view-performance.md)

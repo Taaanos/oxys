@@ -1239,7 +1239,7 @@ final class SessionModel: Identifiable {
                            ("nav.first", .first), ("nav.last", .last)] {
             commands.register(CommandID(rawValue: id)) { [unowned self] _ in
                 switch commands.mode {
-                case .grid: folder.moveInGrid(step)
+                case .grid: grid.step(step)
                 case .loupe: loupe.navigate(step, folder: folder)
                 case .compare: compare.step(step)
                 }

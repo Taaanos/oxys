@@ -61,6 +61,16 @@ public enum PerfInterval: String, CaseIterable, Sendable {
     case livePhotoPairing = "live-photo-pairing"
     /// Giving the allocator's free pages back to the system once the frame pipeline is idle (P-04).
     case memoryRelief = "memory-relief"
+    /// Building the diff-token folder label map for open folders (B-51).
+    case folderLabels = "folder-labels"
+    /// Building the Grid projection after folding bursts and Live Photos (B-51).
+    case gridEntries = "grid-entries"
+    /// Running `GridController.folderChanged()` after observed state updates (B-51).
+    case gridFolderChanged = "grid-folder-changed"
+    /// Grid arrow command received to the next display frame after state updates (B-51).
+    case gridArrowToFrame = "grid-arrow-to-frame"
+    /// Applying filter and sort criteria in `PhotoFilter.apply` (B-51).
+    case filterApply = "filter-apply"
 
     /// Signpost names must be static strings, so the raw value is repeated here.
     var signpostName: StaticString {
@@ -93,6 +103,11 @@ public enum PerfInterval: String, CaseIterable, Sendable {
         case .exportEstimate: "export-estimate"
         case .livePhotoPairing: "live-photo-pairing"
         case .memoryRelief: "memory-relief"
+        case .folderLabels: "folder-labels"
+        case .gridEntries: "grid-entries"
+        case .gridFolderChanged: "grid-folder-changed"
+        case .gridArrowToFrame: "grid-arrow-to-frame"
+        case .filterApply: "filter-apply"
         }
     }
 }
@@ -114,12 +129,12 @@ public enum Perf {
     public static func begin(_ interval: PerfInterval) -> Token {
         Token(interval: interval,
               state: signposter.beginInterval(interval.signpostName, id: signposter.makeSignpostID()),
-              start: DispatchTime.now().uptimeNanoseconds)
+              start: logEnabled.load(ordering: .acquiring) ? DispatchTime.now().uptimeNanoseconds : 0)
     }
 
     public static func end(_ token: Token) {
         signposter.endInterval(token.interval.signpostName, token.state)
-        if logFile.withLock({ $0 }) != nil {
+        if logEnabled.load(ordering: .acquiring) {
             record(token.interval.rawValue, Double(DispatchTime.now().uptimeNanoseconds - token.start) / 1_000_000)
         }
     }
@@ -128,15 +143,19 @@ public enum Perf {
     /// Intervals are written in milliseconds as they end; the bench adds its own metrics, whose names carry
     /// their unit (`rss-mb`). Does nothing until `enableLog(path:)` has been called.
     public static func record(_ name: String, _ value: Double) {
+        guard logEnabled.load(ordering: .acquiring) else { return }
         logFile.withLock { $0 }?.append("\(name)\t\(value)\n")
     }
 
     /// Starts the log file (S-6). Only the app's developer-hook build calls this, from `OXYS_PERF_LOG`; the
     /// package reads no environment variable itself, so a release build has no way to turn the log on.
     public static func enableLog(path: String) {
-        logFile.withLock { $0 = LogFile(path: path) }
+        let file = LogFile(path: path)
+        logFile.withLock { $0 = file }
+        logEnabled.store(file != nil, ordering: .releasing)
     }
 
+    private static let logEnabled = Atomic<Bool>(false)
     private static let logFile = Mutex<LogFile?>(nil)
 
     /// Runs `body` inside an interval.

@@ -1,3 +1,4 @@
+import Diagnostics
 import Foundation
 
 /// Filters the timeline by media kind (ADR-017).
@@ -200,42 +201,44 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
     /// `photos` is in capture-time order. Returns the photos to show, in display order. `keeping` stays in the
     /// list even when it no longer matches, so a decision never makes the current photo vanish (G-6).
     public func apply(to photos: [Photo], keeping: URL? = nil, folderLabels: [URL: String] = [:]) -> [Photo] {
-        var result = photos
-        if isNarrowing { result = photos.filter { matches($0) || $0.url == keeping } }
-        func folderLabel(for photo: Photo) -> String {
-            let dir = photo.folderURL
-            return folderLabels[dir]
-                ?? folderLabels[URL(fileURLWithPath: dir.path, isDirectory: false)]
-                ?? dir.lastPathComponent
-        }
-        func isBeforeByFolder(_ a: Photo, _ b: Photo) -> Bool {
-            let folderOrder = folderLabel(for: a).localizedStandardCompare(folderLabel(for: b))
-            if folderOrder != .orderedSame { return folderOrder == .orderedAscending }
-            let nameOrder = a.name.localizedStandardCompare(b.name)
-            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
-            return a.url.path.localizedStandardCompare(b.url.path) == .orderedAscending
-        }
-        func isBeforeByFolderThenCaptureTime(_ a: Photo, _ b: Photo) -> Bool {
-            let folderOrder = folderLabel(for: a).localizedStandardCompare(folderLabel(for: b))
-            if folderOrder != .orderedSame { return folderOrder == .orderedAscending }
-            return Photo.isOrderedBefore(a, b)
-        }
-        switch (sortKey, ascending) {
-        case (.captureTime, true): break
-        case (.captureTime, false): result.reverse()
-        case (.filename, let up):
-            result.sort {
-                let order = $0.name.localizedStandardCompare($1.name)
-                if order != .orderedSame { return up ? order == .orderedAscending : order == .orderedDescending }
-                let pathOrder = $0.url.path.localizedStandardCompare($1.url.path)
-                return up ? pathOrder == .orderedAscending : pathOrder == .orderedDescending
+        Perf.measure(.filterApply) {
+            var result = photos
+            if isNarrowing { result = photos.filter { matches($0) || $0.url == keeping } }
+            func folderLabel(for photo: Photo) -> String {
+                let dir = photo.folderURL
+                return folderLabels[dir]
+                    ?? folderLabels[URL(fileURLWithPath: dir.path, isDirectory: false)]
+                    ?? dir.lastPathComponent
             }
-        case (.folder, let up):
-            result.sort { up ? isBeforeByFolder($0, $1) : isBeforeByFolder($1, $0) }
-        case (.folderThenCaptureTime, let up):
-            result.sort { up ? isBeforeByFolderThenCaptureTime($0, $1) : isBeforeByFolderThenCaptureTime($1, $0) }
+            func isBeforeByFolder(_ a: Photo, _ b: Photo) -> Bool {
+                let folderOrder = folderLabel(for: a).localizedStandardCompare(folderLabel(for: b))
+                if folderOrder != .orderedSame { return folderOrder == .orderedAscending }
+                let nameOrder = a.name.localizedStandardCompare(b.name)
+                if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+                return a.url.path.localizedStandardCompare(b.url.path) == .orderedAscending
+            }
+            func isBeforeByFolderThenCaptureTime(_ a: Photo, _ b: Photo) -> Bool {
+                let folderOrder = folderLabel(for: a).localizedStandardCompare(folderLabel(for: b))
+                if folderOrder != .orderedSame { return folderOrder == .orderedAscending }
+                return Photo.isOrderedBefore(a, b)
+            }
+            switch (sortKey, ascending) {
+            case (.captureTime, true): break
+            case (.captureTime, false): result.reverse()
+            case (.filename, let up):
+                result.sort {
+                    let order = $0.name.localizedStandardCompare($1.name)
+                    if order != .orderedSame { return up ? order == .orderedAscending : order == .orderedDescending }
+                    let pathOrder = $0.url.path.localizedStandardCompare($1.url.path)
+                    return up ? pathOrder == .orderedAscending : pathOrder == .orderedDescending
+                }
+            case (.folder, let up):
+                result.sort { up ? isBeforeByFolder($0, $1) : isBeforeByFolder($1, $0) }
+            case (.folderThenCaptureTime, let up):
+                result.sort { up ? isBeforeByFolderThenCaptureTime($0, $1) : isBeforeByFolderThenCaptureTime($1, $0) }
+            }
+            return result
         }
-        return result
     }
 
     /// "≥3 stars, red or yellow, no rejects, “IMG”", for VoiceOver and the bar.

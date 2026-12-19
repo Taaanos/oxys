@@ -25,19 +25,21 @@ public final class FolderModel {
 
     /// Diff-token labels for the current `folders`, recomputed from shared prefix/suffix stripping.
     public var folderLabels: [URL: String] {
-        let base = FolderLabeler.labels(for: sources.map(\.canonicalURL))
-        var mapped = base
-        for source in sources {
-            let label = base[source.canonicalURL] ?? source.url.lastPathComponent
-            mapped[source.url] = label
-            mapped[source.url.standardizedFileURL] = label
-            mapped[source.canonicalURL] = label
-            mapped[source.canonicalURL.standardizedFileURL] = label
-            if let scannedFolder = source.photos.first?.folderURL {
-                mapped[scannedFolder] = label
+        Perf.measure(.folderLabels) {
+            let base = FolderLabeler.labels(for: sources.map(\.canonicalURL))
+            var mapped = base
+            for source in sources {
+                let label = base[source.canonicalURL] ?? source.url.lastPathComponent
+                mapped[source.url] = label
+                mapped[source.url.standardizedFileURL] = label
+                mapped[source.canonicalURL] = label
+                mapped[source.canonicalURL.standardizedFileURL] = label
+                if let scannedFolder = source.photos.first?.folderURL {
+                    mapped[scannedFolder] = label
+                }
             }
+            return mapped
         }
-        return mapped
     }
 
     /// Short label for `photo`'s source folder within this view.
@@ -880,17 +882,19 @@ public final class FolderModel {
 
     /// Grid cells after folding collapsed multi-frame bursts and expanding any expanded Live Photo pairs.
     public var gridEntries: [BurstGridEntry] {
-        let shown = visible
-        let base = canCollapseBursts
-            ? BurstGrouping.gridEntries(from: shown, members: burstMembers, expansion: burstExpansion)
-            : shown.map { BurstGridEntry(photo: $0, burst: nil) }
-        let allowExpandedVideo = !(filter.isNarrowing && filter.mediaType == .photos)
-        return LivePhotoGridProjection.expand(
-            entries: base,
-            pairs: livePhotoPairs,
-            expansion: livePhotoExpansion,
-            allowExpandedVideo: allowExpandedVideo
-        )
+        Perf.measure(.gridEntries) {
+            let shown = visible
+            let base = canCollapseBursts
+                ? BurstGrouping.gridEntries(from: shown, members: burstMembers, expansion: burstExpansion)
+                : shown.map { BurstGridEntry(photo: $0, burst: nil) }
+            let allowExpandedVideo = !(filter.isNarrowing && filter.mediaType == .photos)
+            return LivePhotoGridProjection.expand(
+                entries: base,
+                pairs: livePhotoPairs,
+                expansion: livePhotoExpansion,
+                allowExpandedVideo: allowExpandedVideo
+            )
+        }
     }
 
     /// Still URL for `url` when it belongs to a Live Photo pair (still or paired MOV), else nil.
