@@ -1,14 +1,20 @@
 import Foundation
 
-/// Pure O(visible) Grid layout geometry supporting optional folder section headers.
+/// Identifies a Grid section across folder-grouped and similarity-grouped views (`ADR-020`).
+public enum GridSectionID: Hashable, Sendable {
+    case folder(URL)
+    case similarityGroup(Int)
+}
+
+/// Pure O(visible) Grid layout geometry supporting optional folder and similarity section headers.
 public struct GridSectionGeometry: Sendable, Equatable {
     public struct SectionInput: Sendable, Equatable {
-        public let id: URL
+        public let id: GridSectionID
         public let title: String
         public let path: String
         public let itemRange: Range<Int>
 
-        public init(id: URL, title: String, path: String, itemRange: Range<Int>) {
+        public init(id: GridSectionID, title: String, path: String, itemRange: Range<Int>) {
             self.id = id
             self.title = title
             self.path = path
@@ -17,7 +23,7 @@ public struct GridSectionGeometry: Sendable, Equatable {
     }
 
     public struct Section: Sendable, Equatable {
-        public let id: URL
+        public let id: GridSectionID
         public let title: String
         public let path: String
         public let itemRange: Range<Int>
@@ -84,7 +90,7 @@ public struct GridSectionGeometry: Sendable, Equatable {
                 ?? folderLabels[URL(fileURLWithPath: currentFolder.path, isDirectory: false)]
                 ?? currentFolder.lastPathComponent
             result.append(SectionInput(
-                id: currentFolder,
+                id: .folder(currentFolder),
                 title: label,
                 path: currentFolder.path,
                 itemRange: start..<end
@@ -101,6 +107,30 @@ public struct GridSectionGeometry: Sendable, Equatable {
         }
         appendSection(end: photos.count)
         return result
+    }
+
+    /// Builds contiguous Grid section inputs for similarity groups.
+    public static func buildSimilarityInputs(groups: [SimilarityGroup]) -> [SectionInput] {
+        guard !groups.isEmpty else { return [] }
+        var result: [SectionInput] = []
+        result.reserveCapacity(groups.count)
+        var cursor = 0
+        for group in groups where !group.memberURLs.isEmpty {
+            let count = group.memberURLs.count
+            let minPct = Int((group.minSimilarity * 100).rounded())
+            result.append(SectionInput(
+                id: .similarityGroup(group.id),
+                title: "Group \(result.count + 1)",
+                path: "Minimum similarity \(minPct)%",
+                itemRange: cursor..<(cursor + count)
+            ))
+            cursor += count
+        }
+        return result
+    }
+
+    public func section(containing itemIndex: Int) -> Section? {
+        sectionAndIndex(for: itemIndex)?.1
     }
 
     public func contentHeight(count: Int) -> CGFloat {

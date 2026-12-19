@@ -163,8 +163,8 @@ private struct B27SeededRNG {
         let dirA = URL(fileURLWithPath: "/shoot/a7c")
         let dirB = URL(fileURLWithPath: "/shoot/zv1")
         let inputs = [
-            GridSectionGeometry.SectionInput(id: dirA, title: "a7c", path: dirA.path, itemRange: 0..<4),
-            GridSectionGeometry.SectionInput(id: dirB, title: "zv1", path: dirB.path, itemRange: 4..<7),
+            GridSectionGeometry.SectionInput(id: .folder(dirA), title: "a7c", path: dirA.path, itemRange: 0..<4),
+            GridSectionGeometry.SectionInput(id: .folder(dirB), title: "zv1", path: dirB.path, itemRange: 4..<7),
         ]
         let layout = GridSectionGeometry(base: base, inputs: inputs)
         #expect(layout.sections.count == 2)
@@ -204,7 +204,7 @@ private struct B27SeededRNG {
             for s in 0..<sectionCount {
                 let len = rng.int(in: 1..<18)
                 let url = URL(fileURLWithPath: "/shoot/cam\(s)")
-                inputs.append(.init(id: url, title: "cam\(s)", path: url.path, itemRange: cursor..<(cursor + len)))
+                inputs.append(.init(id: .folder(url), title: "cam\(s)", path: url.path, itemRange: cursor..<(cursor + len)))
                 cursor += len
             }
             let total = cursor

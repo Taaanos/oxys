@@ -1,0 +1,599 @@
+import Foundation
+import Imaging
+import Testing
+@testable import Library
+
+private struct SimilarityTestRNG {
+    private var state: UInt64
+
+    init(seed: UInt64) { self.state = seed }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+
+    mutating func unitFloat() -> Float {
+        Float(Double(next() >> 11) * (1.0 / 9_007_199_254_740_992.0))
+    }
+
+    mutating func int(in range: ClosedRange<Int>) -> Int {
+        let span = UInt64(range.upperBound - range.lowerBound) + 1
+        return range.lowerBound + Int(next() % span)
+    }
+
+    mutating func bool() -> Bool { (next() & 1) == 1 }
+
+    mutating func shuffle<T>(_ items: inout [T]) {
+        guard items.count > 1 else { return }
+        for i in stride(from: items.count - 1, through: 1, by: -1) {
+            let j = Int(next() % UInt64(i + 1))
+            items.swapAt(i, j)
+        }
+    }
+}
+
+private func hexSeed(_ seed: UInt64) -> String {
+    "0x" + String(seed, radix: 16, uppercase: true)
+}
+
+private func makeItem(
+    _ name: String,
+    folder: String = "/shoot/a",
+    captureOffset: TimeInterval? = nil,
+    modOffset: TimeInterval = 0
+) -> SimilarityItem {
+    let epoch = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    return SimilarityItem(
+        url: URL(fileURLWithPath: "\(folder)/\(name)"),
+        captureTime: captureOffset.map { epoch.addingTimeInterval($0) },
+        modificationDate: epoch.addingTimeInterval(modOffset)
+    )
+}
+
+private func makePhoto(
+    _ name: String,
+    format: PhotoFormat = .arw,
+    folder: String = "/shoot/a",
+    captureOffset: TimeInterval? = nil,
+    rating: Int = 0,
+    label: ColorLabel? = nil
+) -> Photo {
+    let epoch = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    var photo = Photo(
+        url: URL(fileURLWithPath: "\(folder)/\(name)"),
+        format: format,
+        fileSize: 1024,
+        modificationDate: epoch,
+        captureTime: captureOffset.map { epoch.addingTimeInterval($0) }
+    )
+    photo.decision = Decision(rating: rating, label: label)
+    return photo
+}
+
+private func edge(_ a: Int, _ b: Int, _ sim: Float) -> SimilarityEdge {
+    SimilarityEdge(a: UInt32(a), b: UInt32(b), similarity: Float16(sim))
+}
+
+// MARK: - Threshold & MatchMode
+
+@Suite struct SimilarityThresholdTests {
+    @Test func clampsBoundsAndNonFiniteValues() {
+        #expect(SimilarityThreshold(0.10).rawValue == SimilarityThreshold.minimum)
+        #expect(SimilarityThreshold(1.50).rawValue == SimilarityThreshold.maximum)
+        #expect(SimilarityThreshold(.nan).rawValue == SimilarityThreshold.balanced.rawValue)
+        #expect(SimilarityThreshold(.infinity).rawValue == SimilarityThreshold.balanced.rawValue)
+        #expect(SimilarityThreshold.tight.preset == .tight)
+        #expect(SimilarityThreshold.balanced.preset == .balanced)
+        #expect(SimilarityThreshold.loose.preset == .loose)
+        #expect(SimilarityThreshold.custom(0.81).preset == .custom)
+        #expect(SimilarityThreshold.custom(0.81).title == "81%")
+    }
+
+    @Test func codableClampsDecodedValues() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+
+        let encoded = try encoder.encode(SimilarityThreshold.tight)
+        let decoded = try decoder.decode(SimilarityThreshold.self, from: encoded)
+        #expect(decoded == .tight)
+
+        let low = try decoder.decode(SimilarityThreshold.self, from: Data("0.2".utf8))
+        #expect(low.rawValue == SimilarityThreshold.minimum)
+
+        let high = try decoder.decode(SimilarityThreshold.self, from: Data("1.2".utf8))
+        #expect(high.rawValue == SimilarityThreshold.maximum)
+    }
+
+    @Test func halfValueMatchesExactPresetEdge() {
+        let items = [
+            makeItem("A.ARW", captureOffset: 0),
+            makeItem("B.ARW", captureOffset: 1),
+        ]
+        // Float16(0.84) rounds down to 0.83984375 < Float(0.84); comparing in Float16 must retain the edge.
+        let groups = SimilarityClustering.cluster(
+            items: items,
+            edges: [edge(0, 1, 0.84)],
+            threshold: .balanced
+        )
+        #expect(groups.count == 1)
+        #expect(groups[0].memberURLs.count == 2)
+    }
+
+    @Test func matchModeMetadata() {
+        #expect(SimilarityMatchMode.anywhere.windowSeconds == nil)
+        #expect(SimilarityMatchMode.anywhere.title == "Anywhere")
+        #expect(SimilarityMatchMode.defaultNearby.windowSeconds == 300)
+        #expect(SimilarityMatchMode.defaultNearby.title == "Nearby")
+    }
+}
+
+// MARK: - Clustering
+
+@Suite struct SimilarityClusteringTests {
+    @Test func anchorRadiusNeverChains() {
+        let a = makeItem("IMG_1.ARW", captureOffset: 0)
+        let b = makeItem("IMG_2.ARW", captureOffset: 1)
+        let c = makeItem("IMG_3.ARW", captureOffset: 2)
+        let d = makeItem("IMG_4.ARW", captureOffset: 3)
+
+        // A ≈ B ≈ C without A ≈ C must keep only {A, B}; C stays ungrouped.
+        let triple = SimilarityClustering.cluster(
+            items: [a, b, c],
+            edges: [edge(0, 1, 0.92), edge(1, 2, 0.92)],
+            threshold: .balanced
+        )
+        #expect(triple.count == 1)
+        #expect(triple[0].anchorURL == a.url)
+        #expect(triple[0].memberURLs == [a.url, b.url])
+        #expect(abs(triple[0].minSimilarity - Float(Float16(0.92))) < 1e-4)
+
+        // Chain A — B — C — D forms two disjoint pairs {A, B} and {C, D}.
+        let quad = SimilarityClustering.cluster(
+            items: [a, b, c, d],
+            edges: [edge(0, 1, 0.90), edge(1, 2, 0.95), edge(2, 3, 0.88)],
+            threshold: .balanced
+        )
+        #expect(quad.count == 2)
+        #expect(quad[0].memberURLs == [a.url, b.url])
+        #expect(quad[1].memberURLs == [c.url, d.url])
+    }
+
+    @Test func deterministicOrderRegardlessOfInputPermutation() {
+        let a = makeItem("IMG_1.ARW", captureOffset: 10)
+        let b = makeItem("IMG_2.ARW", captureOffset: 20)
+        let c = makeItem("IMG_3.ARW", captureOffset: 30)
+        let d = makeItem("IMG_4.ARW", captureOffset: 40)
+
+        let baseline = SimilarityClustering.cluster(
+            items: [a, b, c, d],
+            edges: [edge(0, 2, 0.86), edge(0, 3, 0.91), edge(1, 2, 0.89)],
+            threshold: .balanced
+        )
+
+        // Reverse item order and flip edge endpoint directions.
+        let reversed = SimilarityClustering.cluster(
+            items: [d, c, b, a],
+            edges: [edge(1, 3, 0.86), edge(0, 3, 0.91), edge(2, 1, 0.89)],
+            threshold: .balanced
+        )
+
+        #expect(reversed == baseline)
+        #expect(baseline.count == 1)
+        #expect(baseline[0].anchorURL == a.url)
+        #expect(baseline[0].memberURLs == [a.url, c.url, d.url])
+    }
+
+    @Test func nearbyWindowFiltersTimeAndExcludesNilCaptureTimes() {
+        let a = makeItem("IMG_1.ARW", captureOffset: 0)
+        let b = makeItem("IMG_2.ARW", captureOffset: 60)
+        let c = makeItem("IMG_3.ARW", captureOffset: 61)
+        let noTime = makeItem("SCAN.JPG", captureOffset: nil)
+
+        let edges = [edge(0, 1, 0.92), edge(0, 2, 0.92), edge(0, 3, 0.99)]
+
+        let nearby = SimilarityClustering.cluster(
+            items: [a, b, c, noTime],
+            edges: edges,
+            threshold: .balanced,
+            matchMode: .nearby(windowSeconds: 60)
+        )
+        #expect(nearby.count == 1)
+        #expect(nearby[0].memberURLs == [a.url, b.url])
+
+        let invalid = SimilarityClustering.cluster(
+            items: [a, b],
+            edges: [edge(0, 1, 0.95)],
+            threshold: .balanced,
+            matchMode: .nearby(windowSeconds: -1)
+        )
+        #expect(invalid.isEmpty)
+
+        let anywhere = SimilarityClustering.cluster(
+            items: [a, b, c, noTime],
+            edges: edges,
+            threshold: .balanced,
+            matchMode: .anywhere
+        )
+        #expect(anywhere.count == 1)
+        #expect(anywhere[0].memberURLs.count == 4)
+    }
+
+    @Test func prepareInputsSkipsVideosAndKeepsLivePhotoStills() throws {
+        let still = makePhoto("IMG_1.ARW", format: .arw, rating: 2)
+        var live = makePhoto("IMG_2.HEIC", format: .heic, rating: 1)
+        live.livePhotoVideo = Photo.LivePhotoVideo(
+            url: URL(fileURLWithPath: "/shoot/a/IMG_2.MOV"),
+            format: .mov,
+            fileSize: 2048,
+            modificationDate: live.modificationDate,
+            captureTime: live.captureTime,
+            contentIdentifier: try #require(ContentIdentifier("LIVE-1"))
+        )
+        let video = makePhoto("CLIP.MOV", format: .mov)
+        let mp4 = makePhoto("CLIP2.MP4", format: .mp4)
+
+        let prepared = SimilarityClustering.prepareInputs(from: [still, live, video, mp4])
+        #expect(prepared.items.map(\.url) == [still.url, live.url])
+        #expect(prepared.skippedVideoCount == 2)
+        #expect(prepared.initialDecisions[still.url]?.stars == 2)
+        #expect(prepared.initialDecisions[live.url]?.stars == 1)
+        #expect(prepared.initialDecisions[video.url] == nil)
+    }
+}
+
+// MARK: - Session State Machine & Snapshot
+
+@Suite struct SimilaritySessionStateTests {
+    @Test func stateMachineTransitionsAndIgnoresStaleEvents() {
+        let a = makeItem("A.ARW", captureOffset: 0)
+        let b = makeItem("B.ARW", captureOffset: 1)
+        let snapshot = SimilaritySnapshot(
+            items: [a, b],
+            edges: [edge(0, 1, 0.88)],
+            initialDecisions: [a.url: .none, b.url: .none],
+            threshold: .balanced
+        )
+
+        var state: SimilaritySessionState = .inactive
+        #expect(!state.isActive)
+
+        // Stale events while inactive are ignored.
+        state.apply(.finishIndexing(snapshot))
+        #expect(state == .inactive)
+        state.apply(.setThreshold(.tight))
+        #expect(state == .inactive)
+
+        state.apply(.startIndexing(total: 10, skippedVideoCount: 2))
+        #expect(state.isActive)
+        #expect(state.progress?.total == 10)
+        #expect(state.progress?.skippedVideoCount == 2)
+        #expect(state.progress?.phase == .scanningCache)
+
+        let mid = IndexingProgress(completed: 5, total: 10, cacheHits: 3, skippedVideoCount: 2, phase: .extracting)
+        state.apply(.updateProgress(mid))
+        #expect(state.progress == mid)
+        #expect(mid.fraction == 0.5)
+        #expect(mid.remaining == 5)
+
+        state.apply(.finishIndexing(snapshot))
+        #expect(state.snapshot?.groups.count == 1)
+
+        // Raising threshold to .tight drops the 0.88 edge using cached sparse edges.
+        state.apply(.setThreshold(.tight))
+        #expect(state.snapshot?.groups.isEmpty == true)
+        state.apply(.setThreshold(.loose))
+        #expect(state.snapshot?.groups.count == 1)
+
+        // Shedding buffers resets to inactive.
+        state.apply(.shedBuffers)
+        #expect(state == .inactive)
+
+        // Cancel during indexing returns to inactive; fail moves to failed.
+        state.apply(.startIndexing(total: 4))
+        state.apply(.cancel)
+        #expect(state == .inactive)
+
+        state.apply(.startIndexing(total: 4))
+        state.apply(.fail("Vision failed"))
+        #expect(state.failureMessage == "Vision failed")
+        state.apply(.exit)
+        #expect(state == .inactive)
+    }
+
+    @Test func snapshotMembershipStaysStableAcrossCullChanges() {
+        let a = makeItem("A.ARW", captureOffset: 0)
+        let b = makeItem("B.ARW", captureOffset: 1)
+        let c = makeItem("C.ARW", captureOffset: 2)
+
+        let snapshot = SimilaritySnapshot(
+            items: [a, b, c],
+            edges: [edge(0, 1, 0.90), edge(0, 2, 0.86)],
+            initialDecisions: [
+                a.url: Decision(rating: 2),
+                b.url: Decision(rating: 2),
+                c.url: Decision(rating: 2),
+            ],
+            threshold: .balanced,
+            hideResolved: false
+        )
+
+        let groupsBefore = snapshot.groups
+        let updatedDecisions: [URL: Decision] = [
+            a.url: Decision(rating: 3),
+            b.url: Decision(rating: .rejected),
+            c.url: Decision(rating: 1),
+        ]
+
+        #expect(snapshot.groups == groupsBefore)
+        #expect(snapshot.resolvedGroupCount(currentDecisions: updatedDecisions) == 1)
+        #expect(snapshot.visibleGroups(currentDecisions: updatedDecisions).count == 1)
+
+        let hiding = snapshot.withHideResolved(true)
+        #expect(hiding.groups == groupsBefore)
+        #expect(hiding.visibleGroups(currentDecisions: updatedDecisions).isEmpty)
+    }
+}
+
+// MARK: - Resolved Groups & Sibling Actions
+
+@Suite struct SimilarityActionsTests {
+    @Test func resolvedGroupUsesInitialMinimumStars() {
+        let a = URL(fileURLWithPath: "/shoot/A.ARW")
+        let b = URL(fileURLWithPath: "/shoot/B.ARW")
+        let c = URL(fileURLWithPath: "/shoot/C.ARW")
+        let group = SimilarityGroup(id: 0, anchorURL: a, memberURLs: [a, b, c], minSimilarity: 0.88)
+
+        // Filtered 2-star view with one pre-rejected photo -> initial min stars = 2.
+        let initial: [URL: Decision] = [
+            a: Decision(rating: 2),
+            b: Decision(rating: 3),
+            c: Decision(rating: .rejected),
+        ]
+        #expect(SimilarityActions.initialMinStars(for: group, initialDecisions: initial) == 2)
+        #expect(!SimilarityActions.isResolved(group: group, initialDecisions: initial, currentDecisions: initial))
+
+        // Demoting A to 1 star leaves only B >= 2 stars -> resolved.
+        var demoted = initial
+        demoted[a] = Decision(rating: 1)
+        #expect(SimilarityActions.isResolved(group: group, initialDecisions: initial, currentDecisions: demoted))
+
+        // Rejecting B leaves only A >= 2 stars -> resolved.
+        var rejected = initial
+        rejected[b] = Decision(rating: .rejected)
+        #expect(SimilarityActions.isResolved(group: group, initialDecisions: initial, currentDecisions: rejected))
+    }
+
+    @Test func siblingActionsPreserveRulesAndLabels() {
+        let a = URL(fileURLWithPath: "/shoot/A.ARW")
+        let b = URL(fileURLWithPath: "/shoot/B.ARW")
+        let c = URL(fileURLWithPath: "/shoot/C.ARW")
+        let d = URL(fileURLWithPath: "/shoot/D.ARW")
+        let group = SimilarityGroup(id: 0, anchorURL: a, memberURLs: [a, b, c, d], minSimilarity: 0.85)
+        let decisions: [URL: Decision] = [
+            a: Decision(rating: 3),
+            b: Decision(rating: 0, label: .red),
+            c: Decision(rating: 2, label: .green),
+            d: Decision(rating: .rejected),
+        ]
+
+        let reject = SimilarityActions.siblingTargets(for: .reject, keeping: a, in: [group], decisions: decisions)
+        #expect(reject.targets == [b])
+        #expect(reject.changes[0].to == Decision(rating: .rejected, label: .red))
+        #expect(reject.keptStarredCount == 1)
+        #expect(reject.alreadyRejectedCount == 1)
+
+        let cleared = SimilarityActions.siblingTargets(for: .clearStars, keeping: a, in: [group], decisions: decisions)
+        #expect(cleared.targets == [c])
+        #expect(cleared.changes[0].to == Decision(rating: 0, label: .green))
+        #expect(cleared.alreadyRejectedCount == 1)
+        #expect(cleared.unaffectedCount == 1)
+
+        let demoted = SimilarityActions.siblingTargets(for: .demoteOneStar, keeping: a, in: [group], decisions: decisions)
+        #expect(demoted.targets == [c])
+        #expect(demoted.changes[0].to == Decision(rating: 1, label: .green))
+    }
+
+    @Test func rejectConfirmationThresholdBoundary() {
+        let keeper = URL(fileURLWithPath: "/shoot/KEEP.ARW")
+        let siblings24 = (0..<24).map { URL(fileURLWithPath: "/shoot/S\($0).ARW") }
+        let group24 = SimilarityGroup(id: 0, anchorURL: keeper, memberURLs: [keeper] + siblings24, minSimilarity: 0.90)
+        let res24 = SimilarityActions.siblingTargets(for: .reject, keeping: keeper, in: [group24], decisions: [:])
+        #expect(!res24.requiresConfirmation)
+
+        let extra = URL(fileURLWithPath: "/shoot/S24.ARW")
+        let group25 = SimilarityGroup(id: 0, anchorURL: keeper, memberURLs: [keeper] + siblings24 + [extra], minSimilarity: 0.90)
+        let res25 = SimilarityActions.siblingTargets(for: .reject, keeping: keeper, in: [group25], decisions: [:])
+        #expect(res25.requiresConfirmation)
+    }
+}
+
+// MARK: - Generalized GridSectionGeometry
+
+@Suite struct SimilarityGridSectionGeometryTests {
+    @Test func similaritySectionsSupportNavigationAndVisibleSlicing() {
+        let groups = (0..<500).map { g in
+            let members = (0..<4).map { m in
+                URL(fileURLWithPath: "/shoot/g\(g)_\(m).ARW")
+            }
+            return SimilarityGroup(id: g, anchorURL: members[0], memberURLs: members, minSimilarity: 0.86)
+        }
+        let inputs = GridSectionGeometry.buildSimilarityInputs(groups: groups)
+        #expect(inputs.count == 500)
+        #expect(inputs[0].id == .similarityGroup(0))
+        #expect(inputs[0].title == "Group 1")
+        #expect(inputs[0].itemRange == 0..<4)
+        #expect(inputs[499].id == .similarityGroup(499))
+        #expect(inputs[499].itemRange == 1996..<2000)
+
+        let base = GridGeometry.grid(itemSize: 120, width: 640)
+        let geo = GridSectionGeometry(base: base, inputs: inputs)
+        #expect(geo.section(containing: 4)?.id == .similarityGroup(1))
+        #expect(geo.section(containing: 5000) == nil)
+
+        let midFrame = geo.frame(of: 1000)
+        let viewport = CGRect(x: 0, y: midFrame.minY - 50, width: 640, height: 300)
+        let visible = geo.indices(in: viewport, count: 2000)
+        let headers = geo.headers(in: viewport)
+        #expect(visible.count < 40)
+        #expect(!headers.isEmpty && headers.count < 10)
+        #expect(visible.contains(1000))
+    }
+}
+
+// MARK: - Seeded Property Tests
+
+@Suite struct SimilarityClusteringPropertyTests {
+    @Test func randomGraphInvariantsAcrossThresholdsAndModes() {
+        let thresholds: [SimilarityThreshold] = [
+            .custom(0.65), .custom(0.72), .loose, .balanced, .tight, .custom(0.95), .custom(0.99),
+        ]
+
+        for seed in UInt64(1)...UInt64(64) {
+            var rng = SimilarityTestRNG(seed: seed)
+            let count = rng.int(in: 2...36)
+            var items: [SimilarityItem] = []
+            items.reserveCapacity(count)
+            for i in 0..<count {
+                let capture: TimeInterval? = rng.bool() ? TimeInterval(rng.int(in: 0...900)) : nil
+                let mod = TimeInterval(rng.int(in: 0...900))
+                items.append(makeItem("IMG_\(i).ARW", folder: "/shoot/f\(i % 3)", captureOffset: capture, modOffset: mod))
+            }
+
+            let edgeCount = rng.int(in: 0...(count * 3))
+            var edges: [SimilarityEdge] = []
+            edges.reserveCapacity(edgeCount)
+            for _ in 0..<edgeCount {
+                let a = rng.int(in: 0...(count - 1))
+                let b = rng.int(in: 0...(count - 1))
+                let sim = 0.60 + 0.39 * rng.unitFloat()
+                edges.append(edge(a, b, sim))
+            }
+
+            // Build a deterministic permutation to verify permutation invariance.
+            var perm = Array(0..<count)
+            rng.shuffle(&perm)
+            var invPerm = [Int](repeating: 0, count: count)
+            for (newIdx, oldIdx) in perm.enumerated() {
+                invPerm[oldIdx] = newIdx
+            }
+            let permutedItems = perm.map { items[$0] }
+            let permutedEdges = edges.map { e in
+                let na = invPerm[Int(e.a)]
+                let nb = invPerm[Int(e.b)]
+                return rng.bool()
+                    ? SimilarityEdge(a: UInt32(nb), b: UInt32(na), similarity: e.similarity)
+                    : SimilarityEdge(a: UInt32(na), b: UInt32(nb), similarity: e.similarity)
+            }
+
+            let modes: [SimilarityMatchMode] = [.anywhere, .nearby(windowSeconds: TimeInterval(rng.int(in: 0...300)))]
+            let itemByURL = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.url, $0) })
+
+            for mode in modes {
+                for threshold in thresholds {
+                    let groups = SimilarityClustering.cluster(
+                        items: items,
+                        edges: edges,
+                        threshold: threshold,
+                        matchMode: mode
+                    )
+                    let permutedGroups = SimilarityClustering.cluster(
+                        items: permutedItems,
+                        edges: permutedEdges,
+                        threshold: threshold,
+                        matchMode: mode
+                    )
+
+                    guard groups == permutedGroups else {
+                        Issue.record("seed=\(hexSeed(seed)) mode=\(mode) t=\(threshold.rawValue): permutation mismatch")
+                        return
+                    }
+
+                    // Helper: max qualifying edge similarity between item indices i and j.
+                    var pairMax: [UInt64: Float16] = [:]
+                    let minHalf = threshold.halfValue
+                    for e in edges {
+                        let a = Int(e.a)
+                        let b = Int(e.b)
+                        guard a != b, e.similarity.isFinite, e.similarity >= minHalf else { continue }
+                        if case .nearby(let window) = mode {
+                            guard let ta = items[a].captureTime,
+                                  let tb = items[b].captureTime,
+                                  abs(ta.timeIntervalSince(tb)) <= window + 1e-4
+                            else { continue }
+                        }
+                        let lo = UInt64(min(a, b))
+                        let hi = UInt64(max(a, b))
+                        let key = (lo << 32) | hi
+                        pairMax[key] = max(pairMax[key] ?? -.infinity, e.similarity)
+                    }
+
+                    func qualifyingSim(_ i: Int, _ j: Int) -> Float16? {
+                        let lo = UInt64(min(i, j))
+                        let hi = UInt64(max(i, j))
+                        return pairMax[(lo << 32) | hi]
+                    }
+
+                    var seen: Set<URL> = []
+                    for (expectedID, group) in groups.enumerated() {
+                        guard group.id == expectedID else {
+                            Issue.record("seed=\(hexSeed(seed)): non-sequential group id \(group.id)")
+                            return
+                        }
+                        guard group.memberURLs.count >= 2, group.memberURLs.first == group.anchorURL else {
+                            Issue.record("seed=\(hexSeed(seed)): invalid group shape \(group)")
+                            return
+                        }
+                        guard let anchorIdx = itemByURL[group.anchorURL] else {
+                            Issue.record("seed=\(hexSeed(seed)): missing anchor index")
+                            return
+                        }
+                        var computedMin = Float.infinity
+                        for (pos, url) in group.memberURLs.enumerated() {
+                            guard seen.insert(url).inserted else {
+                                Issue.record("seed=\(hexSeed(seed)): duplicate member \(url)")
+                                return
+                            }
+                            guard let memberIdx = itemByURL[url] else {
+                                Issue.record("seed=\(hexSeed(seed)): missing member index")
+                                return
+                            }
+                            if pos > 0 {
+                                guard let sim = qualifyingSim(anchorIdx, memberIdx) else {
+                                    Issue.record("seed=\(hexSeed(seed)): chaining detected between \(anchorIdx) and \(memberIdx)")
+                                    return
+                                }
+                                computedMin = min(computedMin, Float(sim))
+                                let prevURL = group.memberURLs[pos - 1]
+                                if let prevIdx = itemByURL[prevURL] {
+                                    guard !SimilarityItem.isOrderedBefore(items[memberIdx], items[prevIdx]) else {
+                                        Issue.record("seed=\(hexSeed(seed)): members not sorted in group \(group.id)")
+                                        return
+                                    }
+                                }
+                            }
+                        }
+                        guard abs(computedMin - group.minSimilarity) < 1e-4 else {
+                            Issue.record("seed=\(hexSeed(seed)): minSimilarity mismatch \(group.minSimilarity) != \(computedMin)")
+                            return
+                        }
+                    }
+
+                    // Maximality: no two ungrouped items share a qualifying edge.
+                    let ungrouped = (0..<count).filter { !seen.contains(items[$0].url) }
+                    for i in 0..<ungrouped.count {
+                        for j in (i + 1)..<ungrouped.count {
+                            if qualifyingSim(ungrouped[i], ungrouped[j]) != nil {
+                                Issue.record("seed=\(hexSeed(seed)): ungrouped pair (\(ungrouped[i]), \(ungrouped[j])) shares qualifying edge")
+                                return
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

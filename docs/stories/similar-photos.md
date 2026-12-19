@@ -68,10 +68,10 @@ Keep originals untouched, keep photo folders clean, and keep rating edits stable
 - Add a seeded property test over random edge graphs and threshold sweeps. Print the failing seed.
 
 **Acceptance criteria**
-- [ ] Anchor-radius clustering never chains unrelated photos (`A ≈ B ≈ C` without `A ≈ C`).
-- [ ] Rating or rejecting photos leaves group membership and order intact in `SimilaritySnapshot`.
-- [ ] `GridSectionGeometry` lays out both folder sections and similarity groups in `O(visible)` time.
-- [ ] `make verify` passes with zero warnings.
+- [x] Anchor-radius clustering never chains unrelated photos (`A ≈ B ≈ C` without `A ≈ C`).
+- [x] Rating or rejecting photos leaves group membership and order intact in `SimilaritySnapshot`.
+- [x] `GridSectionGeometry` lays out both folder sections and similarity groups in `O(visible)` time.
+- [x] `make verify` passes with zero warnings.
 
 ---
 

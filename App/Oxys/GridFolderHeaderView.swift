@@ -39,7 +39,7 @@ final class GridFolderHeaderView: NSView, NSCollectionViewElement {
         let countText = count == 1 ? "1 photo" : "\(count.formatted()) photos"
         titleField.stringValue = section.title
         countField.stringValue = "· \(countText)"
-        toolTip = section.path
+        toolTip = section.path.isEmpty ? nil : section.path
         setAccessibilityLabel("\(section.title), \(countText)")
         needsLayout = true
     }
