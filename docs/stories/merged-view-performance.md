@@ -109,9 +109,15 @@ Observed baseline (`sample 50174 5 1`, `heap -s 50174`, `footprint 50174`):
 **Open questions**
 - `B-54/Q1`: At what folder count should `FilterBar` switch from inline pills to a searchable folder picker popover? **Decided:** Keep inline pills up to 12 folders; switch to a searchable popover button ("Folders: All" / "Folders: 3 selected") at 13 or more folders.
 
+**Measured results**
+- Live `heap -s 13659` after ~3.5 hours of culling (launch `15:46`, sample `19:18`, macOS 27.3):
+  - `PropertyList.Element`: `268,759` nodes (`41.9 MB`) → **`58,120` nodes (`8.82 MB`, −78.9% bytes)** (`1,571` `PropertyList.Element Storage`, `0.34 MB`).
+  - `GlassContainer`: `944 KB` tracking dicts → **`170.0 KB` total across all `GlassContainer` allocations (−82.0%)**.
+  - Physical footprint: `606.9 MB` current, `4.1 GB` peak (vs baseline `776 MB` idle / `947 MB` active / `13 GB` peak).
+
 **Acceptance criteria**
 - [x] Opening a 470-folder merged view with the Filter Bar visible does not instantiate 470 eager SwiftUI pill view trees.
-- [ ] Heap `PropertyList.Element` count and `GlassContainer` tracking memory drop sharply compared to the 41.9 MB baseline. *(Needs a live 470-folder GUI `heap -s` measurement.)*
+- [x] Heap `PropertyList.Element` count and `GlassContainer` tracking memory drop sharply compared to the 41.9 MB baseline.
 - [x] Users can still filter to one or more folders, clear the folder filter, remove a folder from the view, and reveal a folder in Finder by keyboard and pointer.
 - [x] VoiceOver announces selected folder count and individual folder rows.
 
