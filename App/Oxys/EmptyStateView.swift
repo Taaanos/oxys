@@ -145,6 +145,72 @@ struct EmptyFilterView: View {
     }
 }
 
+/// Shown over Grid when Similar Photos has no visible groups to display (`ADR-020`, B-61).
+struct EmptySimilarityView: View {
+    let totalGroupCount: Int
+    let skippedVideoCount: Int
+    let hideResolved: Bool
+    let isNearby: Bool
+    let canLoosen: Bool
+    let showResolved: () -> Void
+    let loosenThreshold: () -> Void
+    let switchToAnywhere: () -> Void
+    let exitSimilar: () -> Void
+
+    var body: some View {
+        let allResolved = totalGroupCount > 0 && hideResolved
+        ZStack {
+            Color(white: LoupeView.canvasGray)
+                .ignoresSafeArea()
+            VStack(spacing: 16) {
+                ContentUnavailableView {
+                    Label(
+                        allResolved ? "All Similar Groups Resolved" : "No Similar Photos Found",
+                        systemImage: allResolved ? "checkmark.circle" : "photo.stack"
+                    )
+                } description: {
+                    Text(descriptionText(allResolved: allResolved))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 12) {
+                    if allResolved {
+                        Button("Show Resolved", action: showResolved)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                    } else if canLoosen {
+                        Button("Loosen Threshold", action: loosenThreshold)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                    } else if isNearby {
+                        Button("Switch to Anywhere", action: switchToAnywhere)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                    }
+                    Button("Exit Similar Photos", action: exitSimilar)
+                        .controlSize(.large)
+                }
+            }
+            .padding(24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func descriptionText(allResolved: Bool) -> String {
+        if allResolved {
+            let groupWord = totalGroupCount == 1 ? "group is" : "groups are"
+            return "All \(totalGroupCount.formatted()) similar \(groupWord) resolved."
+        }
+        var base = "Try a looser similarity threshold or switch to Anywhere mode."
+        if skippedVideoCount > 0 {
+            let videoWord = skippedVideoCount == 1 ? "1 plain video was skipped." : "\(skippedVideoCount.formatted()) plain videos were skipped."
+            base += " \(videoWord)"
+        }
+        return base
+    }
+}
+
 /// Reports the first window draw for `LaunchMetrics` (`OXYS_REPORT_LAUNCH`).
 private struct FirstDrawReporter: NSViewRepresentable {
     func makeNSView(context: Context) -> FirstDrawNSView { FirstDrawNSView() }

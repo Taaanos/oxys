@@ -38,16 +38,26 @@ final class GridFolderHeaderView: NSView, NSCollectionViewElement {
         let count = section.itemRange.count
         let countText = count == 1 ? "1 photo" : "\(count.formatted()) photos"
         titleField.stringValue = section.title
-        countField.stringValue = "· \(countText)"
-        toolTip = section.path.isEmpty ? nil : section.path
-        setAccessibilityLabel("\(section.title), \(countText)")
+        switch section.id {
+        case .folder:
+            countField.stringValue = "· \(countText)"
+            toolTip = section.path.isEmpty ? nil : section.path
+            setAccessibilityLabel("\(section.title), \(countText)")
+        case .similarityGroup:
+            countField.stringValue = section.path.isEmpty ? "· \(countText)" : "· \(countText) · \(section.path)"
+            toolTip = section.path.isEmpty ? nil : section.path
+            let label = section.path.isEmpty
+                ? "\(section.title), \(countText)"
+                : "\(section.title), \(countText), \(section.path)"
+            setAccessibilityLabel(label)
+        }
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
         let titleSize = titleField.sizeThatFits(NSSize(width: max(bounds.width - 100, 40), height: bounds.height))
-        let countSize = countField.sizeThatFits(NSSize(width: 120, height: bounds.height))
+        let countSize = countField.sizeThatFits(NSSize(width: 260, height: bounds.height))
         let textY = max((bounds.height - max(titleSize.height, countSize.height)) / 2 - 1, 0)
         let titleWidth = min(titleSize.width, max(bounds.width - countSize.width - 10, 40))
         titleField.frame = NSRect(x: 2, y: textY, width: titleWidth, height: titleSize.height)

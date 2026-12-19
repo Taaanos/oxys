@@ -335,6 +335,97 @@ private func edge(_ a: Int, _ b: Int, _ sim: Float) -> SimilarityEdge {
         let hiding = snapshot.withHideResolved(true)
         #expect(hiding.groups == groupsBefore)
         #expect(hiding.visibleGroups(currentDecisions: updatedDecisions).isEmpty)
+        #expect(hiding.visibleGroups(currentDecisions: updatedDecisions, keepingGroupID: 0).map(\.id) == [0])
+        #expect(hiding.visibleGroups(currentDecisions: updatedDecisions, keepingGroupID: 99).isEmpty)
+    }
+}
+
+@Suite struct SimilarityFolderModelTests {
+    @MainActor
+    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    @MainActor
+    @Test func similarityGroupsFreezeFilteredSnapshotAndStayStableAcrossCullsAndUndo() async throws {
+        let folder = try TempFolder()
+        defer { folder.remove() }
+        let names = ["a.ARW", "b.ARW", "c.ARW", "d.ARW"]
+        let urls = names.map { folder.url.appendingPathComponent($0) }
+        for (idx, url) in urls.enumerated() {
+            try Data("photo-\(idx)".utf8).write(to: url)
+        }
+
+        let model = FolderModel()
+        model.open(folder.url)
+        let ready = await waitUntil { model.content == .photos && model.photos.count == 4 && !model.isReadingSidecars }
+        #expect(ready)
+        let photoURLs = model.photos.map(\.url)
+
+        // Rate a, b, c to 2 stars; keep d unrated.
+        _ = model.apply(.setRating(2), toAll: [photoURLs[0], photoURLs[1], photoURLs[2]])
+        model.updateFilter { $0.setMinimumStars(2); $0.isOn = true }
+        #expect(model.filteredVisible.count == 3)
+
+        let group = SimilarityGroup(id: 0, anchorURL: photoURLs[2], memberURLs: [photoURLs[2], photoURLs[0]], minSimilarity: 0.90)
+        model.setSimilarityGroups([group])
+        #expect(model.isSimilarityActive)
+        #expect(model.visible.map(\.url) == [photoURLs[2], photoURLs[0]])
+        #expect(model.gridEntries.map(\.photo.url) == [photoURLs[2], photoURLs[0]])
+        #expect(!model.canCollapseBursts)
+        #expect(model.burstMarks(for: model.visible).allSatisfy { $0 == nil })
+
+        // Rejecting keeps the member in place and preserves group order.
+        model.setCurrent(photoURLs[2])
+        _ = model.apply(.toggleReject, to: photoURLs[0])
+        #expect(model.visible.map(\.url) == [photoURLs[2], photoURLs[0]])
+        #expect(model.decision(for: photoURLs[0])?.isReject == true)
+
+        // filteredVisible still reflects the underlying filter for Refresh.
+        #expect(model.filteredVisible.map(\.url).contains(photoURLs[1]))
+        #expect(!model.filteredVisible.map(\.url).contains(photoURLs[0]))
+
+        // Undo restores the decision in place without moving group members.
+        _ = model.undo()
+        #expect(model.visible.map(\.url) == [photoURLs[2], photoURLs[0]])
+        #expect(model.decision(for: photoURLs[0])?.stars == 2)
+
+        // Exiting similarity restores the underlying filtered view.
+        model.setSimilarityGroups(nil)
+        #expect(!model.isSimilarityActive)
+        #expect(model.visible.count == 3)
+    }
+
+    @MainActor
+    @Test func exitingSimilarityAdjustsCurrentURLWhenFilteredOut() async throws {
+        let folder = try TempFolder()
+        defer { folder.remove() }
+        let urls = ["a.ARW", "b.ARW", "c.ARW"].map { folder.url.appendingPathComponent($0) }
+        for (idx, url) in urls.enumerated() {
+            try Data("photo-\(idx)".utf8).write(to: url)
+        }
+
+        let model = FolderModel()
+        model.open(folder.url)
+        let ready = await waitUntil { model.content == .photos && model.photos.count == 3 && !model.isReadingSidecars }
+        #expect(ready)
+        let photoURLs = model.photos.map(\.url)
+
+        _ = model.apply(.setRating(3), to: photoURLs[1])
+        model.updateFilter { $0.setMinimumStars(3); $0.isOn = true }
+        #expect(model.visible.map(\.url) == [photoURLs[1]])
+
+        let group = SimilarityGroup(id: 0, anchorURL: photoURLs[0], memberURLs: [photoURLs[0], photoURLs[2]], minSimilarity: 0.86)
+        model.setSimilarityGroups([group])
+        #expect(model.currentURL == photoURLs[0])
+
+        model.setSimilarityGroups(nil)
+        #expect(model.currentURL == photoURLs[1])
     }
 }
 

@@ -112,6 +112,11 @@ final class AppStore {
 
     let folderRegistry = FolderSourceRegistry()
     let imageCache = SharedImageCache()
+    let featurePrintCache = FeaturePrintCache(
+        directory: FeaturePrintCache.standardDirectory(
+            bundleID: Bundle.main.bundleIdentifier ?? "com.thanosam.Oxys"
+        )
+    )
     let keymapStore = KeymapStore()
     let commandSearch = CommandSearchEngine(embedding: SystemWordEmbedding())
     let keysModel: KeysModel

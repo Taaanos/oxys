@@ -55,17 +55,39 @@ struct FolderView: View {
                                 .accessibilityHidden(mode != .grid)
                                 .animation(reduceMotion || !transition.animatesGridOpacity ? nil : .easeOut(duration: 0.12), value: transition.gridOpacity)
                         }
-                        if folder.visible.isEmpty, folder.filter.isNarrowing, mode != .compare {
+                        if case .ready(let snapshot) = model.similarity.state, folder.visible.isEmpty, mode == .grid {
+                            EmptySimilarityView(
+                                totalGroupCount: snapshot.groups.count,
+                                skippedVideoCount: snapshot.skippedVideoCount,
+                                hideResolved: snapshot.hideResolved,
+                                isNearby: snapshot.matchMode != .anywhere,
+                                canLoosen: snapshot.threshold.rawValue > 0.72,
+                                showResolved: { model.similarity.setHideResolved(false) },
+                                loosenThreshold: {
+                                    let next = max(0.72, snapshot.threshold.rawValue - 0.06)
+                                    model.similarity.setThreshold(SimilarityThreshold(next))
+                                },
+                                switchToAnywhere: { model.similarity.setMatchMode(.anywhere) },
+                                exitSimilar: { model.commands.perform("view.exitSimilar") }
+                            )
+                            .simultaneousGesture(TapGesture().onEnded { model.releaseKeyboardFromFilterBar() })
+                        } else if folder.visible.isEmpty, folder.filter.isNarrowing, !model.similarity.isShowingResults, mode != .compare {
                             EmptyFilterView(summary: folder.filter.summary) {
                                 model.commands.perform("filter.clear")
                             }
                             .simultaneousGesture(TapGesture().onEnded { model.releaseKeyboardFromFilterBar() })
                         }
                     }
-                    // With the chrome hidden the photo reclaims the titlebar strip unless the filter bar or tab bar needs it.
-                    .ignoresSafeArea(.container, edges: !model.toolbarVisible && !model.filterBarVisible && !model.isTabBarVisible ? .top : [])
+                    // With the chrome hidden the photo reclaims the titlebar strip unless the filter, similarity, or tab bar needs it.
+                    .ignoresSafeArea(.container, edges: !model.toolbarVisible && !model.filterBarVisible && !model.similarityBarVisible && !model.isTabBarVisible ? .top : [])
                     .safeAreaBar(edge: .top, spacing: 0) {
-                        if model.filterBarVisible { FilterBar(model: model) }
+                        if model.filterBarVisible || model.similarityBarVisible {
+                            VStack(spacing: 0) {
+                                if model.filterBarVisible { FilterBar(model: model) }
+                                if model.filterBarVisible && model.similarityBarVisible { Divider() }
+                                if model.similarityBarVisible { SimilarityBar(model: model) }
+                            }
+                        }
                     }
                     if model.filmStripVisible {
                         FilmStripView(controller: model.filmStrip)
@@ -137,12 +159,13 @@ struct FolderView: View {
         guard case .photos = folder.content else { return "" }
         let totalVideos = folder.videoCount
         let totalPhotos = folder.photos.count - totalVideos
-        let shownCount = folder.filter.isNarrowing ? folder.visible.count : folder.photos.count
+        let isNarrowing = folder.filter.isNarrowing || folder.isSimilarityActive
+        let shownCount = isNarrowing ? folder.visible.count : folder.photos.count
         let counts = TimelineSubtitle.Counts(
             totalPhotos: totalPhotos,
             totalVideos: totalVideos,
             shownCount: shownCount,
-            isNarrowing: folder.filter.isNarrowing,
+            isNarrowing: isNarrowing,
             selectedCount: selectedCount,
             newFileCount: folder.newFileCount
         )
@@ -209,6 +232,22 @@ private struct ToolbarItems: CustomizableToolbarContent {
                 set: { model.showStackingPopover = $0 }), arrowEdge: .bottom) {
                 StackingPopover { model.showStackingPopover = false }
             }
+        }
+        ToolbarItem(id: "similar") {
+            Toggle(
+                "Similar Photos",
+                systemImage: model.similarity.isActive ? "photo.stack.fill" : symbol("view.findSimilar"),
+                isOn: Binding(
+                    get: { model.similarity.isActive },
+                    set: { on in
+                        guard on != model.similarity.isActive else { return }
+                        model.commands.perform(on ? "view.findSimilar" : "view.exitSimilar")
+                    }
+                )
+            )
+            .toggleStyle(.button)
+            .help("Find Similar Photos\(model.commands.hint("view.findSimilar"))")
+            .disabled(model.folder.content != .photos)
         }
         ToolbarSpacer(.flexible)
         ToolbarItem(id: "inspector", placement: .primaryAction) {

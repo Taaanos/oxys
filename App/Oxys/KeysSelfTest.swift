@@ -211,6 +211,25 @@ enum KeysSelfTest {
               && !FileManager.default.fileExists(atPath: store.url.path))
         check("and the store works again", !store.isBlocked)
         try? FileManager.default.removeItem(at: store.url.appendingPathExtension("bak"))
+
+        // 9. B-61: Find Similar Photos (⌥⌘S) and Esc layering across Loupe and Grid.
+        commands.mode = .grid
+        folder.selectNone()
+        main.makeFirstResponder(nil)
+        await wait()
+        await press(.s, [.command, .option], in: main)
+        let similarityReady = await until(30) { session.similarity.state.snapshot != nil }
+        check("⌥⌘S runs similarity indexing to ready state", similarityReady, "\(session.similarity.state)")
+        check("Similar Photos stays active when opening Loupe", {
+            commands.mode = .loupe
+            return session.similarity.isActive && session.folder.isSimilarityActive
+        }())
+        await press(.escape, in: main)
+        check("Esc in Loupe returns to Grid without exiting Similar Photos",
+              commands.mode == .grid && session.similarity.isActive)
+        await press(.escape, in: main)
+        check("Esc in Grid with empty selection exits Similar Photos",
+              !session.similarity.isActive && !session.folder.isSimilarityActive)
     }
 
     /// What a user does in Settings → Keys, through the pane's own model: the monitor hands the keys to the recorder.

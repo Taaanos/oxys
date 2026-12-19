@@ -284,13 +284,18 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     private func syncLayoutSections() {
         guard let layout = attached?.layout else { return }
-        let sortKey = folder.filter.sortKey
-        let wantsHeaders = showFolderHeaders
-            && folder.folders.count >= 2
-            && (sortKey == .folder || sortKey == .folderThenCaptureTime)
-        let inputs = wantsHeaders
-            ? GridSectionGeometry.buildInputs(photos: photos, folderLabels: folder.folderLabels)
-            : []
+        let inputs: [GridSectionGeometry.SectionInput]
+        if let similarityGroups = folder.activeSimilarityGroups {
+            inputs = GridSectionGeometry.buildSimilarityInputs(groups: similarityGroups)
+        } else {
+            let sortKey = folder.filter.sortKey
+            let wantsHeaders = showFolderHeaders
+                && folder.folders.count >= 2
+                && (sortKey == .folder || sortKey == .folderThenCaptureTime)
+            inputs = wantsHeaders
+                ? GridSectionGeometry.buildInputs(photos: photos, folderLabels: folder.folderLabels)
+                : []
+        }
         if layout.sectionInputs != inputs {
             layout.sectionInputs = inputs
             attached?.collectionView.reloadData()
@@ -388,6 +393,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             _ = folder.livePhotoExpansion
             _ = folder.livePhotoPairs
             _ = folder.filter
+            _ = folder.similarityGroups
         } onChange: { [weak self] in
             // Runs before the change lands; look at the folder once it has.
             Task { @MainActor in self?.folderChanged() }
@@ -512,6 +518,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     /// `folder.listRevision` while the list shown is all of the photos in their own order, else nil (a filter, sort,
     /// or collapsed burst makes the Grid list differ from raw `photos`, so a comparison is needed).
     private var currentRevision: Int? {
+        if folder.isSimilarityActive { return nil }
         if folder.filter.isNarrowing || !folder.filter.isDefaultSort { return nil }
         if folder.canCollapseBursts && (folder.burstExpansion.defaultMode == .collapsed || !folder.burstExpansion.overrides.isEmpty) { return nil }
         if !folder.livePhotoPairs.isEmpty && (folder.livePhotoExpansion.defaultMode == .expanded || !folder.livePhotoExpansion.overrides.isEmpty) { return nil }

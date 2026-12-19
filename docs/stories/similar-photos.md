@@ -91,12 +91,12 @@ Keep originals untouched, keep photo folders clean, and keep rating edits stable
 - Preserve `Space` (Loupe), `C` (Compare), `⌘Z` (Undo), and in-place badge updates.
 
 **Acceptance criteria**
-- [ ] Starting **Find Similar Photos** from a filtered merged view freezes those URLs into one snapshot.
-- [ ] Indexing shows progress, supports Cancel, and stays responsive during scrolling.
-- [ ] Dragging the similarity slider updates groups from cached sparse edges without re-running Vision.
-- [ ] Rating or rejecting a photo updates its badge in place without collapsing the group mid-cull.
-- [ ] `Space`, `C`, `⌘Z`, and `Esc` follow existing Grid, Loupe, and Compare rules.
-- [ ] `make build`, `make test-corpus`, and `make keys-selftest` pass.
+- [x] Starting **Find Similar Photos** from a filtered merged view freezes those URLs into one snapshot.
+- [x] Indexing shows progress, supports Cancel, and stays responsive during scrolling.
+- [x] Dragging the similarity slider updates groups from cached sparse edges without re-running Vision.
+- [x] Rating or rejecting a photo updates its badge in place without collapsing the group mid-cull.
+- [x] `Space`, `C`, `⌘Z`, and `Esc` follow existing Grid, Loupe, and Compare rules.
+- [x] `make build`, `make test-corpus`, and `make keys-selftest` pass.
 
 ---
 

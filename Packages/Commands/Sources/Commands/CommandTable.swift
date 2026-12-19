@@ -362,6 +362,12 @@ public struct CommandTable: Sendable {
                 aliases: ["burst", "bursts", "fold"]),
         Command("view.folderHeaders", "Show Folder Headers", menu: .init(.view, group: 2),
                 modes: grid, requires: .photos, kind: .toggle),
+        Command("view.findSimilar", "Find Similar Photos", menu: .init(.view, group: 2), requires: .photos,
+                symbol: "photo.stack", keys: [Shortcut(.position(.s), [.command, .option])],
+                aliases: ["similar", "duplicates", "near", "group", "visual", "vision", "retakes"]),
+        Command("view.exitSimilar", "Exit Similar Photos", menu: .init(.view, group: 2), requires: .photos,
+                symbol: "xmark.circle",
+                aliases: ["similar", "leave", "close", "back", "return"]),
         Command("view.fullscreen", "Enter Full Screen", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.f), [.control, .command])], aliases: ["maximize", "expand"]),
 

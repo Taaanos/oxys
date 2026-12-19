@@ -54,6 +54,7 @@ final class SessionModel: Identifiable {
     let grid: GridController
     let compare: CompareController
     let filmStrip: FilmStripController
+    let similarity: SimilarityController
     let commands: CommandCenter
     let extract = ExtractJob()
 
@@ -136,6 +137,8 @@ final class SessionModel: Identifiable {
 
     /// The filter and sort bar (`\`, M-20).
     private(set) var showFilterBar = false
+    /// Whether the Similar Photos bar is visible above Grid (`ADR-020`, B-61).
+    var similarityBarVisible: Bool { similarity.isActive && commands.mode == .grid }
     /// Bumped by `⌘F`; the bar focuses its search field when it changes.
     private(set) var findRequest = 0
 
@@ -170,6 +173,11 @@ final class SessionModel: Identifiable {
         self.grid = GridController(folder: folder, loupe: loupe)
         self.compare = CompareController(folder: folder, loupe: loupe)
         self.filmStrip = FilmStripController(folder: folder)
+        self.similarity = SimilarityController(
+            folder: folder,
+            cache: store.featurePrintCache,
+            thumbnails: FrameLoader.sharedThumbnails
+        )
 
         commands.onModeChange = { [unowned self] from, to in handleModeChange(from: from, to: to) }
         grid.onInitialLayoutReady = { [weak self] in self?.advanceGridFadeIfPreparing() }
@@ -376,6 +384,7 @@ final class SessionModel: Identifiable {
     }
 
     private func shedDecodedBuffers() {
+        similarity.shedBuffers()
         loupe.shedDecodedBuffers()
         compare.shedDecodedBuffers()
         grid.shedDecodedBuffers()
@@ -450,6 +459,7 @@ final class SessionModel: Identifiable {
     }
 
     private func openFolder(_ url: URL, forcedMode: ViewMode?, focusing focusedNames: [String]) {
+        similarity.exit()
         addFolderTask?.cancel()
         store.clearPendingRestorePrompt()
         subfolderSelector = nil
@@ -524,6 +534,7 @@ final class SessionModel: Identifiable {
     }
 
     func openMerged(_ urls: [URL]) {
+        similarity.exit()
         addFolderTask?.cancel()
         store.clearPendingRestorePrompt()
         subfolderSelector = nil
@@ -542,6 +553,7 @@ final class SessionModel: Identifiable {
     func removeFolder(_ url: URL) {
         let label = folder.folderLabels[url] ?? url.lastPathComponent
         guard folder.removeFolder(url) else { return }
+        similarity.exit()
         let phrase = "Removed \(label)"
         HUD.shared.show(phrase)
         announce(phrase)
@@ -1161,6 +1173,31 @@ final class SessionModel: Identifiable {
         }
     }
 
+    func releaseControlFocus() {
+        guard !NSApp.isFullKeyboardAccessEnabled else { return }
+        let window = attachedWindow
+        DispatchQueue.main.async {
+            guard let window = window ?? NSApp.keyWindow,
+                  window.firstResponder is NSControl
+            else { return }
+            window.makeFirstResponder(nil)
+        }
+    }
+
+    func refreshSimilarPhotos() {
+        guard folder.content == .photos else { return }
+        if commands.mode == .compare {
+            compare.end()
+        }
+        commands.mode = .grid
+        resetModeTransition(to: .grid)
+        similarity.start()
+    }
+
+    func cancelSimilarPhotos() {
+        similarity.cancel()
+    }
+
     private func announceFilter(_ lead: String?, hud: Bool = false) {
         let shown = folder.visible.count, total = folder.photos.count
         let state = folder.filter.isNarrowing ? "\(shown.formatted()) of \(total.formatted()) shown, \(folder.filter.summary)" : "\(total.formatted()) shown"
@@ -1237,7 +1274,10 @@ final class SessionModel: Identifiable {
             guard let url = store.chooseFolderURL(prompt: "Add Folder", message: "Choose a folder to add to this view") else { return }
             addFolder(url)
         }
-        commands.register("file.reload") { [unowned self] _ in folder.reload() }
+        commands.register("file.reload") { [unowned self] _ in
+            similarity.exit()
+            folder.reload()
+        }
         commands.register("file.saveDecisions", isAvailable: { [unowned self] in folder.unsavedCount > 0 }) { [unowned self] _ in
             Task { _ = await saveDecisionsElsewhere() }
         }
@@ -1385,6 +1425,13 @@ final class SessionModel: Identifiable {
         commands.register("view.folderHeaders", isOn: { [unowned self] in showFolderHeaders }) { [unowned self] _ in
             setFolderHeaders(!showFolderHeaders)
         }
+        commands.register("view.findSimilar", isAvailable: { [unowned self] in folder.content == .photos }) { [unowned self] _ in
+            refreshSimilarPhotos()
+        }
+        commands.register("view.exitSimilar", isAvailable: { [unowned self] in similarity.isActive }) { [unowned self] _ in
+            similarity.exit()
+            if commands.mode == .compare { compare.listChanged() }
+        }
         commands.register("window.mergeTabs", isAvailable: { [unowned self] in store.canMergeTabs(for: self) }) { [unowned self] _ in
             store.mergeTabs(into: self)
         }
@@ -1400,7 +1447,7 @@ final class SessionModel: Identifiable {
                 current: folder.currentPhoto,
                 selection: folder.selection.urls,
                 visible: folder.visible,
-                hasAtLeastTwoPhotos: !folder.filter.isNarrowing ? (folder.photos.count - folder.videoCount >= 2) : nil
+                hasAtLeastTwoPhotos: (!folder.filter.isNarrowing && !folder.isSimilarityActive) ? (folder.photos.count - folder.videoCount >= 2) : nil
             )
         }) { [unowned self] _ in
             if compare.begin(from: commands.mode) { commands.mode = .compare }
@@ -1685,6 +1732,11 @@ final class SessionModel: Identifiable {
                 return true
             }
             return false
+        }
+        commands.gridEscapeFallback = { [unowned self] in
+            guard similarity.isActive else { return false }
+            commands.perform("view.exitSimilar")
+            return true
         }
     }
 

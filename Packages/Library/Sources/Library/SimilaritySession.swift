@@ -129,9 +129,14 @@ public struct SimilaritySnapshot: Equatable, Sendable {
         )
     }
 
-    public func visibleGroups(currentDecisions: [URL: Decision]) -> [SimilarityGroup] {
+    public func visibleGroups(
+        currentDecisions: [URL: Decision],
+        keepingGroupID: Int? = nil
+    ) -> [SimilarityGroup] {
         guard hideResolved else { return groups }
-        return groups.filter { !isResolved(group: $0, currentDecisions: currentDecisions) }
+        return groups.filter { group in
+            group.id == keepingGroupID || !isResolved(group: group, currentDecisions: currentDecisions)
+        }
     }
 
     public func resolvedGroupCount(currentDecisions: [URL: Decision]) -> Int {

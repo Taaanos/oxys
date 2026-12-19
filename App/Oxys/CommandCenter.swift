@@ -33,6 +33,8 @@ final class CommandCenter {
     @ObservationIgnored var inspectorKey: (UInt16, Bool, Bool) -> Bool = { _, _, _ in false }
     /// Offered `⌘C` before `file.copyOriginals` when an Inspector row or EXIF field has keyboard focus.
     @ObservationIgnored var contextualCopy: () -> Bool = { false }
+    /// Offered unmodified `Esc` in Grid after `select.cancel` is unavailable (e.g., exiting Similar Photos, ADR-013).
+    @ObservationIgnored var gridEscapeFallback: () -> Bool = { false }
     /// True when `Space` in Loupe should pass through to `LoupeView` for Space-drag panning (photos, not videos).
     @ObservationIgnored var shouldPassThroughSpace: () -> Bool = { false }
     /// Called for every key-down the window gets, held keys included (the film strip, V-20, waits for keys to stop).
@@ -274,6 +276,18 @@ final class CommandCenter {
             return false
         }
         let result = router.handle(input, mode: mode, focus: focus)
+        if event.type == .keyDown, !event.isARepeat, focus == .canvas, mode == .grid,
+           input.keyCode == PhysicalKey.escape.rawValue, input.modifiers.isEmpty {
+            let cancelDisabled: Bool
+            if result.actions == [.perform("select.cancel")], let cancel = table["select.cancel"] {
+                cancelDisabled = !isEnabled(cancel)
+            } else {
+                cancelDisabled = !result.consumed
+            }
+            if cancelDisabled, gridEscapeFallback() {
+                return true
+            }
+        }
         apply(result.actions)
         return result.consumed
     }

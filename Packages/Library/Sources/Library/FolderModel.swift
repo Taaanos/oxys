@@ -197,6 +197,40 @@ public final class FolderModel {
     /// The filter and sort bar's settings (M-20).
     public private(set) var filter = PhotoFilter() { didSet { visibleVersion &+= 1 } }
 
+    /// Active visual similarity groups displayed in Grid, Loupe, and Compare (`ADR-020`).
+    /// When non-nil, `visible` projects these groups in order instead of `filteredVisible`.
+    public private(set) var similarityGroups: [SimilarityGroup]? {
+        didSet {
+            similarityEpoch &+= 1
+            visibleVersion &+= 1
+        }
+    }
+
+    public var isSimilarityActive: Bool { similarityGroups != nil }
+
+    /// Active similarity groups filtered to photos currently present in `photos`.
+    public var activeSimilarityGroups: [SimilarityGroup]? {
+        guard let groups = similarityGroups else { return nil }
+        if let cache = activeSimilarityGroupsCache,
+           cache.listEpoch == listEpoch,
+           cache.similarityEpoch == similarityEpoch {
+            return cache.groups
+        }
+        let filtered: [SimilarityGroup] = groups.compactMap { group in
+            let present = group.memberURLs.filter { position(of: $0) != nil }
+            guard !present.isEmpty else { return nil }
+            if present.count == group.memberURLs.count { return group }
+            return SimilarityGroup(
+                id: group.id,
+                anchorURL: present.contains(group.anchorURL) ? group.anchorURL : present[0],
+                memberURLs: present,
+                minSimilarity: group.minSimilarity
+            )
+        }
+        activeSimilarityGroupsCache = (listEpoch, similarityEpoch, filtered)
+        return filtered
+    }
+
     private struct GridProjectionKey: Equatable {
         let listEpoch: Int
         let visibleVersion: Int
@@ -206,9 +240,12 @@ public final class FolderModel {
         let burstExpansionEpoch: Int
         let livePhotoPairsEpoch: Int
         let livePhotoExpansionEpoch: Int
+        let similarityEpoch: Int
     }
 
     @ObservationIgnored private var visibleVersion = 0
+    @ObservationIgnored private var similarityEpoch = 0
+    @ObservationIgnored private var activeSimilarityGroupsCache: (listEpoch: Int, similarityEpoch: Int, groups: [SimilarityGroup])?
     @ObservationIgnored private var visibleCache: (version: Int, keeping: URL?, photos: [Photo], indexByURL: [URL: Int]?)?
     @ObservationIgnored internal private(set) var visibleBuildCount = 0
     @ObservationIgnored private var burstCache: (epoch: Int, rule: StackRule, scope: BurstScope, members: [URL: BurstMember])?
@@ -244,7 +281,7 @@ public final class FolderModel {
     private func visibleIndex(of url: URL) -> Int? {
         _ = photos
         let currentFilter = filter
-        if !currentFilter.isNarrowing && currentFilter.isDefaultSort {
+        if !isSimilarityActive && !currentFilter.isNarrowing && currentFilter.isDefaultSort {
             return position(of: url)
         }
         _ = visible
@@ -261,20 +298,47 @@ public final class FolderModel {
         return cache.indexByURL?[url]
     }
 
-    /// The photos that pass the filter, in the chosen order: what Grid shows and what the arrow keys walk. The
-    /// current photo stays in the list after a decision takes it out of the filter, until it stops being
-    /// current, so the view never jumps under the photographer's fingers (G-6).
-    public var visible: [Photo] {
+    /// Photos passing the active filter and sort, ignoring any active similarity session snapshot.
+    public var filteredVisible: [Photo] {
         let all = photos
         let currentFilter = filter
         guard currentFilter.isNarrowing || !currentFilter.isDefaultSort else { return all }
         let keeping = effectiveKeepingURL(for: currentFilter)
-        if let cache = visibleCache, cache.version == visibleVersion, cache.keeping == keeping { return cache.photos }
+        if !isSimilarityActive, let cache = visibleCache, cache.version == visibleVersion, cache.keeping == keeping {
+            return cache.photos
+        }
         let labels = currentFilter.sortKey.usesFolderLabels ? folderLabels : [:]
         let result = currentFilter.apply(to: all, keeping: keeping, folderLabels: labels)
-        visibleCache = (visibleVersion, keeping, result, nil)
-        visibleBuildCount &+= 1
+        if !isSimilarityActive {
+            visibleCache = (visibleVersion, keeping, result, nil)
+            visibleBuildCount &+= 1
+        }
         return result
+    }
+
+    /// The photos that pass the filter, in the chosen order: what Grid shows and what the arrow keys walk. The
+    /// current photo stays in the list after a decision takes it out of the filter, until it stops being
+    /// current, so the view never jumps under the photographer's fingers (G-6).
+    /// When visual similarity groups are active, returns the frozen group members in group order.
+    public var visible: [Photo] {
+        if let groups = activeSimilarityGroups {
+            if let cache = visibleCache, cache.version == visibleVersion, cache.keeping == nil {
+                return cache.photos
+            }
+            var result: [Photo] = []
+            result.reserveCapacity(groups.reduce(0) { $0 + $1.memberURLs.count })
+            for group in groups {
+                for url in group.memberURLs {
+                    if let photo = photo(for: url) {
+                        result.append(photo)
+                    }
+                }
+            }
+            visibleCache = (visibleVersion, nil, result, nil)
+            visibleBuildCount &+= 1
+            return result
+        }
+        return filteredVisible
     }
 
     /// The photo Loupe shows. Tracked by URL so the capture-time re-sort cannot change which frame is current.
@@ -431,6 +495,7 @@ public final class FolderModel {
         loupeSelection.removeAll()
         undoStack.removeAll()
         filter = PhotoFilter()
+        similarityGroups = nil
         burstExpansion.resetOverrides()
         livePhotoExpansion.resetOverrides()
         newFileCount = 0
@@ -527,6 +592,7 @@ public final class FolderModel {
         if nextFilter != filter {
             filter = nextFilter
         }
+        similarityGroups = nil
 
         applyListCoalescerEvent(.forceFlush(removed: removedURLs))
         return true
@@ -538,6 +604,7 @@ public final class FolderModel {
         let saved = sessionState(mode: "", withUnsaved: false)
         undoStack.removeAll()
         filter = PhotoFilter()
+        similarityGroups = nil
         burstExpansion.resetOverrides()
         livePhotoExpansion.resetOverrides()
         savedCopy = nil
@@ -1142,7 +1209,9 @@ public final class FolderModel {
 
     /// Visual burst connection marks for `displayed`. Empty (all nil) when burst grouping is off or not sorted by capture time.
     public func burstMarks(for displayed: [Photo]) -> [BurstMark?] {
-        guard stackRule.isEnabled, filter.sortKey == .captureTime else { return Array(repeating: nil, count: displayed.count) }
+        guard !isSimilarityActive, stackRule.isEnabled, filter.sortKey == .captureTime else {
+            return Array(repeating: nil, count: displayed.count)
+        }
         var members = burstMembers
         if !livePhotoPairs.isEmpty {
             for (videoURL, stillURL) in stillURLByVideoURL {
@@ -1155,7 +1224,7 @@ public final class FolderModel {
     }
 
     /// True when bursts can be grouped and collapsed in Grid.
-    public var canCollapseBursts: Bool { stackRule.isEnabled && filter.sortKey == .captureTime }
+    public var canCollapseBursts: Bool { !isSimilarityActive && stackRule.isEnabled && filter.sortKey == .captureTime }
 
     /// Cached Grid projection containing projected entries, URL index lookup, and Live Photo/burst summaries (B-53).
     public var gridProjection: GridProjectionSnapshot {
@@ -1167,7 +1236,8 @@ public final class FolderModel {
         let bExpansion = burstExpansion
         let pairs = livePhotoPairs
         let lpExpansion = livePhotoExpansion
-        let keeping = effectiveKeepingURL(for: currentFilter)
+        let activeSimilarity = similarityGroups != nil
+        let keeping = activeSimilarity ? nil : effectiveKeepingURL(for: currentFilter)
 
         let key = GridProjectionKey(
             listEpoch: listEpoch,
@@ -1177,7 +1247,8 @@ public final class FolderModel {
             burstScope: scope,
             burstExpansionEpoch: burstExpansionEpoch,
             livePhotoPairsEpoch: livePhotoPairsEpoch,
-            livePhotoExpansionEpoch: livePhotoExpansionEpoch
+            livePhotoExpansionEpoch: livePhotoExpansionEpoch,
+            similarityEpoch: similarityEpoch
         )
         if let cache = gridProjectionCache, cache.key == key {
             return cache.snapshot
@@ -1185,9 +1256,10 @@ public final class FolderModel {
 
         let snapshot = Perf.measure(.gridEntries) {
             let shown = visible
-            let collapsible = rule.isEnabled && currentFilter.sortKey == .captureTime
+            let collapsible = !activeSimilarity && rule.isEnabled && currentFilter.sortKey == .captureTime
             let members = collapsible ? burstMembers : [:]
-            let allowExpandedVideo = !(currentFilter.isNarrowing && currentFilter.mediaType == .photos)
+            let allowExpandedVideo = !activeSimilarity && !(currentFilter.isNarrowing && currentFilter.mediaType == .photos)
+            let effectiveLivePhotoExpansion = activeSimilarity ? LivePhotoExpansionState(defaultMode: .collapsed) : lpExpansion
             gridProjectionRevision &+= 1
             return GridProjectionSnapshot.build(
                 revision: gridProjectionRevision,
@@ -1196,7 +1268,7 @@ public final class FolderModel {
                 burstMembers: members,
                 burstExpansion: bExpansion,
                 livePhotoPairs: pairs,
-                livePhotoExpansion: lpExpansion,
+                livePhotoExpansion: effectiveLivePhotoExpansion,
                 allowExpandedVideo: allowExpandedVideo,
                 trustPhotoLivePhotoFlag: true
             )
@@ -1740,11 +1812,44 @@ public final class FolderModel {
     /// Changes the filter or sort. Selected photos the filter now hides are dropped from the selection, so
     /// what a cull key reaches is what is on screen (M-19/Q1). The current photo, if hidden, moves to the
     /// nearest shown one at or after it, else the last.
+    /// Activates or clears visual similarity group projection in Grid, Loupe, and Compare (`ADR-020`).
+    public func setSimilarityGroups(_ groups: [SimilarityGroup]?) {
+        similarityGroups = groups
+        if groups == nil {
+            let currentFilter = filter
+            let labels = currentFilter.sortKey.usesFolderLabels ? folderLabels : [:]
+            let matching = (currentFilter.isNarrowing || !currentFilter.isDefaultSort)
+                ? currentFilter.apply(to: photos, folderLabels: labels)
+                : photos
+            selection.retain(matching)
+            loupeSelection.retain(matching)
+            if let currentURL {
+                if !matching.contains(where: { $0.url == currentURL }) {
+                    self.currentURL = nearestShown(to: currentURL, in: matching)
+                }
+            } else {
+                self.currentURL = matching.first?.url
+            }
+            return
+        }
+        let shown = visible
+        selection.retain(shown)
+        loupeSelection.retain(shown)
+        if let currentURL {
+            if visibleIndex(of: currentURL) == nil, let first = shown.first?.url {
+                self.currentURL = first
+            }
+        } else {
+            self.currentURL = shown.first?.url
+        }
+    }
+
     public func updateFilter(_ change: (inout PhotoFilter) -> Void) {
         var next = filter
         change(&next)
         guard next != filter else { return }
         filter = next
+        if isSimilarityActive { return }
         // Without the keep-current rule: a filter the current photo fails moves the current photo (G-6 is
         // about decisions, not about the photographer changing the filter).
         let labels = next.sortKey.usesFolderLabels ? folderLabels : [:]

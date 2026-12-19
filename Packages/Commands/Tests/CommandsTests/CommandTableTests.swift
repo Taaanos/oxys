@@ -813,3 +813,31 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(reloaded.problems.isEmpty)
     #expect(reloaded.keymap.shortcuts(for: "compare.exit") == [Shortcut(.position(.escape))])
 }
+
+@Test func similarityCommandsHaveNoConflictsAndKeepEscapeLayering() throws {
+    let table = CommandTable.standard
+    let findSimilar = try #require(table["view.findSimilar"])
+    let exitSimilar = try #require(table["view.exitSimilar"])
+
+    #expect(findSimilar.menu == .init(.view, group: 2))
+    #expect(findSimilar.symbol == "photo.stack")
+    #expect(findSimilar.defaultKeys == [Shortcut(.position(.s), [.command, .option])])
+    #expect(exitSimilar.menu == .init(.view, group: 2))
+    #expect(exitSimilar.symbol == "xmark.circle")
+    #expect(exitSimilar.defaultKeys.isEmpty)
+
+    for mode in ViewMode.allCases {
+        #expect(findSimilar.isEnabled(in: .init(mode: mode, hasPhotos: true)))
+        #expect(!findSimilar.isEnabled(in: .init(mode: mode, hasPhotos: false)))
+    }
+
+    var router = KeyRouter(keymap: resolve(nil).keymap)
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.s.rawValue, modifiers: [.command, .option], timestamp: 1),
+                          mode: .grid, focus: .canvas).actions == [.perform("view.findSimilar")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.escape.rawValue, timestamp: 2),
+                          mode: .grid, focus: .canvas).actions == [.perform("select.cancel")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.escape.rawValue, timestamp: 3),
+                          mode: .loupe, focus: .canvas).actions == [.perform("view.grid")])
+    #expect(router.handle(KeyInput(keyCode: PhysicalKey.escape.rawValue, timestamp: 4),
+                          mode: .compare, focus: .canvas).actions == [.perform("compare.exit")])
+}
