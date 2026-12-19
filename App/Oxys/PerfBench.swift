@@ -44,7 +44,7 @@ enum PerfBench {
         if scenario != "idle" { monitor.start() }
         defer { if scenario != "idle" { monitor.finish() } }
 
-        let staysInGrid = scenario == "grid" || scenario == "grid-nav"
+        let staysInGrid = scenario == "grid" || scenario == "grid-nav" || scenario == "similarity"
         let opened = ContinuousClock.now
         if staysInGrid {
             let targets = await discoverGridNavFolders(root: url)
@@ -259,6 +259,8 @@ enum PerfBench {
             await scrollGrid(store, model)
         case "grid-nav":
             await gridNav(store, model)
+        case "similarity":
+            await similarityBench(store, model)
         case "load-memory":
             await loadMemory(model)
         case "idle":
@@ -458,6 +460,199 @@ enum PerfBench {
         guard let scan = try? await FolderTreeScanner.scan(root: root) else { return [root] }
         let discovered = FolderTreeSelectorState().selectableURLs(in: scan.children)
         return discovered.isEmpty ? [root] : discovered
+    }
+
+    /// B-62: measures 3,000-photo warm cache lookup + tiled matrix + cluster re-build, slider re-cluster,
+    /// and in-place Grid cull latency inside a synthetic SimilaritySnapshot without touching the user's cache.
+    private static func similarityBench(_ store: AppStore, _ model: SessionModel) async {
+        let folder = model.folder, commands = model.commands
+        let sample = Array(folder.photos.prefix(3000))
+        guard sample.count >= 2 else {
+            Perf.record("similarity-folder-too-small", 1)
+            return
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oxys-similarity-bench-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            folder.setSimilarityGroups(nil)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let tempCache = FeaturePrintCache(directory: tempDir)
+        let visionRevision = VisionFeatureExtractor().visionRevision
+        let dimension = 768
+        let clusterCount = min(250, sample.count / 4)
+        let clusterSize = 4
+
+        var seed: UInt64 = 0xB620_2026_1219_0001
+        func nextRandom() -> UInt64 {
+            seed &+= 0x9E37_79B9_7F4A_7C15
+            var z = seed
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+        func nextUnitFloat() -> Float {
+            Float(Double(nextRandom() >> 11) * (1.0 / 9_007_199_254_740_992.0)) * 2.0 - 1.0
+        }
+        func makeUnitVector() -> [Float] {
+            var values = [Float](repeating: 0, count: dimension)
+            var sumSq: Float = 0
+            for i in 0..<dimension {
+                let v = nextUnitFloat()
+                values[i] = v
+                sumSq += v * v
+            }
+            let inv = 1.0 / max(sqrt(sumSq), 1e-6)
+            for i in 0..<dimension { values[i] *= inv }
+            return values
+        }
+
+        var keys: [FeaturePrintKey] = []
+        var itemsToStore: [(key: FeaturePrintKey, vector: FeatureVector)] = []
+        keys.reserveCapacity(sample.count)
+        itemsToStore.reserveCapacity(sample.count)
+
+        var currentBase = [Float]()
+        for idx in 0..<sample.count {
+            let photo = sample[idx]
+            let frameKey = FrameLoader.key(for: photo)
+            let featureKey = FeaturePrintKey(
+                url: frameKey.url,
+                fileSize: frameKey.fileSize,
+                modified: frameKey.modified,
+                visionRevision: visionRevision
+            )
+            keys.append(featureKey)
+
+            let raw: [Float]
+            if idx < clusterCount * clusterSize {
+                if idx % clusterSize == 0 {
+                    currentBase = makeUnitVector()
+                    raw = currentBase
+                } else {
+                    var perturbed = [Float](repeating: 0, count: dimension)
+                    for d in 0..<dimension {
+                        perturbed[d] = currentBase[d] + nextUnitFloat() * 0.015
+                    }
+                    raw = perturbed
+                }
+            } else {
+                raw = makeUnitVector()
+            }
+            if let vector = FeatureVector(normalizing: raw) {
+                itemsToStore.append((key: featureKey, vector: vector))
+            }
+        }
+        tempCache.store(itemsToStore)
+        let prepared = SimilarityClustering.prepareInputs(from: sample)
+        Perf.record("similarity-sample-count", Double(sample.count))
+
+        func waitForGridUpdate(_ perform: () -> Void) async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                var resumed = false
+                let finish: @MainActor () -> Void = {
+                    guard !resumed else { return }
+                    resumed = true
+                    model.grid.onFolderChanged = nil
+                    continuation.resume()
+                }
+                model.grid.onFolderChanged = finish
+                perform()
+                if !resumed {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1))
+                        finish()
+                    }
+                }
+            }
+        }
+
+        // 1. Warm 3,000-photo re-cluster (cache lookup + tiled BLAS + clustering + Grid update).
+        var latestSnapshot: SimilaritySnapshot?
+        for _ in 0..<5 {
+            folder.setSimilarityGroups(nil)
+            await settle(.milliseconds(50))
+            let began = ContinuousClock.now
+            let lookup = tempCache.lookup(keys: keys)
+            var denseVectors: [FeatureVector] = []
+            denseVectors.reserveCapacity(keys.count)
+            for key in keys {
+                if let vector = lookup.hits[key] {
+                    denseVectors.append(vector)
+                }
+            }
+            let edges = SimilarityMatrix.candidateEdges(
+                draining: &denseVectors,
+                minSimilarity: SimilarityMatrix.defaultMinSimilarity
+            )
+            let snapshot = SimilaritySnapshot(
+                items: prepared.items,
+                edges: edges,
+                initialDecisions: prepared.initialDecisions,
+                skippedVideoCount: prepared.skippedVideoCount,
+                threshold: .balanced,
+                matchMode: .anywhere
+            )
+            await waitForGridUpdate {
+                folder.setSimilarityGroups(snapshot.groups)
+            }
+            Perf.record("similarity-warm-recluster", ms(began.duration(to: .now)))
+            latestSnapshot = snapshot
+        }
+
+        guard let baseSnapshot = latestSnapshot else { return }
+        Perf.record("similarity-group-count", Double(baseSnapshot.groups.count))
+        Perf.record("similarity-edge-count", Double(baseSnapshot.edges.count))
+
+        // 2. Slider re-cluster from cached sparse edges.
+        let sweep: [SimilarityThreshold] = [.loose, .tight, .balanced, .loose, .tight, .balanced]
+        for threshold in sweep {
+            let began = ContinuousClock.now
+            let next = baseSnapshot.withThreshold(threshold)
+            await waitForGridUpdate {
+                folder.setSimilarityGroups(next.groups)
+            }
+            Perf.record("similarity-slider-recluster", ms(began.duration(to: .now)))
+        }
+
+        await settle(.milliseconds(300))
+        commands.perform("nav.first")
+        await settle(.milliseconds(100))
+
+        // 3. In-place Grid cull latency (group membership must remain unchanged).
+        let cullIDs: [CommandID] = [
+            "cull.rate.1", "cull.rate.2", "cull.rate.3", "cull.rate.4",
+            "cull.rate.5", "cull.reject", "cull.rate.0",
+        ]
+        let initialGroupCount = folder.similarityGroups?.count ?? 0
+        for i in 0..<40 {
+            if i > 0 && i % 7 == 0 {
+                commands.perform("nav.next")
+                await settle(.milliseconds(20))
+            }
+            let id = cullIDs[i % cullIDs.count]
+            let began = ContinuousClock.now
+            await waitForGridUpdate {
+                commands.perform(id)
+            }
+            Perf.record("similarity-grid-cull", ms(began.duration(to: .now)))
+            await settle(.milliseconds(20))
+        }
+        let finalGroupCount = folder.similarityGroups?.count ?? 0
+        Perf.record("similarity-groups-stable", initialGroupCount == finalGroupCount ? 1 : 0)
+
+        // Smoke-exercise sibling actions and undo before tearing down.
+        commands.perform("cull.rejectBurstRest")
+        await settle(.milliseconds(20))
+        commands.perform("cull.demoteGroupStars")
+        await settle(.milliseconds(20))
+        commands.perform("cull.clearGroupStars")
+        await settle(.milliseconds(20))
+        commands.perform("edit.undo")
+        await settle(.milliseconds(20))
     }
 
     /// B-51: drives rapid Grid arrow bursts across default, narrowing filter, Inspector ON, and collapsed-stack states.

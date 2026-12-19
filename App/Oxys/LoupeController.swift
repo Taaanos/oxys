@@ -1208,14 +1208,15 @@ final class LoupeController {
         }
     }
 
-    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst run, timing the frame presentation.
+    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst run or similarity group, timing the frame presentation.
     func navigateBurst(direction: Int, folder: FolderModel) {
+        let move = { folder.isSimilarityActive ? folder.moveSimilarityGroup(direction: direction) : folder.moveBurst(direction: direction) }
         guard isActive, canvas?.window != nil else {
-            folder.moveBurst(direction: direction)
+            _ = move()
             return
         }
         let token = Perf.begin(.keyToFrame)
-        if folder.moveBurst(direction: direction) {
+        if move() {
             if let stale = pendingFrameToken { Perf.end(stale) }
             pendingFrameToken = token
             if let photo = folder.currentPhoto, !photo.isVideo { _ = quickFrame(for: photo, key: FrameLoader.key(for: photo)) }

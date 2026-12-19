@@ -114,7 +114,7 @@ Keep originals untouched, keep photo folders clean, and keep rating edits stable
 - Add a `PerfBench` scenario verifying 3,000-photo warm re-cluster (`< 150 ms`) and in-place Grid cull latency (`< 8 ms`).
 
 **Acceptance criteria**
-- [ ] `⌥X` rejects unstarred siblings in the active similarity group and supports `⌘Z` undo.
-- [ ] Clear-stars and demote-one-star actions appear in the Command Bar and context menu.
-- [ ] Settings clears the feature-print disk cache and reports freed bytes.
-- [ ] `make build`, `make keys-selftest`, and the scoped `perf-gate` scenario pass.
+- [x] `⌥X` rejects unstarred siblings in the active similarity group and supports `⌘Z` undo.
+- [x] Clear-stars and demote-one-star actions appear in the Command Bar and context menu.
+- [x] Settings clears the feature-print disk cache and reports freed bytes.
+- [x] `make build`, `make keys-selftest`, and the scoped `perf-gate` scenario pass.

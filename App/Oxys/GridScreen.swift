@@ -81,6 +81,9 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     }
 
     private var attached: AttachedView?
+    #if OXYS_DEV_HOOKS
+    var onFolderChanged: (() -> Void)?
+    #endif
 
     private var entries: [BurstGridEntry] = []
     private var photos: [Photo] = []
@@ -421,9 +424,18 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         for token in tokens { Perf.end(token) }
     }
 
+    func syncAfterDecisionChange() {
+        applyFolderChanges()
+    }
+
     private func folderChanged() {
-        guard let attached else { return }
+        guard attached != nil else { return }
         defer { observe() }
+        applyFolderChanges()
+    }
+
+    private func applyFolderChanges() {
+        guard let attached else { return }
         let projection = folder.gridProjection
         if projection.revision == shownProjectionRevision
             && folder.selection.urls == shownSelection
@@ -432,7 +444,12 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             return
         }
         let token = Perf.begin(.gridFolderChanged)
-        defer { Perf.end(token) }
+        defer {
+            Perf.end(token)
+            #if OXYS_DEV_HOOKS
+            onFolderChanged?()
+            #endif
+        }
         if projection.revision == shownProjectionRevision {
             let selection = folder.selection.urls
             if selection != shownSelection {
@@ -458,7 +475,8 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let newEntries = projection.entries
         let new = newEntries.map(\.photo)
         let old = photos
-        let entriesChanged = newEntries != entries
+        let cellMetadataChanged = newEntries.count != entries.count
+            || !zip(newEntries, entries).allSatisfy { $0.burst == $1.burst && $0.livePhoto == $1.livePhoto }
         let revision = currentRevision
         let sameList = new.count == old.count && ((revision != nil && revision == shownRevision) || zip(new, old).allSatisfy { $0.url == $1.url })
         shownRevision = revision
@@ -500,7 +518,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             decisionChanged = true
             refresh(index: i)
         }
-        if marksChanged || entriesChanged { refreshAllVisible() }
+        if marksChanged || cellMetadataChanged { refreshAllVisible() }
         if shownCurrent != folder.currentURL {
             let previous = shownCurrent
             shownCurrent = folder.currentURL
@@ -511,7 +529,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
                 scrollToIndex(i)
             }
         }
-        if marksChanged || decisionChanged || entriesChanged { updateBurstBands() }
+        if marksChanged || decisionChanged || cellMetadataChanged { updateBurstBands() }
         flushPendingArrowTokens(on: attached.scrollView)
     }
 

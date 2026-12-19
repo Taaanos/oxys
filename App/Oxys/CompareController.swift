@@ -409,8 +409,28 @@ final class CompareController {
         }
     }
 
-    /// `⌥⌘←` / `⌥⌘→`: jumps the active side to the next or previous burst run in `folder.visible`, avoiding the other pane.
+    /// `⌥⌘←` / `⌥⌘→`: jumps the active side to the next or previous similarity group or burst run in `folder.visible`, avoiding the other pane.
     func stepBurst(direction stepDirection: Int) {
+        if let groups = folder.activeSimilarityGroups {
+            guard var next = pair else { return }
+            let urls = folder.visible.filter { !$0.isVideo }.map(\.url)
+            let target = SimilarityActions.step(
+                in: groups,
+                currentURL: next.activeURL,
+                direction: stepDirection,
+                avoiding: next.url(of: next.active.other)
+            )
+            let token = Perf.begin(.keyToFrame)
+            if let target, target != next.activeURL, next.show(target, in: urls) {
+                direction = stepDirection < 0 ? .backward : .forward
+                commit(next, token: token)
+                announceActive()
+            } else {
+                Perf.end(token)
+                announce(stepDirection > 0 ? "Last group" : "First group")
+            }
+            return
+        }
         guard folder.isBurstGroupingEnabled, folder.filter.sortKey == .captureTime, var next = pair else { return }
         let shown = folder.visible.filter { !$0.isVideo }
         let urls = shown.map(\.url)

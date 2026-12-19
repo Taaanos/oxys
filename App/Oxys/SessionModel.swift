@@ -1067,6 +1067,48 @@ final class SessionModel: Identifiable {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
+    private func confirmSimilarityAction(_ action: SimilarityAction, count: Int, keptStarred: Int) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        switch action {
+        case .reject:
+            alert.messageText = "Reject \(count.formatted()) unstarred frames in this group?"
+            if keptStarred > 0 {
+                let keptLabel = keptStarred == 1 ? "1 starred frame" : "\(keptStarred.formatted()) starred frames"
+                alert.informativeText = "\(keptLabel) will be kept. You can undo this with ⌘Z."
+            } else {
+                alert.informativeText = "You can undo this with ⌘Z."
+            }
+            alert.addButton(withTitle: "Reject \(count.formatted()) Frames")
+        case .clearStars:
+            alert.messageText = "Clear stars on \(count.formatted()) frames in this group?"
+            alert.informativeText = "You can undo this with ⌘Z."
+            alert.addButton(withTitle: "Clear Stars on \(count.formatted()) Frames")
+        case .demoteOneStar:
+            alert.messageText = "Demote \(count.formatted()) frames in this group by 1 star?"
+            alert.informativeText = "You can undo this with ⌘Z."
+            alert.addButton(withTitle: "Demote \(count.formatted()) Frames")
+        }
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func performSimilaritySiblingAction(_ action: SimilarityAction) {
+        let keepers = burstKeepTargets
+        let plan = folder.planSimilarityAction(action, keeping: keepers)
+        if plan.requiresConfirmation {
+            guard confirmSimilarityAction(action, count: plan.changes.count, keptStarred: plan.keptStarredCount) else { return }
+        }
+        let result = folder.applySimilarityAction(action, keeping: keepers)
+        if commands.mode == .compare {
+            compare.listChanged()
+        } else if commands.mode == .grid {
+            grid.syncAfterDecisionChange()
+        }
+        HUD.shared.show(result.summary)
+        announce(result.summary)
+    }
+
     private func moveToTrashSelectedPhotos() {
         let targets = copyTargetPhotos
         let plan = folder.trashPlan(for: targets)
@@ -1295,10 +1337,28 @@ final class SessionModel: Identifiable {
         commands.register("nav.up") { [unowned self] _ in grid.move(.up) }
         commands.register("nav.down") { [unowned self] _ in grid.move(.down) }
         for (id, direction) in [("nav.burstNext", 1), ("nav.burstPrevious", -1)] {
-            commands.register(CommandID(rawValue: id),
-                              isAvailable: { [unowned self] in folder.isBurstGroupingEnabled && folder.filter.sortKey == .captureTime }) { [unowned self] _ in
+            commands.register(
+                CommandID(rawValue: id),
+                isAvailable: { [unowned self] in
+                    if folder.isSimilarityActive {
+                        return !(folder.activeSimilarityGroups ?? []).isEmpty
+                    }
+                    return folder.isBurstGroupingEnabled && folder.filter.sortKey == .captureTime
+                },
+                title: { [unowned self] in
+                    if direction > 0 {
+                        return folder.isSimilarityActive ? "Next Group" : "Next Stack"
+                    }
+                    return folder.isSimilarityActive ? "Previous Group" : "Previous Stack"
+                }
+            ) { [unowned self] _ in
                 switch commands.mode {
-                case .grid: folder.moveBurstInGrid(direction: direction)
+                case .grid:
+                    if folder.isSimilarityActive {
+                        folder.moveSimilarityGroup(direction: direction)
+                    } else {
+                        folder.moveBurstInGrid(direction: direction)
+                    }
                 case .loupe: loupe.navigateBurst(direction: direction, folder: folder)
                 case .compare: compare.stepBurst(direction: direction)
                 }
@@ -1324,9 +1384,22 @@ final class SessionModel: Identifiable {
             HUD.shared.show(phrase)
             announce(phrase)
         }
-        commands.register("cull.rejectBurstRest", isAvailable: { [unowned self] in
-            burstKeepTargets.contains { folder.burstMember(for: $0) != nil }
-        }) { [unowned self] _ in
+        commands.register(
+            "cull.rejectBurstRest",
+            isAvailable: { [unowned self] in
+                if folder.isSimilarityActive {
+                    return folder.hasActiveSimilarityGroup(for: burstKeepTargets)
+                }
+                return burstKeepTargets.contains { folder.burstMember(for: $0) != nil }
+            },
+            title: { [unowned self] in
+                folder.isSimilarityActive ? "Reject Rest of Group" : "Reject Rest of Stack"
+            }
+        ) { [unowned self] _ in
+            if folder.isSimilarityActive {
+                performSimilaritySiblingAction(.reject)
+                return
+            }
             let keepers = burstKeepTargets
             let plan = folder.planRejectRestOfBurst(keeping: keepers)
             if plan.requiresConfirmation {
@@ -1336,6 +1409,16 @@ final class SessionModel: Identifiable {
             if commands.mode == .compare { compare.listChanged() }
             HUD.shared.show(result.summary)
             announce(result.summary)
+        }
+        commands.register("cull.clearGroupStars", isAvailable: { [unowned self] in
+            folder.isSimilarityActive && folder.hasActiveSimilarityGroup(for: burstKeepTargets)
+        }) { [unowned self] _ in
+            performSimilaritySiblingAction(.clearStars)
+        }
+        commands.register("cull.demoteGroupStars", isAvailable: { [unowned self] in
+            folder.isSimilarityActive && folder.hasActiveSimilarityGroup(for: burstKeepTargets)
+        }) { [unowned self] _ in
+            performSimilaritySiblingAction(.demoteOneStar)
         }
         registerSelection()
         commands.register("file.reveal", isAvailable: { [unowned self] in !fileActionTargets.isEmpty }) { [unowned self] _ in
@@ -1703,6 +1786,7 @@ final class SessionModel: Identifiable {
                         return
                     }
                     loupe.cull(action, advance: advance, folder: folder, targets: targets)
+                    grid.syncAfterDecisionChange()
                     return
                 }
                 loupe.cull(action, advance: advance, folder: folder, targets: nil)

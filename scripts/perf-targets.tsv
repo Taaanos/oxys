@@ -44,3 +44,6 @@ grid-nav	filter-apply	p95	-	Grid navigation, filter apply pass (B-51, report-onl
 grid-nav	grid-thumbs-mb	peak	-	Grid navigation, decoded Grid thumbnail cache (B-56, report-only)
 grid-nav	video-thumbs-mb	peak	-	Grid navigation, decoded video thumbnail cache (B-56, report-only)
 grid-nav	phys-footprint-peak-mb	peak	-	Grid navigation, peak physical footprint (B-51, report-only)
+similarity	similarity-warm-recluster	p95	150	Similar Photos warm re-cluster, 3,000 photos, p95 under 150 ms (B-62)	scan-5000
+similarity	similarity-grid-cull	p95	8	Similar Photos in-place Grid cull latency, p95 under 8 ms (B-62)	scan-5000
+similarity	similarity-slider-recluster	p95	-	Similar Photos slider re-cluster from cached edges (B-62, report-only)	scan-5000

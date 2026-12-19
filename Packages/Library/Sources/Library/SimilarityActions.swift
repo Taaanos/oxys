@@ -5,6 +5,14 @@ public enum SimilarityAction: String, CaseIterable, Hashable, Sendable {
     case reject
     case clearStars
     case demoteOneStar
+
+    public var undoStepName: String {
+        switch self {
+        case .reject: "Reject Rest of Group"
+        case .clearStars: "Clear Stars on Rest of Group"
+        case .demoteOneStar: "Demote Rest by 1 Star"
+        }
+    }
 }
 
 /// One planned decision mutation on a sibling member of a similarity group.
@@ -217,6 +225,63 @@ public enum SimilarityActions: Sendable {
             alreadyRejectedCount: alreadyRejected,
             unaffectedCount: unaffected
         )
+    }
+
+    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) similarity group, mirroring `BurstGrouping.step`.
+    /// Forward lands on the first unblocked member of the next group. Backward jumps to the first unblocked earlier
+    /// member of the current group, or else the first unblocked member of the previous group.
+    public static func step(
+        in groups: [SimilarityGroup],
+        currentURL: URL?,
+        direction: Int,
+        avoiding blockedURL: URL? = nil
+    ) -> URL? {
+        guard !groups.isEmpty, direction != 0 else { return nil }
+
+        func firstUnblocked(in urls: ArraySlice<URL>) -> URL? {
+            urls.first { $0 != blockedURL }
+        }
+
+        var found: (groupIndex: Int, memberIndex: Int)?
+        if let currentURL {
+            outer: for (groupIndex, group) in groups.enumerated() {
+                if let memberIndex = group.memberURLs.firstIndex(of: currentURL) {
+                    found = (groupIndex, memberIndex)
+                    break outer
+                }
+            }
+        }
+
+        guard let location = found else {
+            for group in groups {
+                if let target = firstUnblocked(in: group.memberURLs[...]) {
+                    return target
+                }
+            }
+            return nil
+        }
+
+        if direction > 0 {
+            for groupIndex in (location.groupIndex + 1)..<groups.count {
+                if let target = firstUnblocked(in: groups[groupIndex].memberURLs[...]) {
+                    return target
+                }
+            }
+            return nil
+        } else {
+            if location.memberIndex > 0,
+               let target = firstUnblocked(in: groups[location.groupIndex].memberURLs[..<location.memberIndex]) {
+                return target
+            }
+            if location.groupIndex > 0 {
+                for groupIndex in stride(from: location.groupIndex - 1, through: 0, by: -1) {
+                    if let target = firstUnblocked(in: groups[groupIndex].memberURLs[...]) {
+                        return target
+                    }
+                }
+            }
+            return nil
+        }
     }
 
     /// Convenience overload deriving current decisions from a `Photo` array.

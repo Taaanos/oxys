@@ -1,5 +1,6 @@
 import Foundation
 import Imaging
+import Synchronization
 import Testing
 @testable import Library
 
@@ -427,6 +428,107 @@ private func edge(_ a: Int, _ b: Int, _ sim: Float) -> SimilarityEdge {
         model.setSimilarityGroups(nil)
         #expect(model.currentURL == photoURLs[1])
     }
+
+    @MainActor
+    @Test func folderModelMovesGroupsAndAppliesUndoableSiblingActions() async throws {
+        let folder = try TempFolder()
+        defer { folder.remove() }
+        let names = ["a0.ARW", "a1.ARW", "a2.ARW", "b0.ARW", "b1.ARW"]
+        for (idx, name) in names.enumerated() {
+            try Data("photo-\(idx)".utf8).write(to: folder.url.appendingPathComponent(name))
+        }
+
+        let model = FolderModel()
+        model.open(folder.url)
+        let ready = await waitUntil { model.content == .photos && model.photos.count == 5 && !model.isReadingSidecars }
+        #expect(ready)
+        let urls = Dictionary(uniqueKeysWithValues: model.photos.map { ($0.name, $0.url) })
+        let a0 = try #require(urls["a0.ARW"])
+        let a1 = try #require(urls["a1.ARW"])
+        let a2 = try #require(urls["a2.ARW"])
+        let b0 = try #require(urls["b0.ARW"])
+        let b1 = try #require(urls["b1.ARW"])
+
+        let groupA = SimilarityGroup(id: 0, anchorURL: a0, memberURLs: [a0, a1, a2], minSimilarity: 0.88)
+        let groupB = SimilarityGroup(id: 1, anchorURL: b0, memberURLs: [b0, b1], minSimilarity: 0.86)
+        model.setSimilarityGroups([groupA, groupB])
+        model.setCurrent(a0)
+
+        #expect(model.hasActiveSimilarityGroup(for: [a0]))
+        #expect(model.moveSimilarityGroup(direction: 1))
+        #expect(model.currentURL == b0)
+        model.setCurrent(b1)
+        #expect(model.moveSimilarityGroup(direction: -1))
+        #expect(model.currentURL == b0)
+        #expect(model.moveSimilarityGroup(direction: -1))
+        #expect(model.currentURL == a0)
+        #expect(!model.moveSimilarityGroup(direction: -1))
+
+        // Set up ratings and labels in group A.
+        _ = model.apply(.toggleLabel(.red), to: a1)
+        _ = model.apply(.setRating(3), to: a2)
+        _ = model.apply(.toggleLabel(.green), to: a2)
+
+        let rejectResult = model.applySimilarityAction(.reject, keeping: [a0])
+        #expect(rejectResult.targets == [a1])
+        #expect(rejectResult.keptStarredCount == 1)
+        #expect(model.decision(for: a1) == Decision(rating: .rejected, label: .red))
+        #expect(model.undoName == "Reject Rest of Group")
+        _ = model.undo()
+        #expect(model.decision(for: a1) == Decision(rating: 0, label: .red))
+        _ = model.redo()
+        #expect(model.decision(for: a1) == Decision(rating: .rejected, label: .red))
+
+        let demoteResult = model.applySimilarityAction(.demoteOneStar, keeping: [a0])
+        #expect(demoteResult.targets == [a2])
+        #expect(model.decision(for: a2) == Decision(rating: 2, label: .green))
+        #expect(model.undoName == "Demote Rest by 1 Star")
+        _ = model.undo()
+        #expect(model.decision(for: a2) == Decision(rating: 3, label: .green))
+        _ = model.redo()
+        #expect(model.decision(for: a2) == Decision(rating: 2, label: .green))
+
+        let clearResult = model.applySimilarityAction(.clearStars, keeping: [a0])
+        #expect(clearResult.targets == [a2])
+        #expect(model.decision(for: a2) == Decision(rating: 0, label: .green))
+        #expect(model.undoName == "Clear Stars on Rest of Group")
+        _ = model.undo()
+        #expect(model.decision(for: a2) == Decision(rating: 2, label: .green))
+
+        let plan = model.planSimilarityAction(.clearStars, keeping: [a0])
+        #expect(plan.targets == [a2])
+    }
+
+    @MainActor
+    @Test func visibleObservationFiresOnInPlaceDecisionUpdateInSimilarityMode() async throws {
+        let folder = try TempFolder()
+        defer { folder.remove() }
+        for (idx, name) in ["p0.ARW", "p1.ARW"].enumerated() {
+            try Data("photo-\(idx)".utf8).write(to: folder.url.appendingPathComponent(name))
+        }
+
+        let model = FolderModel()
+        model.open(folder.url)
+        let ready = await waitUntil { model.content == .photos && model.photos.count == 2 && !model.isReadingSidecars }
+        #expect(ready)
+        let urls = model.photos.map(\.url)
+
+        let group = SimilarityGroup(id: 0, anchorURL: urls[0], memberURLs: [urls[0], urls[1]], minSimilarity: 0.90)
+        model.setSimilarityGroups([group])
+        // Warm visibleCache so the next read takes the cached similarity branch.
+        #expect(model.visible.count == 2)
+
+        let observedChange = Mutex(false)
+        withObservationTracking {
+            _ = model.visible
+        } onChange: {
+            observedChange.withLock { $0 = true }
+        }
+
+        _ = model.apply(.setRating(3), to: urls[0])
+        #expect(observedChange.withLock { $0 })
+        #expect(model.decision(for: urls[0])?.stars == 3)
+    }
 }
 
 // MARK: - Resolved Groups & Sibling Actions
@@ -499,6 +601,126 @@ private func edge(_ a: Int, _ b: Int, _ sim: Float) -> SimilarityEdge {
         let group25 = SimilarityGroup(id: 0, anchorURL: keeper, memberURLs: [keeper] + siblings24 + [extra], minSimilarity: 0.90)
         let res25 = SimilarityActions.siblingTargets(for: .reject, keeping: keeper, in: [group25], decisions: [:])
         #expect(res25.requiresConfirmation)
+    }
+
+    @Test func stepNavigatesAcrossGroupsAndRespectsAvoiding() {
+        let g0 = SimilarityGroup(
+            id: 0,
+            anchorURL: URL(fileURLWithPath: "/shoot/G0_0.ARW"),
+            memberURLs: [
+                URL(fileURLWithPath: "/shoot/G0_0.ARW"),
+                URL(fileURLWithPath: "/shoot/G0_1.ARW"),
+            ],
+            minSimilarity: 0.88
+        )
+        let g1 = SimilarityGroup(
+            id: 1,
+            anchorURL: URL(fileURLWithPath: "/shoot/G1_0.ARW"),
+            memberURLs: [
+                URL(fileURLWithPath: "/shoot/G1_0.ARW"),
+                URL(fileURLWithPath: "/shoot/G1_1.ARW"),
+            ],
+            minSimilarity: 0.86
+        )
+        let g2 = SimilarityGroup(
+            id: 2,
+            anchorURL: URL(fileURLWithPath: "/shoot/G2_0.ARW"),
+            memberURLs: [
+                URL(fileURLWithPath: "/shoot/G2_0.ARW"),
+                URL(fileURLWithPath: "/shoot/G2_1.ARW"),
+            ],
+            minSimilarity: 0.84
+        )
+        let groups = [g0, g1, g2]
+
+        #expect(SimilarityActions.step(in: [], currentURL: nil, direction: 1) == nil)
+        #expect(SimilarityActions.step(in: groups, currentURL: g0.memberURLs[0], direction: 0) == nil)
+        #expect(SimilarityActions.step(in: groups, currentURL: nil, direction: 1) == g0.memberURLs[0])
+        #expect(SimilarityActions.step(in: groups, currentURL: URL(fileURLWithPath: "/shoot/OUT.ARW"), direction: 1) == g0.memberURLs[0])
+
+        #expect(SimilarityActions.step(in: groups, currentURL: g0.memberURLs[0], direction: 1) == g1.memberURLs[0])
+        #expect(SimilarityActions.step(in: groups, currentURL: g0.memberURLs[1], direction: 1) == g1.memberURLs[0])
+        #expect(SimilarityActions.step(in: groups, currentURL: g2.memberURLs[0], direction: 1) == nil)
+
+        // Backward from inside a group lands on the first member of that group first.
+        #expect(SimilarityActions.step(in: groups, currentURL: g1.memberURLs[1], direction: -1) == g1.memberURLs[0])
+        #expect(SimilarityActions.step(in: groups, currentURL: g1.memberURLs[0], direction: -1) == g0.memberURLs[0])
+        #expect(SimilarityActions.step(in: groups, currentURL: g0.memberURLs[0], direction: -1) == nil)
+
+        // Avoiding skips the blocked URL (e.g. Compare's other pane).
+        #expect(SimilarityActions.step(in: groups, currentURL: g0.memberURLs[0], direction: 1, avoiding: g1.memberURLs[0]) == g1.memberURLs[1])
+        #expect(SimilarityActions.step(in: groups, currentURL: g1.memberURLs[0], direction: -1, avoiding: g0.memberURLs[0]) == g0.memberURLs[1])
+    }
+
+    @Test func stepPropertyInvariantsAcrossRandomGroups() {
+        for seed in UInt64(1)...UInt64(64) {
+            var rng = SimilarityTestRNG(seed: seed)
+            let groupCount = rng.int(in: 1...8)
+            var groups: [SimilarityGroup] = []
+            var groupIndexByURL: [URL: Int] = [:]
+            var allURLs: [URL] = []
+
+            for g in 0..<groupCount {
+                let memberCount = rng.int(in: 2...5)
+                let members = (0..<memberCount).map { m in
+                    URL(fileURLWithPath: "/shoot/s\(seed)_g\(g)_m\(m).ARW")
+                }
+                for url in members {
+                    groupIndexByURL[url] = g
+                    allURLs.append(url)
+                }
+                groups.append(SimilarityGroup(id: g, anchorURL: members[0], memberURLs: members, minSimilarity: 0.85))
+            }
+
+            let current = allURLs[rng.int(in: 0...(allURLs.count - 1))]
+            let avoiding: URL? = rng.bool() ? allURLs[rng.int(in: 0...(allURLs.count - 1))] : nil
+            guard let currentGroup = groupIndexByURL[current] else {
+                Issue.record("seed=\(hexSeed(seed)): missing current group")
+                return
+            }
+
+            let fwd1 = SimilarityActions.step(in: groups, currentURL: current, direction: 1, avoiding: avoiding)
+            let fwd2 = SimilarityActions.step(in: groups, currentURL: current, direction: 1, avoiding: avoiding)
+            guard fwd1 == fwd2 else {
+                Issue.record("seed=\(hexSeed(seed)): non-deterministic forward step")
+                return
+            }
+            if let fwd = fwd1 {
+                guard let targetGroup = groupIndexByURL[fwd] else {
+                    Issue.record("seed=\(hexSeed(seed)): forward target not in groups")
+                    return
+                }
+                guard fwd != avoiding else {
+                    Issue.record("seed=\(hexSeed(seed)): forward target matched avoiding URL")
+                    return
+                }
+                guard targetGroup > currentGroup else {
+                    Issue.record("seed=\(hexSeed(seed)): forward target moved to \(targetGroup) from \(currentGroup)")
+                    return
+                }
+            }
+
+            let back1 = SimilarityActions.step(in: groups, currentURL: current, direction: -1, avoiding: avoiding)
+            let back2 = SimilarityActions.step(in: groups, currentURL: current, direction: -1, avoiding: avoiding)
+            guard back1 == back2 else {
+                Issue.record("seed=\(hexSeed(seed)): non-deterministic backward step")
+                return
+            }
+            if let back = back1 {
+                guard let targetGroup = groupIndexByURL[back] else {
+                    Issue.record("seed=\(hexSeed(seed)): backward target not in groups")
+                    return
+                }
+                guard back != avoiding else {
+                    Issue.record("seed=\(hexSeed(seed)): backward target matched avoiding URL")
+                    return
+                }
+                guard targetGroup <= currentGroup else {
+                    Issue.record("seed=\(hexSeed(seed)): backward target moved to \(targetGroup) from \(currentGroup)")
+                    return
+                }
+            }
+        }
     }
 }
 

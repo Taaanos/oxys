@@ -17,7 +17,7 @@ struct SettingsView: View {
             KeysPane(store: store).tabItem { Label("Keys", systemImage: "keyboard") }
             RawPane(center: store.fallbackCommands).tabItem { Label("RAW", systemImage: "camera.aperture") }
             AnalysisPane(center: store.fallbackCommands).tabItem { Label("Analysis", systemImage: "scope") }
-            MemoryPane().tabItem { Label("Memory", systemImage: "memorychip") }
+            MemoryPane(featurePrintCache: store.featurePrintCache).tabItem { Label("Memory", systemImage: "memorychip") }
             EditorsPane(store: store.editors, center: store.fallbackCommands).tabItem { Label("Editors", systemImage: "square.and.pencil") }
         }
         .frame(width: 540)
@@ -219,6 +219,7 @@ private struct AnalysisPane: View {
 
 /// Settings → Memory: the two cache limits. Each stores 0 for Automatic.
 private struct MemoryPane: View {
+    let featurePrintCache: FeaturePrintCache
     @AppStorage("prefetchBudgetMB") private var budgetMB = 0
     @AppStorage("rawCacheCount") private var rawCount = 0
     /// What the slider shows while Automatic is on, and what returns when Custom is chosen.
@@ -226,6 +227,9 @@ private struct MemoryPane: View {
     @State private var manualRawCount = LoupeController.automaticRawCount
     /// Bytes in the thumbnail cache; nil until the first measurement (V-23).
     @State private var thumbnailBytes: Int?
+    /// Bytes in the feature-print cache; nil until the first measurement (B-62).
+    @State private var featurePrintBytes: Int?
+    @State private var cacheClearNote: String?
 
     private static let step = 256
     private static let physicalMemoryBytes = ProcessInfo.processInfo.physicalMemory
@@ -350,19 +354,33 @@ private struct MemoryPane: View {
             }
 
             Section {
-                LabeledContent("On disk") {
+                LabeledContent("Thumbnails") {
                     HStack {
                         Text(thumbnailBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
                             .monospacedDigit()
                             .accessibilityLabel("Thumbnail cache size")
                         Button("Clear Thumbnail Cache") { clearThumbnails() }
-                            .disabled(thumbnailBytes == 0)
+                            .disabled((thumbnailBytes ?? 0) == 0)
                     }
                 }
+                LabeledContent("Feature prints") {
+                    HStack {
+                        Text(featurePrintBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
+                            .monospacedDigit()
+                            .accessibilityLabel("Feature-print cache size")
+                        Button("Clear Feature-Print Cache") { clearFeaturePrints() }
+                            .disabled((featurePrintBytes ?? 0) == 0)
+                    }
+                }
+                if let cacheClearNote {
+                    Text(cacheClearNote)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             } header: {
-                Text("Thumbnail Cache")
+                Text("Disk Caches")
             } footer: {
-                footerNote("Thumbnails are cached (up to 2 GB) so Grid opens quickly. Clearing removes only thumbnails, which are recreated as you browse. Your photos, decisions, and recent folders aren’t affected.")
+                footerNote("Thumbnails are cached (up to 2 GB) so Grid opens quickly. Feature prints are cached (up to 256 MB) so Similar Photos reopens quickly. Clearing removes only cached data, which is recreated as needed. Your photos, decisions, and recent folders aren’t affected.")
             }
         }
         .formStyle(.grouped)
@@ -371,25 +389,51 @@ private struct MemoryPane: View {
         .onAppear {
             if budgetMB > 0 { manualMB = budgetMB }
             if rawCount > 0 { manualRawCount = rawCount }
-            refreshThumbnailBytes()
+            refreshDiskCacheBytes()
         }
     }
 
-    private func refreshThumbnailBytes() {
+    private func refreshDiskCacheBytes() {
+        let fpCache = featurePrintCache
         Task.detached {
-            let bytes = FrameLoader.sharedThumbnails.totalBytes
-            await MainActor.run { thumbnailBytes = bytes }
+            let thumbs = FrameLoader.sharedThumbnails.totalBytes
+            let prints = fpCache.totalBytes
+            await MainActor.run {
+                thumbnailBytes = thumbs
+                featurePrintBytes = prints
+            }
         }
     }
 
     private func clearThumbnails() {
         Task.detached {
-            FrameLoader.sharedThumbnails.clear()
-            let bytes = FrameLoader.sharedThumbnails.totalBytes
+            let freed = FrameLoader.sharedThumbnails.clear()
+            let remaining = FrameLoader.sharedThumbnails.totalBytes
             await MainActor.run {
-                thumbnailBytes = bytes
+                thumbnailBytes = remaining
+                let phrase = freed > 0
+                    ? "Cleared \(freed.formatted(.byteCount(style: .file))) from thumbnail cache."
+                    : "Thumbnail cache cleared."
+                cacheClearNote = phrase
                 NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                     userInfo: [.announcement: "Thumbnail cache cleared", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                                     userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            }
+        }
+    }
+
+    private func clearFeaturePrints() {
+        let fpCache = featurePrintCache
+        Task.detached {
+            let freed = fpCache.clear()
+            let remaining = fpCache.totalBytes
+            await MainActor.run {
+                featurePrintBytes = remaining
+                let phrase = freed > 0
+                    ? "Cleared \(freed.formatted(.byteCount(style: .file))) from feature-print cache."
+                    : "Feature-print cache cleared."
+                cacheClearNote = phrase
+                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                     userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
             }
         }
     }

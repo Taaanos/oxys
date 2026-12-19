@@ -841,3 +841,40 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(router.handle(KeyInput(keyCode: PhysicalKey.escape.rawValue, timestamp: 4),
                           mode: .compare, focus: .canvas).actions == [.perform("compare.exit")])
 }
+
+@MainActor
+@Test func similaritySiblingCommandsAreDiscoverableAndHaveNoDefaultKeys() throws {
+    let table = CommandTable.standard
+    let rejectRest = try #require(table["cull.rejectBurstRest"])
+    let clearStars = try #require(table["cull.clearGroupStars"])
+    let demoteStars = try #require(table["cull.demoteGroupStars"])
+
+    #expect(rejectRest.searchAliases.contains("group"))
+    #expect(rejectRest.searchAliases.contains("similar"))
+
+    for cmd in [clearStars, demoteStars] {
+        #expect(cmd.menu == .init(.photo, group: 2))
+        #expect(cmd.modes == [.grid, .loupe, .compare])
+        #expect(cmd.requires == .photos)
+        #expect(cmd.defaultKeys.isEmpty)
+        #expect(!cmd.shiftAdvances)
+        #expect(cmd.cheatGroup == .cull)
+    }
+
+    let keymap = resolve(nil).keymap
+    for mode in ViewMode.allCases {
+        let sections = CheatSheet.sections(table: table, keymap: keymap, mode: mode)
+        let ids = Set(sections.flatMap(\.entries).map(\.id))
+        #expect(ids.contains("cull.clearGroupStars"))
+        #expect(ids.contains("cull.demoteGroupStars"))
+    }
+
+    let gridSections = CheatSheet.sections(table: table, keymap: keymap, mode: .grid)
+    let clearHits = CheatSheet.search(sections: gridSections, query: "clear stars").map(\.id)
+    let demoteHits = CheatSheet.search(sections: gridSections, query: "demote").map(\.id)
+    let groupHits = CheatSheet.search(sections: gridSections, query: "similar group").map(\.id)
+    #expect(clearHits.contains("cull.clearGroupStars"))
+    #expect(demoteHits.contains("cull.demoteGroupStars"))
+    #expect(groupHits.contains("cull.clearGroupStars"))
+    #expect(groupHits.contains("cull.demoteGroupStars"))
+}

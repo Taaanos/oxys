@@ -15,7 +15,7 @@ log=${BENCH_LOG:-build/traces/bench-$scenario-$(date +%H%M%S).tsv}
 case $log in /*) ;; *) log=$PWD/$log ;; esac
 mkdir -p "$(dirname "$log")"
 work=$(cd "$folder" && pwd)
-if [ "$scenario" = cull ] || [ "$scenario" = compare ]; then
+if [ "$scenario" = cull ] || [ "$scenario" = compare ] || [ "$scenario" = similarity ]; then
   work=$(mktemp -d)/clone
   cp -c -R "$folder" "$work"
 fi
@@ -36,7 +36,7 @@ mode+=(-showFilmStrip "$([ "${BENCH_FILMSTRIP:-}" = 1 ] && echo YES || echo NO)"
 mode+=(-rawLensCorrection "$([ "${BENCH_LENS:-}" = 1 ] && echo YES || echo NO)")
 open -n -W --env OXYS_BENCH="$scenario" --env OXYS_OPEN="$work" --env OXYS_PERF_LOG="$log" \
   --env OXYS_FRAME_LOG="$log.frames" "${delay[@]}" "$APP" "${mode[@]}"
-{ [ "$scenario" != cull ] && [ "$scenario" != compare ]; } || rm -rf "$(dirname "$work")"
+{ [ "$scenario" != cull ] && [ "$scenario" != compare ] && [ "$scenario" != similarity ]; } || rm -rf "$(dirname "$work")"
 grep -q '^done' "$log" || { echo "WARNING: $scenario run did not finish ($log)" >&2; [ -z "${BENCH_QUIET:-}" ] || exit 1; }
 [ -z "${BENCH_QUIET:-}" ] || exit 0
 echo "== $scenario on $(basename "$folder") ($log)"

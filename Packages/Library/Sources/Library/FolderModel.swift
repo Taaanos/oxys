@@ -322,6 +322,8 @@ public final class FolderModel {
     /// When visual similarity groups are active, returns the frozen group members in group order.
     public var visible: [Photo] {
         if let groups = activeSimilarityGroups {
+            // Register dependency on `photos` so `withObservationTracking` observes in-place decision updates on cache hits.
+            _ = photos
             if let cache = visibleCache, cache.version == visibleVersion, cache.keeping == nil {
                 return cache.photos
             }
@@ -1642,6 +1644,64 @@ public final class FolderModel {
             owner.applyDecision(after, labelPreservation: preservation, to: target)
         }
         undoStack.record(UndoStep(name: "Reject Rest of Stack", changes: changes))
+        return result
+    }
+
+    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) active similarity group.
+    /// Returns whether the current photo changed.
+    @discardableResult
+    public func moveSimilarityGroup(direction: Int) -> Bool {
+        guard let groups = activeSimilarityGroups,
+              let target = SimilarityActions.step(in: groups, currentURL: currentURL, direction: direction),
+              target != currentURL
+        else { return false }
+        currentURL = target
+        return true
+    }
+
+    /// True when any active multi-photo similarity group contains at least one canonicalized URL from `keepers`.
+    public func hasActiveSimilarityGroup(for keepers: Set<URL>) -> Bool {
+        guard let groups = activeSimilarityGroups, !keepers.isEmpty else { return false }
+        let canonical = Set(keepers.map { stillURLByVideoURL[$0] ?? $0 })
+        return groups.contains { group in
+            group.memberURLs.count >= 2 && group.memberURLs.contains { canonical.contains($0) }
+        }
+    }
+
+    /// Computes what `applySimilarityAction(_:keeping:)` would change without mutating decisions.
+    public func planSimilarityAction(_ action: SimilarityAction, keeping keepers: Set<URL>) -> SimilarityActionResult {
+        guard let groups = activeSimilarityGroups, !keepers.isEmpty else { return .empty(for: action) }
+        let canonical = Set(keepers.map { stillURLByVideoURL[$0] ?? $0 })
+        return SimilarityActions.siblingTargets(for: action, keeping: canonical, in: groups, photos: photos)
+    }
+
+    /// Applies a sibling action to the active similarity group(s) touched by `keepers` as one atomic undo step.
+    @discardableResult
+    public func applySimilarityAction(_ action: SimilarityAction, keeping keepers: Set<URL>) -> SimilarityActionResult {
+        guard let groups = activeSimilarityGroups, !keepers.isEmpty else { return .empty(for: action) }
+        let canonical = Set(keepers.map { stillURLByVideoURL[$0] ?? $0 })
+        let result = SimilarityActions.siblingTargets(for: action, keeping: canonical, in: groups, photos: photos)
+        guard !result.changes.isEmpty else { return result }
+
+        var undoChanges: [DecisionChange] = []
+        undoChanges.reserveCapacity(result.changes.count)
+        for change in result.changes {
+            guard let index = position(of: change.url), let owner = source(for: change.url) else { continue }
+            let before = photos[index].decision
+            guard change.to != before else { continue }
+            let preservation = photos[index].sidecar.labelPreservation
+            undoChanges.append(DecisionChange(
+                url: change.url,
+                before: before,
+                after: change.to,
+                labelPreservationBefore: preservation,
+                labelPreservationAfter: preservation
+            ))
+            owner.applyDecision(change.to, labelPreservation: preservation, to: change.url)
+        }
+        if !undoChanges.isEmpty {
+            undoStack.record(UndoStep(name: action.undoStepName, changes: undoChanges))
+        }
         return result
     }
 

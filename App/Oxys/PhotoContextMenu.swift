@@ -47,6 +47,14 @@ final class PhotoContextMenu: NSObject {
 
         menu.addItem(commandItem("cull.reject"))
         menu.addItem(commandItem("cull.rejectBurstRest"))
+        let clearGroupItem = commandItem("cull.clearGroupStars")
+        if clearGroupItem.isEnabled {
+            menu.addItem(clearGroupItem)
+        }
+        let demoteGroupItem = commandItem("cull.demoteGroupStars")
+        if demoteGroupItem.isEnabled {
+            menu.addItem(demoteGroupItem)
+        }
 
         let labelMenu = NSMenu()
         let labelIDs: [CommandID] = ["cull.label.red", "cull.label.yellow", "cull.label.green", "cull.label.blue", "cull.label.purple"]

@@ -230,6 +230,76 @@ enum KeysSelfTest {
         await press(.escape, in: main)
         check("Esc in Grid with empty selection exits Similar Photos",
               !session.similarity.isActive && !session.folder.isSimilarityActive)
+
+        // 10. B-62: Sibling group actions (⌥X, clear stars, demote, undo), group jump, and context menu.
+        if folder.photos.count >= 2 {
+            let photoA = folder.photos[0]
+            let photoB = folder.photos[1]
+            _ = folder.apply(.setRating(0), toAll: [photoA.url, photoB.url])
+            let group = SimilarityGroup(id: 0, anchorURL: photoA.url, memberURLs: [photoA.url, photoB.url], minSimilarity: 0.90)
+            folder.setSimilarityGroups([group])
+            folder.setCurrent(photoA.url)
+            folder.click(photoA.url, mode: .replace)
+            main.makeFirstResponder(nil)
+            await wait()
+
+            if let rejectRestCmd = CommandTable.standard["cull.rejectBurstRest"] {
+                check("cull.rejectBurstRest retitles to Reject Rest of Group",
+                      commands.title(for: rejectRestCmd) == "Reject Rest of Group",
+                      commands.title(for: rejectRestCmd))
+            }
+            if let nextGroupCmd = CommandTable.standard["nav.burstNext"],
+               let prevGroupCmd = CommandTable.standard["nav.burstPrevious"] {
+                check("nav.burstNext/Previous retitle to Next/Previous Group",
+                      commands.title(for: nextGroupCmd) == "Next Group" && commands.title(for: prevGroupCmd) == "Previous Group")
+            }
+
+            await press(.x, [.option], in: main)
+            check("⌥X rejects unstarred sibling in similarity group",
+                  folder.decision(for: photoA.url)?.isReject == false && folder.decision(for: photoB.url)?.isReject == true,
+                  "A=\(String(describing: folder.decision(for: photoA.url))) B=\(String(describing: folder.decision(for: photoB.url)))")
+            await press(.z, [.command], in: main)
+            check("⌘Z undoes Reject Rest of Group",
+                  folder.decision(for: photoB.url)?.isUndecided == true,
+                  "\(String(describing: folder.decision(for: photoB.url)))")
+
+            _ = folder.apply(.setRating(3), to: photoB.url)
+            folder.setCurrent(photoA.url)
+            folder.click(photoA.url, mode: .replace)
+            await wait()
+            commands.perform("cull.demoteGroupStars")
+            await wait()
+            check("Demote Rest by 1 Star drops sibling from 3 to 2 stars",
+                  folder.decision(for: photoB.url)?.stars == 2,
+                  "\(String(describing: folder.decision(for: photoB.url)))")
+            commands.perform("cull.clearGroupStars")
+            await wait()
+            check("Clear Stars on Rest of Group drops sibling to 0 stars",
+                  folder.decision(for: photoB.url)?.stars == 0,
+                  "\(String(describing: folder.decision(for: photoB.url)))")
+            await press(.z, [.command], in: main)
+            check("⌘Z undoes Clear Stars on Rest of Group",
+                  folder.decision(for: photoB.url)?.stars == 2,
+                  "\(String(describing: folder.decision(for: photoB.url)))")
+
+            let menuTitles = session.photoContextMenu(clicking: photoA.url, inGrid: true)?.items.map(\.title) ?? []
+            check("Context menu exposes Reject, Clear Stars, and Demote group actions",
+                  menuTitles.contains("Reject Rest of Group")
+                    && menuTitles.contains("Clear Stars on Rest of Group")
+                    && menuTitles.contains("Demote Rest by 1 Star"),
+                  menuTitles.joined(separator: ", "))
+
+            folder.setCurrent(photoB.url)
+            main.makeFirstResponder(nil)
+            await wait()
+            await press(.leftArrow, [.command, .option], in: main)
+            check("⌥⌘← jumps back to start of similarity group",
+                  folder.currentURL == photoA.url,
+                  "\(String(describing: folder.currentURL))")
+
+            folder.setSimilarityGroups(nil)
+            _ = folder.apply(.setRating(0), toAll: [photoA.url, photoB.url])
+        }
     }
 
     /// What a user does in Settings → Keys, through the pane's own model: the monitor hands the keys to the recorder.
