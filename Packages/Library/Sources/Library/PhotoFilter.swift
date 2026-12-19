@@ -51,6 +51,14 @@ public enum SortKey: String, Sendable, CaseIterable, Codable {
     public static func cases(multiFolder: Bool) -> [SortKey] {
         multiFolder ? allCases : [.captureTime, .filename]
     }
+
+    /// True when sorting orders photos by their folder diff-token label.
+    public var usesFolderLabels: Bool {
+        switch self {
+        case .captureTime, .filename: false
+        case .folder, .folderThenCaptureTime: true
+        }
+    }
 }
 
 /// What the filter and sort bar holds (M-20). `isOn` is ⌘L: turning it off keeps the settings.
@@ -205,10 +213,12 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
             var result = photos
             if isNarrowing { result = photos.filter { matches($0) || $0.url == keeping } }
             func folderLabel(for photo: Photo) -> String {
-                let dir = photo.folderURL
-                return folderLabels[dir]
-                    ?? folderLabels[URL(fileURLWithPath: dir.path, isDirectory: false)]
-                    ?? dir.lastPathComponent
+                let dir = photo.url.deletingLastPathComponent()
+                if let hit = folderLabels[dir] { return hit }
+                let standardized = dir.standardizedFileURL
+                if let hit = folderLabels[standardized] { return hit }
+                let nonDir = URL(fileURLWithPath: standardized.path, isDirectory: false)
+                return folderLabels[nonDir] ?? standardized.lastPathComponent
             }
             func isBeforeByFolder(_ a: Photo, _ b: Photo) -> Bool {
                 let folderOrder = folderLabel(for: a).localizedStandardCompare(folderLabel(for: b))

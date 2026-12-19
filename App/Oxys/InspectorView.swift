@@ -28,18 +28,27 @@ struct InspectorView: View {
     var body: some View {
         let folder = model.folder
         let photo = photo
+        let isMultiFolder = folder.sources.count >= 2
+        let photoFolderLabel = isMultiFolder ? photo.map { folder.folderLabel(for: $0) } : nil
+        let photoFolderPath = isMultiFolder ? photo?.folderURL.path : nil
+        let currentFolderRows = folderRows(label: photoFolderLabel, path: photoFolderPath)
+        let currentLensRow = lensRow(for: photo)
+        let currentVideoRows = videoRows(for: photo)
+        let currentExifRows = exifRows
+        let currentSidecarRows = sidecarRows(for: photo, folder: folder)
+        let allRows = currentFolderRows + (currentLensRow.map { [$0] } ?? []) + currentVideoRows + currentExifRows + currentSidecarRows
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let photo {
                     Text(photo.name).font(.headline.monospaced()).textSelection(.enabled)
                         .accessibilityAddTraits(.isHeader)
-                    if folder.folders.count >= 2 {
-                        Label(folder.folderLabel(for: photo), systemImage: "folder")
+                    if let photoFolderLabel, let photoFolderPath {
+                        Label(photoFolderLabel, systemImage: "folder")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .help(photo.folderURL.path)
+                            .help(photoFolderPath)
                     }
                     if let companion = photo.companion {
                         Text("RAW+JPEG with \(companion.url.lastPathComponent)").font(.callout).foregroundStyle(.secondary)
@@ -55,14 +64,14 @@ struct InspectorView: View {
                     if !photo.isVideo {
                         histogramSection(photo)
                     }
-                    if !folderRows.isEmpty { section("Folder") { ForEach(folderRows) { row($0) } } }
-                    if let lens = lensRow { section("RAW") { row(lens) } }
+                    if !currentFolderRows.isEmpty { section("Folder") { ForEach(currentFolderRows) { row($0) } } }
+                    if let lens = currentLensRow { section("RAW") { row(lens) } }
                     if photo.isVideo {
-                        videoSection
+                        videoSection(currentVideoRows)
                     } else {
-                        exifSection
+                        exifSection(currentExifRows)
                     }
-                    sidecarSection(photo, folder: folder)
+                    sidecarSection(currentSidecarRows)
                 } else {
                     Text("No Photo Selected").foregroundStyle(.secondary)
                 }
@@ -85,8 +94,8 @@ struct InspectorView: View {
             guard let file = photo.flatMap({ folder.sidecarTarget(for: $0) }) else { return }
             lastWrite = await Task.detached { (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }.value
         }
-        .onChange(of: rows) { model.inspectorRows = rows.map { ($0.id, $0.label, $0.value) } }
-        .onAppear { model.inspectorRows = rows.map { ($0.id, $0.label, $0.value) } }
+        .onChange(of: allRows) { _, updated in model.inspectorRows = updated.map { ($0.id, $0.label, $0.value) } }
+        .onAppear { model.inspectorRows = allRows.map { ($0.id, $0.label, $0.value) } }
         .onDisappear { model.deactivateInspector(); model.inspectorRows = [] }
     }
 
@@ -106,9 +115,8 @@ struct InspectorView: View {
         return (exif.fields + exif.afFields).map { Row(id: "exif.\($0.label)", label: $0.label, value: $0.value) }
     }
 
-    private var sidecarRows: [Row] {
+    private func sidecarRows(for photo: Photo?, folder: FolderModel) -> [Row] {
         guard let photo else { return [] }
-        let folder = model.folder
         let side = photo.sidecar
         var rows: [Row] = []
         let target = folder.sidecarTarget(for: photo)
@@ -135,7 +143,7 @@ struct InspectorView: View {
 
     /// V-19: what the decoder did about the lens for the picture on screen. A RAW (or a RAW+JPEG pair) only; until
     /// its RAW is developed and shown, the picture is the camera's preview.
-    private var lensRow: Row? {
+    private func lensRow(for photo: Photo?) -> Row? {
         guard let photo, photo.format.isRaw || photo.showsRaw else { return nil }
         return Row(id: "raw.lens", label: "Lens correction", value: developedLens(of: photo)?.title ?? "Camera preview")
     }
@@ -153,15 +161,15 @@ struct InspectorView: View {
         }
     }
 
-    private var folderRows: [Row] {
-        guard let photo, model.folder.folders.count >= 2 else { return [] }
+    private func folderRows(label: String?, path: String?) -> [Row] {
+        guard let label, let path else { return [] }
         return [
-            Row(id: "folder.label", label: "Folder", value: model.folder.folderLabel(for: photo)),
-            Row(id: "folder.path", label: "Path", value: photo.folderURL.path),
+            Row(id: "folder.label", label: "Folder", value: label),
+            Row(id: "folder.path", label: "Path", value: path),
         ]
     }
 
-    private var videoRows: [Row] {
+    private func videoRows(for photo: Photo?) -> [Row] {
         guard let photo, photo.isVideo else { return [] }
         if model.commands.mode == .loupe,
            model.loupe.shown?.url == photo.url,
@@ -170,8 +178,6 @@ struct InspectorView: View {
         }
         return []
     }
-
-    private var rows: [Row] { folderRows + (lensRow.map { [$0] } ?? []) + videoRows + exifRows + sidecarRows }
 
     // MARK: sections
 
@@ -187,13 +193,13 @@ struct InspectorView: View {
         }
     }
 
-    @ViewBuilder private var videoSection: some View {
+    @ViewBuilder private func videoSection(_ videoRows: [Row]) -> some View {
         if !videoRows.isEmpty {
             section("Video") { ForEach(videoRows) { row($0) } }
         }
     }
 
-    @ViewBuilder private var exifSection: some View {
+    @ViewBuilder private func exifSection(_ exifRows: [Row]) -> some View {
         section("EXIF") {
             if exifRows.isEmpty {
                 Text(exif == nil ? "Reading…" : "No EXIF data").foregroundStyle(.secondary)
@@ -203,7 +209,7 @@ struct InspectorView: View {
         }
     }
 
-    @ViewBuilder private func sidecarSection(_ photo: Photo, folder: FolderModel) -> some View {
+    @ViewBuilder private func sidecarSection(_ sidecarRows: [Row]) -> some View {
         section("Sidecar") { ForEach(sidecarRows) { row($0) } }
     }
 

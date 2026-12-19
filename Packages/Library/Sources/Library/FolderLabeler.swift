@@ -6,22 +6,31 @@ public enum FolderLabeler {
     public static func labels(for folders: [URL]) -> [URL: String] {
         guard !folders.isEmpty else { return [:] }
 
-        var uniqueSegments: [[String]] = []
-        var seenSegments = Set<[String]>()
-        var segmentsByStandardized: [URL: [String]] = [:]
+        struct Entry {
+            let url: URL
+            let standardized: URL
+            let path: String
+            let segments: [Substring]
+        }
+
+        var entries: [Entry] = []
+        entries.reserveCapacity(folders.count)
+        var uniqueSegments: [[Substring]] = []
+        var seenSegments = Set<[Substring]>()
 
         for url in folders {
             let standardized = url.standardizedFileURL
-            let segs = pathSegments(for: standardized)
-            segmentsByStandardized[standardized] = segs
+            let path = standardized.path
+            let segs = pathSegments(for: path)
+            entries.append(Entry(url: url, standardized: standardized, path: path, segments: segs))
             if seenSegments.insert(segs).inserted {
                 uniqueSegments.append(segs)
             }
         }
 
-        let labelBySegments: [[String]: String]
+        let labelBySegments: [[Substring]: String]
         if uniqueSegments.count == 1, let only = uniqueSegments.first {
-            labelBySegments = [only: only.last ?? "/"]
+            labelBySegments = [only: String(only.last ?? "/")]
         } else {
             let minCount = uniqueSegments.map(\.count).min() ?? 0
             var prefixLen = 0
@@ -53,31 +62,35 @@ public enum FolderLabeler {
                 }
             }
 
-            var computed: [[String]: String] = [:]
+            var computed: [[Substring]: String] = [:]
             for segs in uniqueSegments {
                 let end = segs.count - suffixLen
-                let slice = prefixLen < end ? Array(segs[prefixLen..<end]) : [segs.last ?? "/"]
-                computed[segs] = slice.joined(separator: "/")
+                if prefixLen < end {
+                    computed[segs] = segs[prefixLen..<end].joined(separator: "/")
+                } else {
+                    computed[segs] = String(segs.last ?? "/")
+                }
             }
             labelBySegments = computed
         }
 
         var result: [URL: String] = [:]
-        result.reserveCapacity(folders.count * 4)
-        for url in folders {
-            let standardized = url.standardizedFileURL
-            if let segs = segmentsByStandardized[standardized], let label = labelBySegments[segs] {
-                result[url] = label
-                result[standardized] = label
-                result[URL(fileURLWithPath: standardized.path, isDirectory: true)] = label
-                result[URL(fileURLWithPath: standardized.path, isDirectory: false)] = label
+        result.reserveCapacity(entries.count * 3)
+        for entry in entries {
+            if let label = labelBySegments[entry.segments] {
+                result[entry.url] = label
+                if entry.standardized != entry.url {
+                    result[entry.standardized] = label
+                }
+                let alternate = URL(fileURLWithPath: entry.path, isDirectory: !entry.standardized.hasDirectoryPath)
+                result[alternate] = label
             }
         }
         return result
     }
 
-    private static func pathSegments(for standardizedURL: URL) -> [String] {
-        let components = standardizedURL.pathComponents.filter { $0 != "/" }
+    private static func pathSegments(for path: String) -> [Substring] {
+        let components = path.split(separator: "/", omittingEmptySubsequences: true)
         return components.isEmpty ? ["/"] : components
     }
 }

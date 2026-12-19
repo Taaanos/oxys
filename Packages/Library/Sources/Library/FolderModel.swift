@@ -16,54 +16,115 @@ public final class FolderModel {
     }
 
     public let registry: FolderSourceRegistry
-    public private(set) var sources: [FolderSource] = []
+    public private(set) var sources: [FolderSource] = [] {
+        didSet {
+            if let cache = folderLabelsCache, !matchesCachedSources(cache.ids) {
+                folderLabelsCache = nil
+            }
+        }
+    }
 
     /// Ordered directory URLs currently backing this view.
     public var folders: [URL] { sources.map(\.url) }
     /// Primary folder URL (first open folder), preserved for single-folder callers.
     public var folder: URL? { folders.first }
 
-    /// Diff-token labels for the current `folders`, recomputed from shared prefix/suffix stripping.
+    /// Diff-token labels for the current `sources`, cached until source identity, count, or order changes.
     public var folderLabels: [URL: String] {
-        Perf.measure(.folderLabels) {
-            let base = FolderLabeler.labels(for: sources.map(\.canonicalURL))
-            var mapped = base
-            for source in sources {
-                let label = base[source.canonicalURL] ?? source.url.lastPathComponent
-                mapped[source.url] = label
-                mapped[source.url.standardizedFileURL] = label
-                mapped[source.canonicalURL] = label
-                mapped[source.canonicalURL.standardizedFileURL] = label
-                if let scannedFolder = source.photos.first?.folderURL {
-                    mapped[scannedFolder] = label
+        let currentSources = sources
+        guard !currentSources.isEmpty else { return [:] }
+        if let cache = folderLabelsCache {
+            return cache.labels
+        }
+        let mapped = Perf.measure(.folderLabels) {
+            Self.buildFolderLabels(for: currentSources)
+        }
+        folderLabelsBuildCount &+= 1
+        folderLabelsCache = (ids: currentSources.map(ObjectIdentifier.init), labels: mapped)
+        return mapped
+    }
+
+    private func matchesCachedSources(_ ids: [ObjectIdentifier]) -> Bool {
+        guard ids.count == sources.count else { return false }
+        for index in sources.indices where ObjectIdentifier(sources[index]) != ids[index] {
+            return false
+        }
+        return true
+    }
+
+    private static func buildFolderLabels(for currentSources: [FolderSource]) -> [URL: String] {
+        let base = FolderLabeler.labels(for: currentSources.map(\.canonicalURL))
+        var mapped = base
+        mapped.reserveCapacity(base.count + currentSources.count * 4)
+        for source in currentSources {
+            let label = base[source.canonicalURL] ?? source.url.lastPathComponent
+            mapped[source.url] = label
+            let standardized = source.url.standardizedFileURL
+            if standardized != source.url {
+                mapped[standardized] = label
+            }
+            mapped[URL(fileURLWithPath: standardized.path, isDirectory: !standardized.hasDirectoryPath)] = label
+            if let firstPhoto = source.photos.first {
+                let rawDir = firstPhoto.url.deletingLastPathComponent()
+                mapped[rawDir] = label
+                let standardizedDir = rawDir.standardizedFileURL
+                if standardizedDir != rawDir {
+                    mapped[standardizedDir] = label
                 }
             }
-            return mapped
+        }
+        return mapped
+    }
+
+    private func registerScannedFolderAliasesIfCached() {
+        guard var cache = folderLabelsCache else { return }
+        var updated = false
+        for source in sources {
+            guard let firstPhoto = source.photos.first else { continue }
+            let rawDir = firstPhoto.url.deletingLastPathComponent()
+            guard cache.labels[rawDir] == nil else { continue }
+            let label = cache.labels[source.canonicalURL] ?? source.url.lastPathComponent
+            cache.labels[rawDir] = label
+            let standardizedDir = rawDir.standardizedFileURL
+            if standardizedDir != rawDir {
+                cache.labels[standardizedDir] = label
+            }
+            updated = true
+        }
+        if updated {
+            folderLabelsCache = cache
         }
     }
 
     /// Short label for `photo`'s source folder within this view.
     public func folderLabel(for photo: Photo) -> String {
-        folderLabels[photo.folderURL] ?? photo.folderURL.lastPathComponent
+        let dir = photo.url.deletingLastPathComponent()
+        let labels = folderLabels
+        if let label = labels[dir] {
+            return label
+        }
+        let standardized = dir.standardizedFileURL
+        return labels[standardized] ?? standardized.lastPathComponent
     }
 
     /// Window and tab title derived from open folders and their diff-token labels.
     public var displayTitle: String {
-        switch folders.count {
+        let currentSources = sources
+        switch currentSources.count {
         case 0:
             return "Oxys"
         case 1:
-            return folders[0].lastPathComponent
+            return currentSources[0].url.lastPathComponent
         case 2:
             let labels = folderLabels
-            let first = labels[folders[0]] ?? folders[0].lastPathComponent
-            let second = labels[folders[1]] ?? folders[1].lastPathComponent
+            let first = labels[currentSources[0].url] ?? currentSources[0].url.lastPathComponent
+            let second = labels[currentSources[1].url] ?? currentSources[1].url.lastPathComponent
             return "\(first) + \(second)"
         default:
             let labels = folderLabels
-            let first = labels[folders[0]] ?? folders[0].lastPathComponent
-            let second = labels[folders[1]] ?? folders[1].lastPathComponent
-            return "\(first), \(second) +\(folders.count - 2)"
+            let first = labels[currentSources[0].url] ?? currentSources[0].url.lastPathComponent
+            let second = labels[currentSources[1].url] ?? currentSources[1].url.lastPathComponent
+            return "\(first), \(second) +\(currentSources.count - 2)"
         }
     }
 
@@ -125,6 +186,8 @@ public final class FolderModel {
     @ObservationIgnored private var visibleVersion = 0
     @ObservationIgnored private var visibleCache: (version: Int, keeping: URL?, photos: [Photo])?
     @ObservationIgnored private var burstCache: (epoch: Int, rule: StackRule, scope: BurstScope, members: [URL: BurstMember])?
+    @ObservationIgnored private var folderLabelsCache: (ids: [ObjectIdentifier], labels: [URL: String])?
+    @ObservationIgnored internal private(set) var folderLabelsBuildCount = 0
 
     /// The photos that pass the filter, in the chosen order: what Grid shows and what the arrow keys walk. The
     /// current photo stays in the list after a decision takes it out of the filter, until it stops being
@@ -134,7 +197,8 @@ public final class FolderModel {
         guard filter.isNarrowing || !filter.isDefaultSort else { return all }
         let keeping = filter.isNarrowing ? currentURL : nil
         if let cache = visibleCache, cache.version == visibleVersion, cache.keeping == keeping { return cache.photos }
-        let result = filter.apply(to: all, keeping: keeping, folderLabels: folderLabels)
+        let labels = filter.sortKey.usesFolderLabels ? folderLabels : [:]
+        let result = filter.apply(to: all, keeping: keeping, folderLabels: labels)
         visibleCache = (visibleVersion, keeping, result)
         return result
     }
@@ -522,6 +586,7 @@ public final class FolderModel {
         photos = merged
         listEpoch &+= 1
         positionCache.removeAll(keepingCapacity: true)
+        registerScannedFolderAliasesIfCached()
         content = resolvedContent(hasPhotos: !merged.isEmpty)
 
         if merged.isEmpty {
@@ -1429,7 +1494,8 @@ public final class FolderModel {
         filter = next
         // Without the keep-current rule: a filter the current photo fails moves the current photo (G-6 is
         // about decisions, not about the photographer changing the filter).
-        let shown = next.apply(to: photos, folderLabels: folderLabels)
+        let labels = next.sortKey.usesFolderLabels ? folderLabels : [:]
+        let shown = next.apply(to: photos, folderLabels: labels)
         selection.retain(shown)
         loupeSelection.retain(shown)
         if let currentURL, !shown.contains(where: { $0.url == currentURL }) {

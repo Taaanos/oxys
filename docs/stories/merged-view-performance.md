@@ -57,11 +57,11 @@ Observed baseline (`sample 50174 5 1`, `heap -s 50174`, `footprint 50174`):
 - Add unit tests in `Packages/Library` proving cache reuse across repeated lookups and invalidation on `open`, `addFolder`, and `removeFolder`.
 
 **Acceptance criteria**
-- [ ] `folderLabels` is recomputed zero times during Grid arrow navigation in a 470-folder merged view.
-- [ ] `FolderModel.visible` does not build `folderLabels` when sorting by capture time or filename.
-- [ ] `InspectorView` renders without repeated label dictionary rebuilds.
-- [ ] `grid-nav` shows a sharp drop in main-thread time for `folder-labels` and `grid-arrow-to-frame`.
-- [ ] Unit tests verify cache hit and invalidation invariants, including identical labels when folders are added or removed.
+- [x] `folderLabels` is recomputed zero times during Grid arrow navigation in a 470-folder merged view.
+- [x] `FolderModel.visible` does not build `folderLabels` when sorting by capture time or filename.
+- [x] `InspectorView` renders without repeated label dictionary rebuilds.
+- [x] `grid-nav` shows a sharp drop in main-thread time for `folder-labels` and `grid-arrow-to-frame`.
+- [x] Unit tests verify cache hit and invalidation invariants, including identical labels when folders are added or removed.
 
 ---
 

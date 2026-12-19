@@ -280,3 +280,209 @@ private struct SeededRNG {
         })
     }
 }
+
+@Suite @MainActor struct FolderLabelCacheTests {
+    private func waitUntil(_ timeout: Duration = .seconds(3), _ condition: () -> Bool) async -> Bool {
+        let clock = ContinuousClock()
+        let end = clock.now + timeout
+        while !condition(), clock.now < end {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
+    private func makeFixtureFolders(root: URL, paths: [String]) throws -> [URL] {
+        var result: [URL] = []
+        for relativePath in paths {
+            let dir = root.appendingPathComponent(relativePath, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("img".utf8).write(to: dir.appendingPathComponent("IMG_0001.ARW"))
+            try Data("img2".utf8).write(to: dir.appendingPathComponent("IMG_0002.ARW"))
+            result.append(dir)
+        }
+        return result
+    }
+
+    @Test func nonFolderSortsAvoidBuildingLabelsAndLookupsReuseCache() async throws {
+        let root = try TempFolder(); defer { root.remove() }
+        let dirs = try makeFixtureFolders(root: root.url, paths: [
+            "2026/a7c/raw",
+            "2026/zv1/raw",
+        ])
+        let model = FolderModel(registry: FolderSourceRegistry())
+        model.open(dirs)
+        #expect(await waitUntil {
+            model.content == .photos && !model.isReadingSidecars && !model.isReadingCaptureTimes && model.photos.count == 4
+        })
+        model.stopWatcher()
+
+        // Opening and scanning do not build folderLabels.
+        #expect(model.folderLabelsBuildCount == 0)
+
+        // Default sort, narrowing filter, and filename sort never build folderLabels.
+        _ = model.visible
+        model.updateFilter { $0.stars = [0]; $0.isOn = true }
+        _ = model.visible
+        model.updateFilter { $0.stars = []; $0.sortKey = .filename; $0.ascending = false }
+        _ = model.visible
+        #expect(model.folderLabelsBuildCount == 0)
+
+        // Switching to folder sorts builds the cache exactly once.
+        model.updateFilter { $0.sortKey = .folder; $0.ascending = true }
+        _ = model.visible
+        #expect(model.folderLabelsBuildCount == 1)
+
+        model.updateFilter { $0.sortKey = .folderThenCaptureTime; $0.ascending = true }
+        _ = model.visible
+        _ = model.folderLabels
+        for photo in model.photos {
+            _ = model.folderLabel(for: photo)
+        }
+        #expect(model.displayTitle == "a7c + zv1")
+        #expect(model.folderLabelsBuildCount == 1)
+
+        // Navigation and cull decisions reuse the cached map.
+        model.move(.next)
+        model.move(.previous)
+        model.apply(.setRating(3))
+        for photo in model.photos {
+            _ = model.folderLabel(for: photo)
+        }
+        #expect(model.folderLabelsBuildCount == 1)
+    }
+
+    @Test func cacheInvalidatesOnOpenAddReorderAndRemoveFolder() async throws {
+        let root = try TempFolder(); defer { root.remove() }
+        let dirs = try makeFixtureFolders(root: root.url, paths: [
+            "2026/a7c/raw",
+            "2026/zv1/raw",
+            "2026/gr3/raw",
+        ])
+        let dirA = dirs[0], dirB = dirs[1], dirC = dirs[2]
+
+        let model = FolderModel(registry: FolderSourceRegistry())
+        model.open([dirA, dirB])
+        #expect(await waitUntil {
+            model.content == .photos && !model.isReadingSidecars && !model.isReadingCaptureTimes && model.photos.count == 4
+        })
+        model.stopWatcher()
+
+        #expect(model.displayTitle == "a7c + zv1")
+        #expect(model.folderLabelsBuildCount == 1)
+
+        // Re-opening the same source instances in the same order keeps the cache.
+        model.open([dirA, dirB])
+        #expect(await waitUntil { model.photos.count == 4 })
+        #expect(model.displayTitle == "a7c + zv1")
+        #expect(model.folderLabelsBuildCount == 1)
+
+        // Adding a folder invalidates and rebuilds once.
+        model.open(model.folders + [dirC])
+        #expect(await waitUntil { model.photos.count == 6 })
+        #expect(model.displayTitle == "a7c, zv1 +1")
+        #expect(model.folderLabelsBuildCount == 2)
+
+        // Reordering sources invalidates and rebuilds once.
+        model.open([dirC, dirA, dirB])
+        #expect(await waitUntil { model.photos.count == 6 })
+        #expect(model.displayTitle == "gr3, a7c +1")
+        #expect(model.folderLabelsBuildCount == 3)
+
+        // Removing a folder invalidates and rebuilds once, matching fresh FolderLabeler output.
+        #expect(model.removeFolder(dirC))
+        let fresh = FolderLabeler.labels(for: model.sources.map(\.canonicalURL))
+        for photo in model.photos {
+            #expect(model.folderLabel(for: photo) == fresh[photo.folderURL])
+        }
+        #expect(model.displayTitle == "a7c + zv1")
+        #expect(model.folderLabelsBuildCount == 4)
+
+        // Opening a single folder invalidates and rebuilds once.
+        model.open(dirA)
+        #expect(await waitUntil { model.photos.count == 2 })
+        let photoA = try #require(model.photos.first)
+        #expect(model.folderLabel(for: photoA) == "raw")
+        #expect(model.displayTitle == "raw")
+        #expect(model.folderLabelsBuildCount == 5)
+    }
+
+    @Test func seededDifferentialCacheMatchesFreshLabelerAcrossMutations() async throws {
+        let root = try TempFolder(); defer { root.remove() }
+        let pool = try makeFixtureFolders(root: root.url, paths: [
+            "shoot/day1/a7c/raw",
+            "shoot/day1/zv1/raw",
+            "shoot/day2/a7c/raw",
+            "shoot/day2/fuji/selects",
+            "shoot/day2/gr3/raw",
+        ])
+
+        for seed in UInt64(1)...UInt64(20) {
+            var rng = SeededRNG(seed: seed)
+            let model = FolderModel(registry: FolderSourceRegistry())
+            var current = [pool[rng.int(in: 0..<pool.count)]]
+            model.open(current)
+            #expect(await waitUntil { model.content == .photos && model.photos.count >= 2 })
+
+            for step in 0..<8 {
+                let op = rng.int(in: 0..<4)
+                switch op {
+                case 0:
+                    // Open a random non-empty subset.
+                    var next: [URL] = []
+                    for url in pool where rng.int(in: 0..<2) == 0 {
+                        next.append(url)
+                    }
+                    if next.isEmpty { next = [pool[rng.int(in: 0..<pool.count)]] }
+                    current = next
+                    model.open(current)
+                case 1:
+                    // Add a folder not currently open.
+                    let candidates = pool.filter { !current.contains($0) }
+                    if let addition = candidates.isEmpty ? nil : candidates[rng.int(in: 0..<candidates.count)] {
+                        current.append(addition)
+                        model.open(current)
+                    }
+                case 2:
+                    // Reorder current folders.
+                    if current.count >= 2 {
+                        let i = rng.int(in: 0..<current.count)
+                        let j = rng.int(in: 0..<current.count)
+                        current.swapAt(i, j)
+                        model.open(current)
+                    }
+                default:
+                    // Remove a folder if more than one is open.
+                    if current.count >= 2 {
+                        let idx = rng.int(in: 0..<current.count)
+                        let target = current.remove(at: idx)
+                        model.removeFolder(target)
+                    }
+                }
+
+                #expect(await waitUntil { model.photos.count == current.count * 2 })
+                let expected = FolderLabeler.labels(for: model.sources.map(\.canonicalURL))
+                let buildsBefore = model.folderLabelsBuildCount
+                for photo in model.photos {
+                    let got = model.folderLabel(for: photo)
+                    let want = expected[photo.folderURL] ?? photo.folderURL.lastPathComponent
+                    if got != want {
+                        Issue.record("failing seed: \(seed) step \(step): got \(got), expected \(want) for \(photo.url.path)")
+                        model.stopWatcher()
+                        return
+                    }
+                }
+                let buildsAfterFirstPass = model.folderLabelsBuildCount
+                for photo in model.photos {
+                    _ = model.folderLabel(for: photo)
+                }
+                let buildsAfterSecondPass = model.folderLabelsBuildCount
+                if buildsAfterFirstPass > buildsBefore + 1 || buildsAfterSecondPass != buildsAfterFirstPass {
+                    Issue.record("failing seed: \(seed) step \(step): cache thrash \(buildsBefore) -> \(buildsAfterFirstPass) -> \(buildsAfterSecondPass)")
+                    model.stopWatcher()
+                    return
+                }
+            }
+            model.stopWatcher()
+        }
+    }
+}
