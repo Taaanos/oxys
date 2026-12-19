@@ -179,6 +179,12 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-55 | Grid thumbnail tiering and `ByteBudgetCache` eviction | B-51, M-12, P-04, P-08 | done |
 | B-56 | Memory budget telemetry, Grid return policy, and Settings guidance | B-51, P-04, M-22, B-25 | done |
 | B-57 | Coalesce `grid-entries` and `live-photo-pairing` rebuilds on merged-view open | B-51, B-53, B-25, B-34 | done |
+| **Phase 3** | **Visual similarity grouping** | | |
+| B-58 | Spike: Vision FeaturePrint throughput, accuracy, and threshold calibration | M-04, P-01, ADR-020 | todo |
+| B-59 | Feature vector format, binary disk cache, and tiled Accelerate similarity matrix | B-58 | todo |
+| B-60 | Pure similarity clustering, session state machine, and generalized Grid sections | B-59 | todo |
+| B-61 | Vision extractor, `SimilarityController`, and Similar Photos Grid view | B-60 | todo |
+| B-62 | Sibling group actions, Settings cache clear, and performance gate benchmark | B-61 | todo |
 
 
 
@@ -199,3 +205,4 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 - [Culling flow and navigation polish](culling-flow.md)
 - [Light Table](light-table.md)
 - [Merged-view and Grid navigation performance](merged-view-performance.md)
+- [Visual similarity grouping](similar-photos.md)
