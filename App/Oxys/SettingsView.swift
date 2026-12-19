@@ -228,9 +228,14 @@ private struct MemoryPane: View {
     @State private var thumbnailBytes: Int?
 
     private static let step = 256
-    private static let automaticMB = LoupeController.automaticBudget >> 20
-    private static let maxMB = max(1024, Int(ProcessInfo.processInfo.physicalMemory >> 20))
+    private static let physicalMemoryBytes = ProcessInfo.processInfo.physicalMemory
+    private static let automaticMB = FrameCacheBudgetGuidance.automaticBudgetBytes(physicalMemoryBytes: physicalMemoryBytes) >> 20
+    private static let maxMB = max(1024, Int(physicalMemoryBytes >> 20))
     private static let maxRawCount = 1000
+
+    private var budgetGuidance: FrameCacheBudgetGuidance {
+        FrameCacheBudgetGuidance.classify(configuredMB: budgetMB, physicalMemoryBytes: Self.physicalMemoryBytes)
+    }
 
     private var isBudgetAutomatic: Binding<Bool> {
         Binding(get: { budgetMB == 0 }, set: { budgetMB = $0 ? 0 : manualMB })
@@ -295,7 +300,19 @@ private struct MemoryPane: View {
             } header: {
                 Text("Frame Cache")
             } footer: {
-                footerNote("Memory for decoded frames. Automatic is 2 GB, or a quarter of the RAM when that is less.")
+                VStack(alignment: .leading, spacing: 4) {
+                    footerNote("Oxys caches decoded Loupe frames up to this limit. Automatic uses 2 GB, or a quarter of RAM when less. Linear culling rarely benefits above 2–4 GB because prefetch holds only nearby frames.")
+                    switch budgetGuidance {
+                    case .automatic, .withinTypicalRange:
+                        EmptyView()
+                    case .aboveTypicalCullingBenefit:
+                        footerNote("Limits above 4 GB keep older Loupe frames in memory without speeding up linear culling.")
+                    case .exceedsHalfPhysicalMemory:
+                        Label("Limits above half of system memory can cause memory pressure or swap.", systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
 
             Section {

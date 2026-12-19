@@ -56,11 +56,13 @@ final class VideoThumbnailLoader {
     private var pending: [GridThumbnailLoader.Key] = []
     private var ticker: FlushTicker?
 
+    static let defaultBudget = 64 << 20
+
     init(
         store: DiskThumbnailCache = VideoThumbnailLoader.sharedDiskCache,
         concurrency: Int = VideoThumbnailLoader.defaultConcurrency,
         priority: TaskPriority = .userInitiated,
-        budget: Int = 64 << 20
+        budget: Int = VideoThumbnailLoader.defaultBudget
     ) {
         self.store = store
         self.concurrency = concurrency

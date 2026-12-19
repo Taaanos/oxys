@@ -10,6 +10,23 @@ import Synchronization
 public final class MemoryBudget: Sendable {
     public enum Holder: Sendable { case frames, raw, overlays }
 
+    public struct Snapshot: Sendable, Equatable {
+        public let total: Int
+        public let frames: Int
+        public let raw: Int
+        public let overlays: Int
+
+        public init(total: Int, frames: Int, raw: Int, overlays: Int) {
+            self.total = max(0, total)
+            self.frames = max(0, frames)
+            self.raw = max(0, raw)
+            self.overlays = max(0, overlays)
+        }
+
+        public var used: Int { frames + raw + overlays }
+        public var remaining: Int { max(0, total - used) }
+    }
+
     private struct State {
         var total: Int
         var frames = 0
@@ -30,6 +47,9 @@ public final class MemoryBudget: Sendable {
     public var total: Int { state.withLock { $0.total } }
     /// Bytes the holders report together (for tests and the bench).
     public var used: Int { state.withLock { $0.frames + $0.raw + $0.overlays } }
+    public var snapshot: Snapshot {
+        state.withLock { Snapshot(total: $0.total, frames: $0.frames, raw: $0.raw, overlays: $0.overlays) }
+    }
 
     public func setTotal(_ bytes: Int) {
         state.withLock { $0.total = bytes }

@@ -1,10 +1,12 @@
 import AppKit
 import Canvas
 import Commands
+import Diagnostics
 import Foundation
 import Imaging
 import Library
 import Observation
+import os
 import SwiftUI
 
 /// Bridges AppKit lifecycle, Finder document opens, macOS Services, and quit confirmation into `AppStore`.
@@ -169,6 +171,14 @@ final class AppStore {
                 session.grid.handleMemoryPressure(level)
                 session.filmStrip.handleMemoryPressure(level)
             }
+            let summary = memoryTelemetrySnapshot().logSummary
+            OxysLog.pipeline.info("memory pressure trimmed level=\(String(describing: level), privacy: .public) \(summary, privacy: .public)")
+        }
+
+        imageCache.onBudgetChanged = { [weak self] in
+            guard let self else { return }
+            let summary = memoryTelemetrySnapshot().logSummary
+            OxysLog.pipeline.info("memory budget updated \(summary, privacy: .public)")
         }
 
         registerFallbackCommands()
@@ -176,6 +186,25 @@ final class AppStore {
         startKeyMonitor()
         startLifecycleObservers()
         startSessionResume()
+    }
+
+    func memoryTelemetrySnapshot() -> MemoryTelemetrySnapshot {
+        MemoryTelemetrySnapshot(
+            budget: imageCache.memory.snapshot,
+            tabs: openSessions.map(\.thumbnailMemory)
+        )
+    }
+
+    func exactMemoryTelemetrySnapshot() async -> MemoryTelemetrySnapshot {
+        let budget = imageCache.memory.snapshot
+        let framesBytes = await imageCache.pipeline.cachedBytes
+        let rawBytes = imageCache.rawCache.totalCost
+        return MemoryTelemetrySnapshot(
+            budget: budget,
+            framesBytes: framesBytes,
+            rawBytes: rawBytes,
+            tabs: openSessions.map(\.thumbnailMemory)
+        )
     }
 
     func makeSession() -> SessionModel {

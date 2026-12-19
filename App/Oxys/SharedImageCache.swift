@@ -13,16 +13,22 @@ final class SharedImageCache {
     let thumbnails = FrameLoader.sharedThumbnails
 
     var onMemoryPressure: ((MemoryPressure) -> Void)?
+    var onBudgetChanged: (() -> Void)?
 
+    private var lastAppliedBudget: Int
+    private var lastAppliedRawCount: Int
     private var budgetObserver: Any?
     private var pressureSource: DispatchSourceMemoryPressure?
 
     init() {
         let budget = LoupeController.memoryBudget
+        let rawCount = LoupeController.rawCacheCount
+        self.lastAppliedBudget = budget
+        self.lastAppliedRawCount = rawCount
         let memory = MemoryBudget(total: budget)
         self.memory = memory
         self.rawCache = RawFrameCache<LoupeFrame>(
-            maxCount: LoupeController.rawCacheCount,
+            maxCount: rawCount,
             maxBytes: budget,
             budget: memory,
             transientFactor: 3
@@ -55,10 +61,15 @@ final class SharedImageCache {
 
     func applyBudget() {
         let budget = LoupeController.memoryBudget
+        let rawCount = LoupeController.rawCacheCount
+        guard budget != lastAppliedBudget || rawCount != lastAppliedRawCount else { return }
+        lastAppliedBudget = budget
+        lastAppliedRawCount = rawCount
         memory.setTotal(budget)
-        rawCache.setLimits(maxCount: LoupeController.rawCacheCount, maxBytes: budget)
+        rawCache.setLimits(maxCount: rawCount, maxBytes: budget)
         let pipeline = pipeline
         Task { await pipeline.setBudget(budget) }
+        onBudgetChanged?()
     }
 
     func clearAll() {

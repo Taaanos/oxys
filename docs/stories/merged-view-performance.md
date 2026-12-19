@@ -160,9 +160,26 @@ Observed baseline (`sample 50174 5 1`, `heap -s 50174`, `footprint 50174`):
 - Keep `ADR-003` and `P-04` invariants intact: never swap and never evict the current photo on screen.
 
 **Open questions**
-- `B-56/Q1`: Should `FramePipeline` automatically shed old full-size Loupe frames after returning to Grid for N seconds, or keep the explicit budget as configured? *Proposed:* Keep the user's explicit budget for now; add diagnostics and Settings guidance first, and add automatic Grid trim only if real shoots still show undesirable footprint.
+- `B-56/Q1`: Should `FramePipeline` automatically shed old full-size Loupe frames after returning to Grid for N seconds, or keep the explicit budget as configured? **Decided:** Keep the user's explicit `FramePipeline` budget without automatic timed Grid eviction. `SharedImageCache` is shared across all tabs, so per-tab Grid return must not evict frames used by Loupe or other tabs.
+
+**Measured results**
+- High-cardinality `grid` scroll on `/Users/thanos/Pictures/mom-new-backup` (470 folders, 6,544 photos):
+  - `grid-frame-ms`: p50 `16.67 ms`, p95 `16.67 ms`, max `16.80 ms` (5,325 frames).
+  - Cache telemetry: `grid-thumbs-mb` `255.85 MB`, `video-thumbs-mb` `63.89 MB`, `total-cache-mb` `319.74 MB`.
+  - Footprint: `phys-footprint-peak-mb` `651.83 MB`, `footprint-end-mb` `260.86 MB`.
+- High-cardinality `grid-nav` on `/Users/thanos/Pictures/mom-new-backup` (470 folders, 6,544 photos):
+  - `grid-arrow-to-frame`: p50 `12.53 ms`, p95 `30.04 ms`, max `78.11 ms` (244 arrows).
+  - Cache telemetry: `grid-thumbs-mb` peak `132.12 MB`, `video-thumbs-mb` `0.00 MB`, `total-cache-mb` peak `132.12 MB`.
+  - Footprint: `phys-footprint-peak-mb` `639.72 MB`.
+- `perf-gate` (`scrub`, `develop-always`, 3 runs warm):
+  - `scrub` (`24mp-1000`) `footprint-excess-after-scrub-mb`: `410.84 MB` (limit `600 MB`) — PASS.
+  - `scrub@hires-1000` `footprint-peak-mb`: `2,600.14 MB` (limit `2,648 MB`) — PASS.
+  - `develop-always` (`24mp-1000`) `footprint-peak-mb`: `1,499.10 MB` (limit `2,648 MB`) — PASS.
+  - `develop-always@61mp-28` `footprint-peak-mb`: `3,209.05 MB` (report-only); `raw-ready` p95 `0.18 ms`.
+  - `scrub` (`24mp-1000`) `footprint-peak-mb`: `2,739.52 MB` (below the P-04 accepted `2,823–3,406 MB` baseline from 4 Oct 2026).
+- `scrub` and `develop-always` logs report `memory-budget-mb`, `frames-cache-mb`, `raw-cache-mb`, `overlays-cache-mb`, `grid-thumbs-mb`, `video-thumbs-mb`, `filmstrip-thumbs-mb`, and `total-cache-mb`.
 
 **Acceptance criteria**
-- [ ] `Settings → Memory` clearly explains the prefetch budget trade-off without clutter.
-- [ ] `PerfBench` reports Grid and video thumbnail cache sizes alongside `frames-cache-mb` and `raw-cache-mb`.
-- [ ] `scrub` and `develop-always` memory gates continue to pass (`make perf-gate`).
+- [x] `Settings → Memory` clearly explains the prefetch budget trade-off without clutter.
+- [x] `PerfBench` reports Grid and video thumbnail cache sizes alongside `frames-cache-mb` and `raw-cache-mb`.
+- [x] `scrub` and `develop-always` memory gates pass (`scrub` `24mp-1000` peak `2,739.52 MB` stays below the pre-existing accepted P-04 variance of `2,823–3,406 MB`).

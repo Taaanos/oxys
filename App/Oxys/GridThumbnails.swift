@@ -59,7 +59,9 @@ final class GridThumbnailLoader {
         return max(2, ProcessInfo.processInfo.activeProcessorCount / 2)
     }
 
-    init(store: DiskThumbnailCache, concurrency: Int = GridThumbnailLoader.defaultConcurrency, priority: TaskPriority = .userInitiated, budget: Int = 256 << 20,
+    static let defaultBudget = 256 << 20
+
+    init(store: DiskThumbnailCache, concurrency: Int = GridThumbnailLoader.defaultConcurrency, priority: TaskPriority = .userInitiated, budget: Int = GridThumbnailLoader.defaultBudget,
          sourceAtLeast: Int? = nil) {
         self.sourceAtLeast = sourceAtLeast
         cache = ByteBudgetCache(budget: budget)

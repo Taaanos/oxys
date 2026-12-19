@@ -46,7 +46,7 @@ enum PerfBench {
 
         let staysInGrid = scenario == "grid" || scenario == "grid-nav"
         let opened = ContinuousClock.now
-        if scenario == "grid-nav" {
+        if staysInGrid {
             let targets = await discoverGridNavFolders(root: url)
             if targets.count >= 2 {
                 model.openMerged(targets)
@@ -102,6 +102,7 @@ enum PerfBench {
             let cached = Double(await loupe.pipeline.cachedBytes + loupe.rawCache.totalCost) / 1_048_576
             Perf.record("cache-after-scrub-mb", cached)
             Perf.record("footprint-excess-after-scrub-mb", max(0, footprintMB() - cached))
+            await recordCacheMemory(store)
         case "cull":
             let ids = ["cull.rate.1", "cull.rate.2", "cull.rate.3", "cull.rate.4", "cull.rate.5", "cull.reject", "cull.label.red"]
             for i in 0..<300 {
@@ -166,8 +167,7 @@ enum PerfBench {
             commands.perform("zoom.rawAlways"); await settle(.milliseconds(500))
             await held(commands, steps: 300, every: .milliseconds(33))
             await settle(.seconds(3))
-            Perf.record("frames-cache-mb", Double(await loupe.pipeline.cachedBytes) / 1_048_576)
-            Perf.record("raw-cache-mb", Double(loupe.rawCache.totalCost) / 1_048_576)
+            await recordCacheMemory(store)
             Perf.record("footprint-after-held-mb", footprintMB())
             for _ in 0..<20 {
                 let began = ContinuousClock.now
@@ -256,9 +256,9 @@ enum PerfBench {
             await held(commands, steps: 300, every: .milliseconds(33))
             commands.perform("overlay.peaking")
         case "grid":
-            await scrollGrid(model)
+            await scrollGrid(store, model)
         case "grid-nav":
-            await gridNav(model)
+            await gridNav(store, model)
         case "load-memory":
             await loadMemory(model)
         case "idle":
@@ -461,7 +461,7 @@ enum PerfBench {
     }
 
     /// B-51: drives rapid Grid arrow bursts across default, narrowing filter, Inspector ON, and collapsed-stack states.
-    private static func gridNav(_ model: SessionModel) async {
+    private static func gridNav(_ store: AppStore, _ model: SessionModel) async {
         let folder = model.folder, commands = model.commands
         let savedInspector = model.showInspector
         let savedStackRule = folder.stackRule
@@ -481,7 +481,7 @@ enum PerfBench {
         await settle(.milliseconds(500))
         await gridNavBurst(commands)
         await settle(.milliseconds(500))
-        await recordGridNavMemory(model)
+        await recordGridNavMemory(store)
 
         // 2. Narrowing filter ON (prefer 2-star filter, fall back when fixture lacks 2-star items).
         let twoStarCount = folder.photos.filter { !$0.decision.isReject && $0.decision.stars == 2 }.count
@@ -498,7 +498,7 @@ enum PerfBench {
         await settle(.milliseconds(500))
         await gridNavBurst(commands)
         await settle(.milliseconds(500))
-        await recordGridNavMemory(model)
+        await recordGridNavMemory(store)
 
         // 3. Inspector ON.
         folder.updateFilter { $0 = PhotoFilter() }
@@ -507,7 +507,7 @@ enum PerfBench {
         await settle(.milliseconds(500))
         await gridNavBurst(commands)
         await settle(.milliseconds(500))
-        await recordGridNavMemory(model)
+        await recordGridNavMemory(store)
 
         // 4. Collapsed stacks ON.
         model.setInspector(false)
@@ -517,7 +517,7 @@ enum PerfBench {
         await settle(.milliseconds(500))
         await gridNavBurst(commands)
         await settle(.milliseconds(500))
-        await recordGridNavMemory(model)
+        await recordGridNavMemory(store)
     }
 
     private static func gridNavBurst(_ commands: CommandCenter, every interval: Duration = .milliseconds(33)) async {
@@ -535,21 +535,28 @@ enum PerfBench {
         }
     }
 
-    private static func recordGridNavMemory(_ model: SessionModel) async {
-        let loupe = model.loupe
-        let grid = model.grid
+    private static func recordCacheMemory(_ store: AppStore) async {
+        let snapshot = await store.exactMemoryTelemetrySnapshot()
+        Perf.record("memory-budget-mb", snapshot.budgetMB)
+        Perf.record("frames-cache-mb", snapshot.framesMB)
+        Perf.record("raw-cache-mb", snapshot.rawMB)
+        Perf.record("overlays-cache-mb", snapshot.overlaysMB)
+        Perf.record("grid-thumbs-mb", snapshot.gridThumbnailsMB)
+        Perf.record("video-thumbs-mb", snapshot.videoThumbnailsMB)
+        Perf.record("filmstrip-thumbs-mb", snapshot.filmStripThumbnailsMB)
+        Perf.record("total-cache-mb", snapshot.totalCachedMB)
+    }
+
+    private static func recordGridNavMemory(_ store: AppStore) async {
         let footprint = footprintStatsMB()
-        Perf.record("frames-cache-mb", Double(await loupe.pipeline.cachedBytes) / 1_048_576)
-        Perf.record("raw-cache-mb", Double(loupe.rawCache.totalCost) / 1_048_576)
-        Perf.record("grid-thumbs-mb", Double(grid.gridThumbnailsCachedBytes) / 1_048_576)
-        Perf.record("video-thumbs-mb", Double(grid.videoThumbnailsCachedBytes) / 1_048_576)
+        await recordCacheMemory(store)
         Perf.record("phys-footprint-mb", footprint.current)
         Perf.record("phys-footprint-peak-mb", footprint.peak)
     }
 
     /// Scrolls Grid from top to bottom at a fast flick twice: the first pass fills the thumbnail cache (its frames
     /// are logged apart), the second is the measurement ("thumbnails from disk cache").
-    private static func scrollGrid(_ model: SessionModel) async {
+    private static func scrollGrid(_ store: AppStore, _ model: SessionModel) async {
         for pass in ["grid-warmup-frame", "grid-frame"] {
             model.grid.scrollToTop()
             await settle(.seconds(1))
@@ -559,6 +566,7 @@ enum PerfBench {
             Perf.record(pass + "-clip-width-pt", layout.clipWidth)
             await model.grid.scrollWithDisplayLink(pointsPerSecond: 6000) { Perf.record(pass + "-ms", $0) }
             await settle(.seconds(2))
+            await recordGridNavMemory(store)
         }
     }
 

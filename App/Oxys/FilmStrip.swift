@@ -114,6 +114,9 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     var onContextMenu: ((URL) -> NSMenu?)?
     var onBeginDrag: (([URL], NSEvent, NSView) -> Bool)?
 
+    var gridThumbnailsCachedBytes: Int { loader.cachedBytes }
+    var videoThumbnailsCachedBytes: Int { videoLoader.cachedBytes }
+
     func cachedThumbnail(for photo: Photo) -> CGImage? {
         let k = key(for: photo)
         return photo.isVideo ? videoLoader.image(for: k) : loader.image(for: k)

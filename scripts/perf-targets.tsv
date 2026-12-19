@@ -34,10 +34,13 @@ develop	raw-ready	p95	2000	RAW decode at 45 to 61 MP, p95 under 2 s: 61 MP (P-10
 idle	idle-cpu-percent-loupe	max	0.02	Idle, 0% CPU in Loupe (P-09: AppKit's own wake-ups leave about 0.014%)
 idle	idle-cpu-percent-grid	max	0.02	Idle, 0% CPU in Grid (P-09)
 load-memory	load-working-ratio	max	1.5	Working memory of one 24 MP frame load, as a multiple of the frame (P-02)
-# B-51: grid-nav runs on a folder or merged parent directory; full perf-bench log also prints
-# folder-labels, frames-cache-mb, raw-cache-mb, grid-thumbs-mb, video-thumbs-mb, and phys-footprint-mb.
+# B-51/B-56: grid-nav runs on a folder or merged parent directory; full perf-bench log also prints
+# folder-labels, memory-budget-mb, frames-cache-mb, raw-cache-mb, overlays-cache-mb, filmstrip-thumbs-mb,
+# total-cache-mb, and phys-footprint-mb.
 grid-nav	grid-arrow-to-frame	p95	-	Grid navigation, arrow key to frame (B-51, report-only)
 grid-nav	grid-folder-changed	p95	-	Grid navigation, folderChanged pass (B-51, report-only)
 grid-nav	grid-entries	p95	-	Grid navigation, gridEntries projection (B-51, report-only)
 grid-nav	filter-apply	p95	-	Grid navigation, filter apply pass (B-51, report-only)
+grid-nav	grid-thumbs-mb	peak	-	Grid navigation, decoded Grid thumbnail cache (B-56, report-only)
+grid-nav	video-thumbs-mb	peak	-	Grid navigation, decoded video thumbnail cache (B-56, report-only)
 grid-nav	phys-footprint-peak-mb	peak	-	Grid navigation, peak physical footprint (B-51, report-only)

@@ -71,6 +71,13 @@ final class SessionModel: Identifiable {
 
     /// True while this window's native macOS tab bar is visible (prevents Focus Mode from overlapping tabs).
     private(set) var isTabBarVisible = false
+    var thumbnailMemory: TabThumbnailMemory {
+        TabThumbnailMemory(
+            gridBytes: grid.gridThumbnailsCachedBytes,
+            videoBytes: grid.videoThumbnailsCachedBytes,
+            filmStripBytes: filmStrip.gridThumbnailsCachedBytes + filmStrip.videoThumbnailsCachedBytes
+        )
+    }
     private(set) var memoryLifecycle = SessionMemoryLifecycle()
     private(set) var modeTransition: ModeTransition
 
