@@ -183,3 +183,43 @@ Observed baseline (`sample 50174 5 1`, `heap -s 50174`, `footprint 50174`):
 - [x] `Settings → Memory` clearly explains the prefetch budget trade-off without clutter.
 - [x] `PerfBench` reports Grid and video thumbnail cache sizes alongside `frames-cache-mb` and `raw-cache-mb`.
 - [x] `scrub` and `develop-always` memory gates pass (`scrub` `24mp-1000` peak `2,739.52 MB` stays below the pre-existing accepted P-04 variance of `2,823–3,406 MB`).
+
+---
+
+### B-57 · Coalesce `grid-entries` and `live-photo-pairing` rebuilds on merged-view open
+
+**Depends on:** B-51, B-53, B-25, B-34
+
+> As a user opening hundreds of folders in a merged view, I want folder updates to coalesce during initial load, so that Oxys does not repeat full list merges, pairing, and Grid projections for every folder.
+
+**Root cause**
+- `open(_:)` and `reload()` emitted synchronous `.listChanged` and `.statusChanged` events for each folder inside the source loop.
+- Each `FolderSource` emitted `.listChanged` after `FolderScanner.scan` and again after `readCaptureTimes` (`470 × 2 ≈ 940` events).
+- `rebuildPhotos(removed:)` ran unconditionally for each event, re-merging and sorting all photos, running `LivePhotoPairing`, and forcing `gridEntries` even when `gridProjection` matched `visible`.
+- Each rebuild cancelled `livePhotoResolutionTask`, discarded all resolved results, and spawned a new task that called `Perf.begin(.livePhotoPairing)` before checking cancellation (`909–911` overlapping runs of `15–23 s`).
+
+**Decision**
+- Coalesce multi-folder `.listChanged` and `.statusChanged` updates during active loads with `ListRebuildCoalescer` (50 ms initial window, 100 ms progressive window). Keep single-folder opens, deletions (`!removed.isEmpty`), and explicit mutations synchronous.
+- Keep `isReadingCaptureTimes` and `isReadingSidecars` in sync while list rebuilds are coalesced.
+- Skip eager `gridEntries` evaluation in `rebuildPhotos(removed:)` when `selection.isEmpty && currentURL == nil` or when `gridProjection` matches `visible`.
+- Replace cancel-and-restart Live Photo resolution with `LivePhotoResolutionQueue` and one non-restarting `nonisolated` batch worker.
+
+**Measured results (`/Users/thanos/Pictures/mom-new-backup`, 470 folders, 6,544 photos)**
+- `grid-nav`:
+  - `live-photo-pairing`: `909` runs (p50 `17,014 ms`, p95 `23,337 ms`) → **`1` run (`2,218.77 ms`)**.
+  - `grid-entries`: `954` runs → **`47` runs** (`0` during all 244 arrow presses).
+  - `sidecar-read`: p50 `22,700 ms`, p95 `33,289 ms` → **p50 `802.46 ms`, p95 `999.61 ms`**.
+  - `main-thread-lateness-ms` max: `23,951.77 ms` → **`3,892.98 ms`**.
+  - `phys-footprint-peak-mb`: `639.72 MB` → **`386.80 MB`**.
+- `grid`:
+  - `live-photo-pairing`: `911` runs (p50 `15,312 ms`, p95 `23,797 ms`) → **`1` run (`2,006.18 ms`)**.
+  - `grid-entries`: `948` runs → **`13` runs**.
+  - `sidecar-read`: p50 `22,721 ms`, p95 `32,987 ms` → **p50 `651.32 ms`, p95 `743.46 ms`**.
+  - `main-thread-lateness-ms` max: `23,972 ms` → **`3,854.35 ms`**.
+  - `phys-footprint-peak-mb`: `651.83 MB` → **`332.14 MB`**.
+  - `grid-frame-ms`: p50 `16.67 ms`, p95 `16.67 ms`.
+
+**Acceptance criteria**
+- [x] Root cause of the ~950 `grid-entries` and ~910 `live-photo-pairing` runs is documented with measurements.
+- [x] Decision to coalesce multi-folder updates and use a non-restarting Live Photo worker is recorded here.
+- [x] `grid` and `grid-nav` on a 470-folder merged view show a large reduction in `grid-entries` and `live-photo-pairing` counts without breaking progressive open or `B-53` navigation invariants.

@@ -331,11 +331,13 @@ public final class FolderModel {
         for source in sources { source.retryAndFlush() }
     }
 
-    private struct ContentIDCacheKey: Hashable {
+    private struct ContentIDCacheKey: Hashable, Sendable {
         let url: URL
         let fileSize: Int
         let modificationDate: Date
     }
+
+    private typealias LivePhotoQueueItem = LivePhotoResolutionQueue<ContentIDCacheKey, PhotoFormat>.Item
 
     @ObservationIgnored public var onEmptyWithSubfolders: (([URL]) -> Void)?
     @ObservationIgnored private var injectedWriter: SidecarWriteQueue?
@@ -346,8 +348,12 @@ public final class FolderModel {
     @ObservationIgnored private var contentIdentifierCache: [ContentIDCacheKey: ContentIdentifier?] = [:]
     @ObservationIgnored private var stillURLByVideoURL: [URL: URL] = [:]
     @ObservationIgnored private var splitStillURLByVideoURL: [URL: URL] = [:]
+    @ObservationIgnored private var listCoalescer = ListRebuildCoalescer()
+    @ObservationIgnored private var listCoalesceTask: Task<Void, Never>?
+    @ObservationIgnored private var livePhotoQueue = LivePhotoResolutionQueue<ContentIDCacheKey, PhotoFormat>()
     @ObservationIgnored private var livePhotoResolutionTask: Task<Void, Never>?
-    @ObservationIgnored private var livePhotoGeneration = 0
+    @ObservationIgnored internal private(set) var rebuildPhotosCount = 0
+    @ObservationIgnored internal private(set) var livePhotoWorkerStartCount = 0
 
     public init(registry: FolderSourceRegistry = FolderSourceRegistry(), writer: SidecarWriteQueue? = nil) {
         self.registry = registry
@@ -405,13 +411,15 @@ public final class FolderModel {
             }
         }
 
+        applyListCoalescerEvent(.reset)
         photos = []
         listEpoch &+= 1
         positionCache.removeAll(keepingCapacity: true)
         positionCacheEpoch = -1
-        livePhotoResolutionTask?.cancel()
+        if livePhotoQueue.reset() {
+            livePhotoResolutionTask?.cancel()
+        }
         livePhotoResolutionTask = nil
-        livePhotoGeneration &+= 1
         livePhotoPairs = [:]
         stillURLByVideoURL = [:]
         splitLivePhotoStills = []
@@ -472,13 +480,11 @@ public final class FolderModel {
         }
         sourcesByFolder = map
 
+        applyListCoalescerEvent(.beginBatch)
         for source in nextSources {
             source.openIfNeeded()
         }
-
-        rebuildPhotos(removed: [])
-        syncStatus()
-        applyPendingRestoreAndFocusIfNeeded()
+        applyListCoalescerEvent(.endBatch(currentLoadContext))
     }
 
     /// Drops one folder from a merged view without reloading surviving folders.
@@ -522,8 +528,7 @@ public final class FolderModel {
             filter = nextFilter
         }
 
-        rebuildPhotos(removed: removedURLs)
-        syncStatus()
+        applyListCoalescerEvent(.forceFlush(removed: removedURLs))
         return true
     }
 
@@ -541,9 +546,11 @@ public final class FolderModel {
         earlyRestoreApplied = false
         pendingFocusNames = []
         focusApplied = false
-        livePhotoResolutionTask?.cancel()
+        applyListCoalescerEvent(.reset)
+        if livePhotoQueue.reset() {
+            livePhotoResolutionTask?.cancel()
+        }
         livePhotoResolutionTask = nil
-        livePhotoGeneration &+= 1
         livePhotoPairs = [:]
         stillURLByVideoURL = [:]
         splitLivePhotoStills = []
@@ -551,19 +558,81 @@ public final class FolderModel {
         splitStillURLByVideoURL = [:]
         isResolvingLivePhotos = false
         contentIdentifierCache.removeAll(keepingCapacity: true)
+        applyListCoalescerEvent(.beginBatch)
         for source in sources {
             source.reload()
         }
+        applyListCoalescerEvent(.endBatch(currentLoadContext))
     }
 
     // MARK: source synchronization
 
-    private func handleSourceChange(_ change: FolderSource.Change, from source: FolderSource) {
-        switch change {
-        case .listChanged(let removed):
+    private var currentLoadContext: ListRebuildCoalescer.LoadContext {
+        var allScanned = true
+        var anyReadingCaptureTimes = false
+        for source in sources {
+            switch source.state {
+            case .idle, .opening:
+                allScanned = false
+            case .photos, .empty, .failed:
+                break
+            }
+            if source.isReadingCaptureTimes {
+                anyReadingCaptureTimes = true
+            }
+        }
+        let allSettled = allScanned && !anyReadingCaptureTimes
+        return ListRebuildCoalescer.LoadContext(
+            sourceCount: sources.count,
+            isMultiFolderLoading: sources.count > 1 && !allSettled,
+            hasVisiblePhotos: !photos.isEmpty,
+            allListWorkSettled: allSettled
+        )
+    }
+
+    private func syncLoadingFlags() {
+        isReadingCaptureTimes = sources.contains(where: \.isReadingCaptureTimes)
+        isReadingSidecars = sources.contains(where: \.isReadingSidecars)
+    }
+
+    private func applyListCoalescerEvent(_ event: ListRebuildCoalescer.Event) {
+        guard let effect = listCoalescer.handle(event) else {
+            if !listCoalescer.isBatching {
+                syncLoadingFlags()
+            }
+            return
+        }
+        switch effect {
+        case .cancelTimer:
+            listCoalesceTask?.cancel()
+            listCoalesceTask = nil
+        case .scheduleTimer(let generation, let delay):
+            syncLoadingFlags()
+            listCoalesceTask?.cancel()
+            listCoalesceTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: delay)
+                guard let self, !Task.isCancelled else { return }
+                self.listCoalesceTask = nil
+                self.applyListCoalescerEvent(.timerFired(generation: generation))
+            }
+        case .syncStatusOnly:
+            syncStatus()
+            applyPendingRestoreAndFocusIfNeeded()
+        case .rebuildNow(let removed, let cancelTimer):
+            if cancelTimer {
+                listCoalesceTask?.cancel()
+                listCoalesceTask = nil
+            }
             rebuildPhotos(removed: removed)
             syncStatus()
             applyPendingRestoreAndFocusIfNeeded()
+        }
+    }
+
+    private func handleSourceChange(_ change: FolderSource.Change, from source: FolderSource) {
+        switch change {
+        case .listChanged(let removed):
+            applyListCoalescerEvent(.listChanged(removed: removed, context: currentLoadContext))
         case .photosUpdated(let updated):
             for photo in updated {
                 if let index = position(of: photo.url) {
@@ -595,14 +664,24 @@ public final class FolderModel {
                     )
                 }
             }
-            syncStatus()
+            if !listCoalescer.isBatching {
+                syncStatus()
+            }
         case .statusChanged:
-            syncStatus()
-            applyPendingRestoreAndFocusIfNeeded()
+            applyListCoalescerEvent(.statusChanged(context: currentLoadContext))
         }
     }
 
+    private var gridProjectionMatchesVisible: Bool {
+        let mayCollapseBursts = canCollapseBursts
+            && (burstExpansion.defaultMode == .collapsed || !burstExpansion.overrides.isEmpty)
+        let mayExpandLivePhotos = !livePhotoPairs.isEmpty
+            && (livePhotoExpansion.defaultMode == .expanded || !livePhotoExpansion.overrides.isEmpty)
+        return !mayCollapseBursts && !mayExpandLivePhotos
+    }
+
     private func rebuildPhotos(removed: Set<URL>) {
+        rebuildPhotosCount &+= 1
         let rawMerged = sources.flatMap(\.photos).sorted(by: Photo.isOrderedBefore)
         let candidates = LivePhotoPairing.candidateFiles(in: rawMerged)
         var identifiers: [URL: ContentIdentifier] = [:]
@@ -670,82 +749,129 @@ public final class FolderModel {
             selection.removeAll()
             loupeSelection.removeAll()
             currentURL = nil
-            livePhotoResolutionTask?.cancel()
+            if livePhotoQueue.reset() {
+                livePhotoResolutionTask?.cancel()
+            }
             livePhotoResolutionTask = nil
             isResolvingLivePhotos = false
             return
         }
 
         let shown = visible
-        let selectablePhotos = gridEntries.map(\.photo)
-        selection.retain(selectablePhotos)
-        loupeSelection.retain(shown)
-        if !removed.isEmpty {
-            if let currentURL, removed.contains(currentURL) || !selectablePhotos.contains(where: { $0.url == currentURL }) {
-                self.currentURL = shown.isEmpty ? nil : shown[min(oldIndex, shown.count - 1)].url
-            }
-        } else if let currentURL {
-            if !selectablePhotos.contains(where: { $0.url == currentURL }) {
-                self.currentURL = shown.first?.url ?? merged.first?.url
-            }
-        } else {
+        if !loupeSelection.isEmpty {
+            loupeSelection.retain(shown)
+        }
+        if selection.isEmpty && currentURL == nil {
             currentURL = shown.first?.url ?? merged.first?.url
+        } else {
+            let currentSelectable: Bool
+            if gridProjectionMatchesVisible {
+                if !selection.isEmpty {
+                    selection.retain(shown)
+                }
+                currentSelectable = currentURL.map { visibleIndex(of: $0) != nil } ?? false
+            } else {
+                let projection = gridProjection
+                if !selection.isEmpty {
+                    selection.retain(projection.entries.map(\.photo))
+                }
+                currentSelectable = currentURL.flatMap { url in
+                    projection.index(for: url).map { projection.entries[$0].photo.url == url }
+                } ?? false
+            }
+            if !removed.isEmpty {
+                if let currentURL, removed.contains(currentURL) || !currentSelectable {
+                    self.currentURL = shown.isEmpty ? nil : shown[min(oldIndex, shown.count - 1)].url
+                }
+            } else if currentURL != nil {
+                if !currentSelectable {
+                    self.currentURL = shown.first?.url ?? merged.first?.url
+                }
+            } else {
+                currentURL = shown.first?.url ?? merged.first?.url
+            }
         }
 
-        if uncached.isEmpty {
-            livePhotoResolutionTask?.cancel()
-            livePhotoResolutionTask = nil
-            isResolvingLivePhotos = false
-        } else {
-            startLivePhotoResolution(for: uncached)
+        let items = uncached.map { LivePhotoQueueItem(key: $0.key, payload: $0.format) }
+        switch livePhotoQueue.sync(uncached: items) {
+        case .none:
+            isResolvingLivePhotos = livePhotoQueue.isResolving
+        case .startWorker(let generation):
+            livePhotoWorkerStartCount &+= 1
+            startLivePhotoWorker(generation: generation)
         }
     }
 
-    private func startLivePhotoResolution(for targets: [(key: ContentIDCacheKey, format: PhotoFormat)]) {
-        livePhotoResolutionTask?.cancel()
-        livePhotoGeneration &+= 1
-        let mine = livePhotoGeneration
+    nonisolated private static func resolveContentIdentifiers(
+        for batch: [LivePhotoQueueItem]
+    ) async -> [(ContentIDCacheKey, ContentIdentifier?)] {
+        await withTaskGroup(of: (ContentIDCacheKey, ContentIdentifier?)?.self) { group in
+            var results: [(ContentIDCacheKey, ContentIdentifier?)] = []
+            results.reserveCapacity(batch.count)
+            var next = 0
+            let width = min(8, batch.count)
+
+            func addNext() {
+                guard !Task.isCancelled, next < batch.count else { return }
+                let item = batch[next]
+                next += 1
+                group.addTask {
+                    guard !Task.isCancelled else { return nil }
+                    let id = await GatedRead.contentIdentifier(of: item.key.url, format: item.payload)
+                    guard !Task.isCancelled else { return nil }
+                    return (item.key, id)
+                }
+            }
+
+            for _ in 0..<width { addNext() }
+            while let entry = await group.next() {
+                if Task.isCancelled {
+                    group.cancelAll()
+                    return results
+                }
+                if let entry {
+                    results.append(entry)
+                }
+                addNext()
+            }
+            return results
+        }
+    }
+
+    private func startLivePhotoWorker(generation mine: UInt64) {
         isResolvingLivePhotos = true
-
         livePhotoResolutionTask = Task(priority: .userInitiated) { [weak self] in
+            guard !Task.isCancelled else { return }
             let token = Perf.begin(.livePhotoPairing)
-            let resolved = await withTaskGroup(of: (ContentIDCacheKey, ContentIdentifier?).self) { group in
-                var results: [(ContentIDCacheKey, ContentIdentifier?)] = []
-                results.reserveCapacity(targets.count)
-                var next = 0
-                let width = min(8, targets.count)
+            defer { Perf.end(token) }
+            var resolvedAny = false
 
-                func addNext() {
-                    guard next < targets.count else { return }
-                    let target = targets[next]
-                    next += 1
-                    group.addTask {
-                        let id = await GatedRead.contentIdentifier(of: target.key.url, format: target.format)
-                        return (target.key, id)
-                    }
+            while !Task.isCancelled {
+                guard let self, let batch = self.livePhotoQueue.takeNextBatch(generation: mine) else {
+                    break
                 }
-
-                for _ in 0..<width { addNext() }
-                while let item = await group.next() {
-                    if Task.isCancelled {
-                        group.cancelAll()
-                        return results
-                    }
-                    results.append(item)
-                    addNext()
+                let resolved = await Self.resolveContentIdentifiers(for: batch)
+                guard !Task.isCancelled,
+                      self.livePhotoQueue.finishBatch(batch.map(\.key), generation: mine) else {
+                    return
                 }
-                return results
+                for (key, id) in resolved {
+                    self.contentIdentifierCache[key] = id
+                }
+                if !resolved.isEmpty {
+                    resolvedAny = true
+                }
             }
-            Perf.end(token)
 
-            guard let self, mine == livePhotoGeneration, !Task.isCancelled else { return }
-            for (key, id) in resolved {
-                contentIdentifierCache[key] = id
+            guard let self, !Task.isCancelled, self.livePhotoQueue.currentGeneration == mine else { return }
+            self.livePhotoResolutionTask = nil
+            if resolvedAny {
+                self.applyListCoalescerEvent(.forceFlush(removed: []))
+            } else {
+                self.isResolvingLivePhotos = self.livePhotoQueue.isResolving
+                self.syncStatus()
+                self.applyPendingRestoreAndFocusIfNeeded()
             }
-            isResolvingLivePhotos = false
-            rebuildPhotos(removed: [])
-            syncStatus()
-            applyPendingRestoreAndFocusIfNeeded()
         }
     }
 
@@ -866,7 +992,7 @@ public final class FolderModel {
             case .photos, .empty, .failed: true
             }
         }
-        if allScanned, !isReadingCaptureTimes, !isReadingSidecars, !isResolvingLivePhotos {
+        if allScanned, !listCoalescer.hasPendingRebuild, !isReadingCaptureTimes, !isReadingSidecars, !isResolvingLivePhotos {
             if let session = pendingSession {
                 restoreLate(session)
             } else {
@@ -1180,7 +1306,7 @@ public final class FolderModel {
             splitCount += 1
         }
         guard splitCount > 0 else { return 0 }
-        rebuildPhotos(removed: [])
+        applyListCoalescerEvent(.forceFlush(removed: []))
         return splitCount
     }
 
@@ -1194,7 +1320,7 @@ public final class FolderModel {
             }
         }
         guard rejoinedCount > 0 else { return 0 }
-        rebuildPhotos(removed: [])
+        applyListCoalescerEvent(.forceFlush(removed: []))
         return rejoinedCount
     }
 

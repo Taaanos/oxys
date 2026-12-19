@@ -178,6 +178,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-54 | Scalable folder filter control in `FilterBar` | B-51, M-20, B-25, B-27 | done |
 | B-55 | Grid thumbnail tiering and `ByteBudgetCache` eviction | B-51, M-12, P-04, P-08 | done |
 | B-56 | Memory budget telemetry, Grid return policy, and Settings guidance | B-51, P-04, M-22, B-25 | done |
+| B-57 | Coalesce `grid-entries` and `live-photo-pairing` rebuilds on merged-view open | B-51, B-53, B-25, B-34 | done |
 
 
 
