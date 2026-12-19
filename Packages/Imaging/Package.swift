@@ -12,7 +12,11 @@ let package = Package(
         .package(path: "../Diagnostics"),
     ],
     targets: [
-        .target(name: "Imaging", dependencies: ["Containers", "Diagnostics"]),
+        .target(
+            name: "Imaging",
+            dependencies: ["Containers", "Diagnostics"],
+            cSettings: [.define("ACCELERATE_NEW_LAPACK")]
+        ),
         // M-02 tool: renders every file's Loupe and Grid preview upright to PNGs and prints what it found.
         .executableTarget(name: "PreviewCheck", dependencies: ["Imaging"]),
         // F-06 spike tool: CIRAWFilter neutrality flags, sharpness, geometry and decode time per corpus file.

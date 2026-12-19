@@ -9,6 +9,7 @@ public enum OxysLogCategory: String, CaseIterable, Sendable {
     case sidecar = "sidecar"
     case commands = "commands"
     case export = "export"
+    case similarity = "similarity"
 }
 
 /// Centralized Apple Unified Logging (`os.Logger`) definitions without disk log files (B-48).
@@ -22,6 +23,7 @@ public enum OxysLog: Sendable {
     public static let sidecar = Logger(subsystem: subsystem, category: OxysLogCategory.sidecar.rawValue)
     public static let commands = Logger(subsystem: subsystem, category: OxysLogCategory.commands.rawValue)
     public static let export = Logger(subsystem: subsystem, category: OxysLogCategory.export.rawValue)
+    public static let similarity = Logger(subsystem: subsystem, category: OxysLogCategory.similarity.rawValue)
 
     public static func logger(for category: OxysLogCategory) -> Logger {
         switch category {
@@ -32,6 +34,7 @@ public enum OxysLog: Sendable {
         case .sidecar: sidecar
         case .commands: commands
         case .export: export
+        case .similarity: similarity
         }
     }
 }

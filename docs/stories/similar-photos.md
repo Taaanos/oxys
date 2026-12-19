@@ -41,11 +41,11 @@ Keep originals untouched, keep photo folders clean, and keep rating edits stable
 - Add a seeded property test verifying cosine symmetry, tile-size invariance, and time-window filtering. Print the failing seed.
 
 **Acceptance criteria**
-- [ ] Cache reads separate hits from misses in one bulk index scan.
-- [ ] Changing `visionRevision`, file size, or modification date invalidates cached entries.
-- [ ] Tiled `cblas_sgemm` produces the same sparse edges as naive pairwise cosine similarity.
-- [ ] Dense vector storage drops immediately after sparse edge extraction.
-- [ ] `make verify` passes with zero warnings.
+- [x] Cache reads separate hits from misses in one bulk index scan.
+- [x] Changing `visionRevision`, file size, or modification date invalidates cached entries.
+- [x] Tiled `cblas_sgemm` produces the same sparse edges as naive pairwise cosine similarity.
+- [x] Dense vector storage drops immediately after sparse edge extraction.
+- [x] `make verify` passes with zero warnings.
 
 ---
 

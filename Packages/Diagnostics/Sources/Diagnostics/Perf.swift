@@ -71,6 +71,14 @@ public enum PerfInterval: String, CaseIterable, Sendable {
     case gridArrowToFrame = "grid-arrow-to-frame"
     /// Applying filter and sort criteria in `PhotoFilter.apply` (B-51).
     case filterApply = "filter-apply"
+    /// Reading cached feature-print vectors from the binary packfile (B-59).
+    case similarityCacheRead = "similarity-cache-read"
+    /// Extracting Vision feature-print vectors from image thumbnails (B-59).
+    case similarityExtract = "similarity-extract"
+    /// Computing tiled cosine similarity candidate edges via Accelerate (B-59).
+    case similarityMatrix = "similarity-matrix"
+    /// Clustering sparse similarity edges into non-chaining groups (B-59).
+    case similarityCluster = "similarity-cluster"
 
     /// Signpost names must be static strings, so the raw value is repeated here.
     var signpostName: StaticString {
@@ -108,6 +116,10 @@ public enum PerfInterval: String, CaseIterable, Sendable {
         case .gridFolderChanged: "grid-folder-changed"
         case .gridArrowToFrame: "grid-arrow-to-frame"
         case .filterApply: "filter-apply"
+        case .similarityCacheRead: "similarity-cache-read"
+        case .similarityExtract: "similarity-extract"
+        case .similarityMatrix: "similarity-matrix"
+        case .similarityCluster: "similarity-cluster"
         }
     }
 }

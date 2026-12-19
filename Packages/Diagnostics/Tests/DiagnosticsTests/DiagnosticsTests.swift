@@ -65,6 +65,19 @@ import Testing
         }
         #expect(Perf.measure(.gridEntries) { 42 } == 42)
     }
+
+    @Test func similarityIntervalsRoundTrip() {
+        let expected = [
+            "similarity-cache-read",
+            "similarity-extract",
+            "similarity-matrix",
+            "similarity-cluster",
+        ]
+        for raw in expected {
+            #expect(PerfInterval(rawValue: raw)?.rawValue == raw)
+        }
+        #expect(Perf.measure(.similarityMatrix) { 99 } == 99)
+    }
 }
 
 @Suite struct OxysLogTests {
@@ -75,7 +88,7 @@ import Testing
 
     @Test func categoriesAreLowercaseAndComplete() {
         let names = OxysLogCategory.allCases.map(\.rawValue)
-        #expect(Set(names) == ["canvas", "loupe", "navigation", "pipeline", "sidecar", "commands", "export"])
+        #expect(Set(names) == ["canvas", "loupe", "navigation", "pipeline", "sidecar", "commands", "export", "similarity"])
         #expect(names.allSatisfy { !$0.isEmpty && $0 == $0.lowercased() && !$0.contains(" ") })
     }
 
