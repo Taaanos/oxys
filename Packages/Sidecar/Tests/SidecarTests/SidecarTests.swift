@@ -126,21 +126,22 @@ private let ratedXMP = """
     #expect(SidecarReader.read(photo: dir.appendingPathComponent("Z.ARW"), embeddedFallback: false, index: index, naming: .stem) == .none)
 }
 
-@Test func fiveThousandSidecarsReadQuickly() throws {
-    var files: [String: String] = [:]
-    for i in 0..<5000 { files["IMG_\(i).xmp"] = String(format: ratedXMP, i % 6) }
-    let dir = try makeFolder(files)
-    defer { try? FileManager.default.removeItem(at: dir) }
-    let start = ContinuousClock.now
-    let index = SidecarIndex(folder: dir)
-    var total = 0
-    for i in 0..<5000 {
-        if case .sidecar(_, let p) = SidecarReader.read(photo: dir.appendingPathComponent("IMG_\(i).ARW"), embeddedFallback: false, index: index, naming: .stem) {
-            total += p.rating ?? 0
+@Suite struct SidecarStressTests {
+    @Test func fiveThousandSidecarsReadQuickly() throws {
+        var files: [String: String] = [:]
+        for i in 0..<5000 { files["IMG_\(i).xmp"] = String(format: ratedXMP, i % 6) }
+        let dir = try makeFolder(files)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let start = ContinuousClock.now
+        let index = SidecarIndex(folder: dir)
+        var total = 0
+        for i in 0..<5000 {
+            if case .sidecar(_, let p) = SidecarReader.read(photo: dir.appendingPathComponent("IMG_\(i).ARW"), embeddedFallback: false, index: index, naming: .stem) {
+                total += p.rating ?? 0
+            }
         }
+        let elapsed = ContinuousClock.now - start
+        #expect(total == 5000 / 6 * 15 + (0..<(5000 % 6)).reduce(0, +))
+        #expect(elapsed < .seconds(5))
     }
-    let elapsed = ContinuousClock.now - start
-    print("5000 sidecars serially: \(elapsed)")
-    #expect(total == 5000 / 6 * 15 + (0..<(5000 % 6)).reduce(0, +))
-    #expect(elapsed < .seconds(5))
 }

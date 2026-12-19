@@ -11,19 +11,27 @@ private func fixture(_ path: String) throws -> Data { try Data(contentsOf: fixtu
 
 private func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
 
+private let stripPatterns: [NSRegularExpression] = {
+    var patterns: [String] = []
+    for name in ["Rating", "Label", "MetadataDate"] {
+        patterns.append(#"\s*[A-Za-z0-9]+:\#(name)\s*=\s*("[^"]*"|'[^']*')"#)
+        patterns.append(#"\s*<[A-Za-z0-9]+:\#(name)\s*/>"#)
+        patterns.append(#"\s*<([A-Za-z0-9]+):\#(name)>[^<]*</\1:\#(name)>"#)
+    }
+    // A declaration of the XMP namespace is the one other thing a patch may add.
+    patterns.append(#"\s*xmlns:xmp\d*="http://ns.adobe.com/xap/1.0/""#)
+    patterns.append(#"\s+"#)
+    return patterns.compactMap { try? NSRegularExpression(pattern: $0) }
+}()
+
 /// The text with our three properties (attributes and elements) cut out and whitespace dropped, so two packets
 /// that differ only inside those properties compare equal.
 private func stripped(_ s: String) -> String {
-    var s = s
-    for name in ["Rating", "Label", "MetadataDate"] {
-        for pattern in [#"\s*[A-Za-z0-9]+:\#(name)\s*=\s*("[^"]*"|'[^']*')"#, #"\s*<[A-Za-z0-9]+:\#(name)\s*/>"#,
-                        #"\s*<([A-Za-z0-9]+):\#(name)>[^<]*</\1:\#(name)>"#] {
-            s = s.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
-        }
+    let mutable = NSMutableString(string: s)
+    for regex in stripPatterns {
+        regex.replaceMatches(in: mutable, range: NSRange(location: 0, length: mutable.length), withTemplate: "")
     }
-    // A declaration of the XMP namespace is the one other thing a patch may add.
-    s = s.replacingOccurrences(of: #"\s*xmlns:xmp\d*="http://ns.adobe.com/xap/1.0/""#, with: "", options: .regularExpression)
-    return s.replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+    return mutable as String
 }
 
 private let allFixtures = [
@@ -258,6 +266,14 @@ private let allFixtures = [
         queue.submit(SidecarEdit(rating: 3, label: .keep), to: SidecarTarget(primary: dir.appendingPathComponent("good.xmp")))
         queue.flush()
         #expect(try XMPReader.parse(Data(contentsOf: dir.appendingPathComponent("good.xmp"))).rating == 3)
+    }
+}
+
+@Suite struct SidecarProcessStressTests {
+    private func folder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("oxys-w-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
     }
 
     @Test func killingTheWriterMidWriteLeavesAWholeSidecar() throws {

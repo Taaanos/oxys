@@ -103,23 +103,25 @@ private func loaded(_ n: Int, cost: Int = 10) -> LoadedFrame<Int> { LoadedFrame(
 private let corpus = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TestData")
 
-@Test(.enabled(if: FileManager.default.fileExists(atPath: corpus.appendingPathComponent("DSC01014.ARW").path)))
-func neutralFilterSwitchesDetailOffAndKeepsTheFullSensorSize() throws {
-    let filter = try RawDeveloper.neutralFilter(for: corpus.appendingPathComponent("DSC01014.ARW"), minLongEdge: 1024)
-    #expect(filter.nativeSize.width >= 1024)
-    if filter.isSharpnessSupported { #expect(filter.sharpnessAmount == 0) }
-    if filter.isLuminanceNoiseReductionSupported { #expect(filter.luminanceNoiseReductionAmount == 0) }
-    if filter.isColorNoiseReductionSupported { #expect(filter.colorNoiseReductionAmount == 0) }
-    if filter.isLensCorrectionSupported { #expect(!filter.isLensCorrectionEnabled) }
-    let extent = try #require(filter.outputImage).extent
-    #expect(extent.size == CGSize(width: 5472, height: 3648))   // Sony ARW, 20 MP, no crop
-}
+@Suite struct RawDeveloperCorpusTests {
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: corpus.appendingPathComponent("DSC01014.ARW").path)))
+    func neutralFilterSwitchesDetailOffAndKeepsTheFullSensorSize() throws {
+        let filter = try RawDeveloper.neutralFilter(for: corpus.appendingPathComponent("DSC01014.ARW"), minLongEdge: 1024)
+        #expect(filter.nativeSize.width >= 1024)
+        if filter.isSharpnessSupported { #expect(filter.sharpnessAmount == 0) }
+        if filter.isLuminanceNoiseReductionSupported { #expect(filter.luminanceNoiseReductionAmount == 0) }
+        if filter.isColorNoiseReductionSupported { #expect(filter.colorNoiseReductionAmount == 0) }
+        if filter.isLensCorrectionSupported { #expect(!filter.isLensCorrectionEnabled) }
+        let extent = try #require(filter.outputImage).extent
+        #expect(extent.size == CGSize(width: 5472, height: 3648))   // Sony ARW, 20 MP, no crop
+    }
 
-@Test(.enabled(if: FileManager.default.fileExists(atPath: corpus.appendingPathComponent("Adobe DNG Converter - Canon EOS 5D Mark III - 16bit 16bit uncompressed (3_2).tiff").path)))
-func aDNGNamedTiffIsDevelopedThroughAContainerHint() throws {
-    let url = corpus.appendingPathComponent("Adobe DNG Converter - Canon EOS 5D Mark III - 16bit 16bit uncompressed (3_2).tiff")
-    let filter = try RawDeveloper.neutralFilter(for: url, minLongEdge: 1024)
-    #expect(try #require(filter.outputImage).extent.width > 4000)
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: corpus.appendingPathComponent("Adobe DNG Converter - Canon EOS 5D Mark III - 16bit 16bit uncompressed (3_2).tiff").path)))
+    func aDNGNamedTiffIsDevelopedThroughAContainerHint() throws {
+        let url = corpus.appendingPathComponent("Adobe DNG Converter - Canon EOS 5D Mark III - 16bit 16bit uncompressed (3_2).tiff")
+        let filter = try RawDeveloper.neutralFilter(for: url, minLongEdge: 1024)
+        #expect(try #require(filter.outputImage).extent.width > 4000)
+    }
 }
 
 @Test func aFileThatIsNotARawIsUnsupported() throws {

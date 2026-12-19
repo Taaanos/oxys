@@ -8,18 +8,23 @@ BUILD_NUMBER := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 BUILD_SETTINGS ?=
 INSTALL_DIR ?= /Applications
 PACKAGES  := $(sort $(dir $(wildcard Packages/*/Package.swift)))
+XCODE_QUIET := $(if $(VERBOSE),,-quiet)
 
-.PHONY: help build build-debug build-bench install test check-boundaries check-arch launch-time corpus manifest bench-folders perf-bench perf-gate perf-selftest perf-report sidecar-stress extract-bench sidecar-gate contrast contrast-quick contrast-selftest ui-walk ui-walk-compare keys-selftest clean
+.PHONY: help verify build build-debug build-bench install test test-fast test-pkg test-corpus check-boundaries check-arch launch-time corpus manifest bench-folders perf-bench perf-gate perf-selftest perf-report sidecar-stress extract-bench sidecar-gate contrast contrast-quick contrast-selftest ui-walk ui-walk-compare keys-selftest clean
 
 help:
 	@echo "Oxys Makefile targets:"
 	@echo ""
 	@echo "Build & Test:"
-	@echo "  build              Build Release Oxys.app (arm64)"
-	@echo "  build-debug        Fast Debug build"
-	@echo "  build-bench        Build Bench configuration (OXYS_DEV_HOOKS enabled)"
+	@echo "  build              Build Release Oxys.app (arm64, quiet; VERBOSE=1 for full logs)"
+	@echo "  build-debug        Fast Debug build (quiet; VERBOSE=1 for full logs)"
+	@echo "  build-bench        Build Bench configuration (OXYS_DEV_HOOKS enabled, quiet)"
 	@echo "  install            Build Release and copy Oxys.app to INSTALL_DIR (default: /Applications)"
-	@echo "  test               Run swift test across all Packages/"
+	@echo "  verify             Tier 1 commit gate (check-boundaries, test-fast, build-debug)"
+	@echo "  test               Run all swift tests across Packages/ (parallel, quiet)"
+	@echo "  test-fast          Run fast unit tests, skipping CorpusTests/StressTests"
+	@echo "  test-pkg           Run fast tests for one package (PKG=..., optional FILTER=...)"
+	@echo "  test-corpus        Run CorpusTests and StressTests sequentially"
 	@echo "  check-boundaries   Verify architecture boundaries and Swift safety rules"
 	@echo "  check-arch         Verify architectures in Release binary"
 	@echo "  clean              Remove build/ and Packages/*/.build"
@@ -45,35 +50,47 @@ help:
 	@echo "  ui-walk-compare    Run Compare mode UI walkthrough"
 	@echo "  keys-selftest      Run in-app keymap self-tests"
 
+verify: check-boundaries test-fast build-debug
+
 build:
-	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
+	xcodebuild $(XCODE_QUIET) -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) \
 		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) SWIFT_TREAT_WARNINGS_AS_ERRORS=YES $(BUILD_SETTINGS) build
+	@echo "build (Release): OK"
 
 # Fast loop for edit and check: Debug has no optimizer and compiles per file, so one edit builds in about 3 s (Release: 12 s).
 # It gives the same warnings and errors as `build`. Do not use it for timing: perf work needs `build` or `build-bench`.
 build-debug:
-	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Debug \
+	xcodebuild $(XCODE_QUIET) -project $(PROJECT) -scheme $(SCHEME) -configuration Debug \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) \
-		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) SWIFT_TREAT_WARNINGS_AS_ERRORS=YES $(BUILD_SETTINGS) build
+		CURRENT_PROJECT_VERSION=1 SWIFT_TREAT_WARNINGS_AS_ERRORS=YES $(BUILD_SETTINGS) build
+	@echo "build-debug: OK"
 
 install: build
 	rm -rf "$(INSTALL_DIR)/Oxys.app"
 	ditto "$(APP)" "$(INSTALL_DIR)/Oxys.app"
 
 test:
-	@set -e; for p in $(PACKAGES); do \
-		echo "== $$p"; (cd $$p && swift test -Xswiftc -warnings-as-errors); \
-	done
+	@python3 scripts/run-tests.py --mode full $(if $(VERBOSE),--verbose,)
+
+test-fast:
+	@python3 scripts/run-tests.py --mode fast $(if $(VERBOSE),--verbose,)
+
+test-pkg:
+	@python3 scripts/run-tests.py --mode fast --pkg "$(PKG)" $(if $(FILTER),--filter "$(FILTER)",) $(if $(VERBOSE),--verbose,)
+
+test-corpus:
+	@python3 scripts/run-tests.py --mode corpus $(if $(VERBOSE),--verbose,)
 
 check-boundaries:
 	python3 scripts/check-boundaries.py
 
 # Same as `build`, with the OXYS_DEV_HOOKS compile condition (configuration "Bench").
 build-bench:
-	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Bench \
+	xcodebuild $(XCODE_QUIET) -project $(PROJECT) -scheme $(SCHEME) -configuration Bench \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath $(BUILD_DIR) \
 		CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) SWIFT_TREAT_WARNINGS_AS_ERRORS=YES $(BUILD_SETTINGS) build
+	@echo "build-bench: OK"
 
 check-arch: build
 	lipo -archs $(APP)/Contents/MacOS/Oxys

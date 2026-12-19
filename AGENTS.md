@@ -34,7 +34,27 @@
 ## Agent Execution Protocol
 - **Contract and Plan First:** For non-trivial changes, propose the affected boundaries, public types or enums, and verification steps before editing code. Wait for approval on architectural or boundary changes.
 - **Vertical Slices:** Complete one story or vertical slice per session to prevent context drift.
-- **Verify Before Done:** Run `make check-boundaries`, `make build-debug`, `make test`, and `make build` (Release) before every commit. Refer to `Makefile` for gate targets (`sidecar-gate`, `perf-gate`, `keys-selftest`).
+- **Verify Before Done:** Run the lowest gate tier that covers your change. Keep passing command output quiet.
+  - **Tier 0 (Inner Loop):** Run `make check-boundaries` and `make test-pkg PKG=<Module>` after edits (< 4 s, < 100 tokens).
+  - **Tier 1 (Commit Gate):** Run `make verify` (`check-boundaries`, `test-fast`, `build-debug`) before every commit (< 15 s, < 300 tokens).
+  - **Tier 2 (Subsystem / PR Gate):** Run `make build` (Release), `make test-corpus`, and scoped gates when touching `App/`, RAW, Sidecar, keys, or perf paths. Use `keys-selftest`, `sidecar-gate`, or `PERF_GATE_WARM=1 PERF_GATE_RUNS=1 PERF_GATE_ONLY="<scenarios>" make perf-gate`.
+  - **Tier 3 (Release / Nightly Gate):** Run full `make build`, `make check-arch`, `make test`, `make sidecar-gate`, `make sidecar-stress`, `make keys-selftest`, and `make perf-gate`. Run `ui-walk` and `contrast` manually.
+
+## Agentic CI Budget
+- Keep total verification output at 3,000 tokens or less per task.
+- Run at most 5 Tier-0 checks per task.
+- Run at most 2 Tier-1 checks per task.
+- Run at most 1 Tier-2 build per task.
+- Keep cumulative verification wall time at 2 minutes or less per task.
+- Do not run GUI, Accessibility, Screen Recording, or `sudo` gates (`ui-walk`, `contrast`, cold `perf-gate`) without explicit user approval.
+
+## Kill Criteria
+- **Two-strike rule:** Stop after 2 consecutive failed fix attempts on the same error. Report what you found.
+- **Flake rule:** Re-run one failing test with `make test-pkg PKG=<Module> FILTER=<Test>`. If it passes, record a flake and stop.
+- **Budget rule:** Stop when any Agentic CI Budget limit is reached. Ask the user how to proceed.
+- **Output rule:** Stop and fix the runner if a passing command prints more than 50 lines.
+- **Environment rule:** Stop on missing `TestData/`, TCC permission errors, `sudo` prompts, or sandbox blocks.
+- **Perf noise rule:** Stop on a perf-gate miss under 5% or a failure in an unchanged subsystem.
 
 ## Testing
 - Make every test prove a behavior. Do not assert trivial defaults.

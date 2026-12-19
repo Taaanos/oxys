@@ -217,37 +217,44 @@ private func makeNoisyCGImage(width: Int, height: Int, seed: UInt64 = 0xCAFE_BAB
     }
 }
 
-@Test func exportSizeEstimatorMatchesDevelopedExportOnRealRAW() async throws {
-    let dir = URL(fileURLWithPath: "/Users/thanos/Workspace/oxys/TestData")
-    let candidates = ["DSC00170.ARW", "DSC00204.dng", "DSC01014.ARW", "IMG_8248.DNG", "Canon - EOS 7D - RAW (3_2).CR2", "Fujifilm - X-M1 - 12bit 12bit uncompressed (3_2).RAF"]
-    let existing = candidates.map { dir.appendingPathComponent($0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
-    guard !existing.isEmpty else { return }
+private let exportCorpusDir = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("TestData")
 
-    let xmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("test-\(UUID().uuidString).xmp")
-    try Data("""
-    <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
-    <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4" xmp:Label="Red"/>\
-    </rdf:RDF></x:xmpmeta>
-    """.utf8).write(to: xmpURL)
-    defer { try? FileManager.default.removeItem(at: xmpURL) }
+@Suite struct ExportSizingCorpusTests {
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: exportCorpusDir.path)))
+    func exportSizeEstimatorMatchesDevelopedExportOnRealRAW() async throws {
+        let candidates = ["DSC00170.ARW", "DSC00204.dng", "DSC01014.ARW", "IMG_8248.DNG", "Canon - EOS 7D - RAW (3_2).CR2", "Fujifilm - X-M1 - 12bit 12bit uncompressed (3_2).RAF"]
+        let existing = candidates.map { exportCorpusDir.appendingPathComponent($0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        try #require(!existing.isEmpty)
 
-    let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("export-est-match-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: outDir) }
+        let xmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("test-\(UUID().uuidString).xmp")
+        try Data("""
+        <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+        <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4" xmp:Label="Red"/>\
+        </rdf:RDF></x:xmpmeta>
+        """.utf8).write(to: xmpURL)
+        defer { try? FileManager.default.removeItem(at: xmpURL) }
 
-    let renderer = DevelopedRenderer()
-    for raw in existing {
-        let estimator = ExportSizeEstimator(sources: [raw], sidecars: [raw: xmpURL])
-        for (format, quality) in [(DevelopedFormat.jpeg, 0.90), (.heic, 0.78)] {
-            let outcome = try await estimator.estimateOutcome(format: format, quality: quality, removePrivate: true)
-            let exported = try DevelopedExporter.export(raw, into: outDir, as: format, sizing: .quality(quality), sidecar: xmpURL, removePrivate: true, renderer: renderer)
-            let diskSize = (try FileManager.default.attributesOfItem(atPath: exported.output.path)[.size] as? Int) ?? -1
-            #expect(diskSize > 100_000, "\(format.rawValue) export too small for \(raw.lastPathComponent)")
-            #expect(
-                outcome == .estimated(ExportSizeEstimate(totalBytes: diskSize, averageBytes: diskSize, photoCount: 1)),
-                "\(format.rawValue) estimate mismatch for \(raw.lastPathComponent)"
-            )
+        let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("export-est-match-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outDir) }
+
+        let renderer = DevelopedRenderer()
+        for raw in existing {
+            let estimator = ExportSizeEstimator(sources: [raw], sidecars: [raw: xmpURL])
+            for (format, quality) in [(DevelopedFormat.jpeg, 0.90), (.heic, 0.78)] {
+                let outcome = try await estimator.estimateOutcome(format: format, quality: quality, removePrivate: true)
+                let exported = try DevelopedExporter.export(raw, into: outDir, as: format, sizing: .quality(quality), sidecar: xmpURL, removePrivate: true, renderer: renderer)
+                let diskSize = (try FileManager.default.attributesOfItem(atPath: exported.output.path)[.size] as? Int) ?? -1
+                #expect(diskSize > 100_000, "\(format.rawValue) export too small for \(raw.lastPathComponent)")
+                #expect(
+                    outcome == .estimated(ExportSizeEstimate(totalBytes: diskSize, averageBytes: diskSize, photoCount: 1)),
+                    "\(format.rawValue) estimate mismatch for \(raw.lastPathComponent)"
+                )
+            }
+            await estimator.reset()
         }
-        await estimator.reset()
     }
 }

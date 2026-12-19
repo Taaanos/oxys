@@ -98,71 +98,73 @@ private func beforeV19(_ url: URL) throws -> CIRAWFilter {
     return filter
 }
 
-@Test(.enabled(if: exists(sony)))
-func settingOffDevelopsTheSamePixelsAsBefore() throws {
-    let off = try RawDeveloper.neutralFilter(for: sony, minLongEdge: 1024, lensCorrection: false)
-    #expect(off.isLensCorrectionSupported && !off.isLensCorrectionEnabled)
-    #expect(LensCorrection(requested: false, filter: off) == .off)
-    #expect(try pixels(off).bytes == pixels(beforeV19(sony)).bytes)
-}
-
-@Test(.enabled(if: exists(supported)))
-func settingOnCorrectsASupportedCameraAndKeepsTheExtent() throws {
-    let off = try RawDeveloper.neutralFilter(for: supported, minLongEdge: 1024, lensCorrection: false)
-    let on = try RawDeveloper.neutralFilter(for: supported, minLongEdge: 1024, lensCorrection: true)
-    #expect(on.isLensCorrectionEnabled)
-    #expect(LensCorrection(requested: true, filter: on) == .applied)
-    let a = try pixels(off), b = try pixels(on)
-    // The extent is `nativeSize` after orientation; this file is upright, so it is the same size.
-    #expect(b.extent == a.extent)
-    #expect(b.extent.size == on.nativeSize)
-    #expect(a.bytes != b.bytes)
-}
-
-@Test(.enabled(if: exists(unsupported)))
-func settingOnLeavesAnUnsupportedCameraAsItWas() throws {
-    let off = try RawDeveloper.neutralFilter(for: unsupported, minLongEdge: 1024, lensCorrection: false)
-    let on = try RawDeveloper.neutralFilter(for: unsupported, minLongEdge: 1024, lensCorrection: true)
-    #expect(!on.isLensCorrectionSupported)
-    #expect(LensCorrection(requested: true, filter: on) == .notSupported)
-    let a = try pixels(off), b = try pixels(on)
-    #expect(a.extent == b.extent)
-    #expect(a.bytes == b.bytes)
-}
-
-// MARK: - Edge distortion / clamp streak regression tests (V-28)
-
-@Test(.enabled(if: exists(zv1)))
-func zv1EdgesHaveNoClampStreaksWithCorrection() throws {
-    let off = try RawDeveloper.neutralFilter(for: zv1, minLongEdge: 1024, lensCorrection: false)
-    let on = try RawDeveloper.neutralFilter(for: zv1, minLongEdge: 1024, lensCorrection: true)
-    #expect(on.isLensCorrectionEnabled)
-    #expect(LensCorrection(requested: true, filter: on) == .applied)
-    let a = try pixels(off), b = try pixels(on)
-    #expect(b.extent == a.extent)
-    #expect(b.extent.size == on.nativeSize)
-    for side in Side.allCases {
-        let ratio = edgeStreakRatio(bytes: b.bytes, width: Int(b.extent.width), height: Int(b.extent.height), side: side)
-        #expect(ratio > 0.5, "ZV-1 lens correction edge streak on \(side): ratio \(ratio)")
+@Suite struct LensCorrectionCorpusTests {
+    @Test(.enabled(if: exists(sony)))
+    func settingOffDevelopsTheSamePixelsAsBefore() throws {
+        let off = try RawDeveloper.neutralFilter(for: sony, minLongEdge: 1024, lensCorrection: false)
+        #expect(off.isLensCorrectionSupported && !off.isLensCorrectionEnabled)
+        #expect(LensCorrection(requested: false, filter: off) == .off)
+        #expect(try pixels(off).bytes == pixels(beforeV19(sony)).bytes)
     }
-}
 
-@Test(.enabled(if: exists(sony)))
-func sony20MPEdgesHaveNoClampStreaksWithCorrection() throws {
-    let on = try RawDeveloper.neutralFilter(for: sony, minLongEdge: 1024, lensCorrection: true)
-    let b = try pixels(on)
-    for side in Side.allCases {
-        let ratio = edgeStreakRatio(bytes: b.bytes, width: Int(b.extent.width), height: Int(b.extent.height), side: side)
-        #expect(ratio > 0.5, "Sony DSC01014 lens correction edge streak on \(side): ratio \(ratio)")
+    @Test(.enabled(if: exists(supported)))
+    func settingOnCorrectsASupportedCameraAndKeepsTheExtent() throws {
+        let off = try RawDeveloper.neutralFilter(for: supported, minLongEdge: 1024, lensCorrection: false)
+        let on = try RawDeveloper.neutralFilter(for: supported, minLongEdge: 1024, lensCorrection: true)
+        #expect(on.isLensCorrectionEnabled)
+        #expect(LensCorrection(requested: true, filter: on) == .applied)
+        let a = try pixels(off), b = try pixels(on)
+        // The extent is `nativeSize` after orientation; this file is upright, so it is the same size.
+        #expect(b.extent == a.extent)
+        #expect(b.extent.size == on.nativeSize)
+        #expect(a.bytes != b.bytes)
     }
-}
 
-@Test(.enabled(if: exists(supported)))
-func djiEdgesHaveNoClampStreaksWithCorrection() throws {
-    let on = try RawDeveloper.neutralFilter(for: supported, minLongEdge: 1024, lensCorrection: true)
-    let b = try pixels(on)
-    for side in Side.allCases {
-        let ratio = edgeStreakRatio(bytes: b.bytes, width: Int(b.extent.width), height: Int(b.extent.height), side: side)
-        #expect(ratio > 0.5, "DJI lens correction edge streak on \(side): ratio \(ratio)")
+    @Test(.enabled(if: exists(unsupported)))
+    func settingOnLeavesAnUnsupportedCameraAsItWas() throws {
+        let off = try RawDeveloper.neutralFilter(for: unsupported, minLongEdge: 1024, lensCorrection: false)
+        let on = try RawDeveloper.neutralFilter(for: unsupported, minLongEdge: 1024, lensCorrection: true)
+        #expect(!on.isLensCorrectionSupported)
+        #expect(LensCorrection(requested: true, filter: on) == .notSupported)
+        let a = try pixels(off), b = try pixels(on)
+        #expect(a.extent == b.extent)
+        #expect(a.bytes == b.bytes)
+    }
+
+    // MARK: - Edge distortion / clamp streak regression tests (V-28)
+
+    @Test(.enabled(if: exists(zv1)))
+    func zv1EdgesHaveNoClampStreaksWithCorrection() throws {
+        let off = try RawDeveloper.neutralFilter(for: zv1, minLongEdge: 1024, lensCorrection: false)
+        let on = try RawDeveloper.neutralFilter(for: zv1, minLongEdge: 1024, lensCorrection: true)
+        #expect(on.isLensCorrectionEnabled)
+        #expect(LensCorrection(requested: true, filter: on) == .applied)
+        let a = try pixels(off), b = try pixels(on)
+        #expect(b.extent == a.extent)
+        #expect(b.extent.size == on.nativeSize)
+        for side in Side.allCases {
+            let ratio = edgeStreakRatio(bytes: b.bytes, width: Int(b.extent.width), height: Int(b.extent.height), side: side)
+            #expect(ratio > 0.5, "ZV-1 lens correction edge streak on \(side): ratio \(ratio)")
+        }
+    }
+
+    @Test(.enabled(if: exists(sony)))
+    func sony20MPEdgesHaveNoClampStreaksWithCorrection() throws {
+        let on = try RawDeveloper.neutralFilter(for: sony, minLongEdge: 1024, lensCorrection: true)
+        let b = try pixels(on)
+        for side in Side.allCases {
+            let ratio = edgeStreakRatio(bytes: b.bytes, width: Int(b.extent.width), height: Int(b.extent.height), side: side)
+            #expect(ratio > 0.5, "Sony DSC01014 lens correction edge streak on \(side): ratio \(ratio)")
+        }
+    }
+
+    @Test(.enabled(if: exists(supported)))
+    func djiEdgesHaveNoClampStreaksWithCorrection() throws {
+        let on = try RawDeveloper.neutralFilter(for: supported, minLongEdge: 1024, lensCorrection: true)
+        let b = try pixels(on)
+        for side in Side.allCases {
+            let ratio = edgeStreakRatio(bytes: b.bytes, width: Int(b.extent.width), height: Int(b.extent.height), side: side)
+            #expect(ratio > 0.5, "DJI lens correction edge streak on \(side): ratio \(ratio)")
+        }
     }
 }

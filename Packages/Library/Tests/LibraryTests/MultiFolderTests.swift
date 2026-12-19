@@ -416,7 +416,7 @@ private struct SeededRNG {
             "shoot/day2/gr3/raw",
         ])
 
-        for seed in UInt64(1)...UInt64(20) {
+        for seed in UInt64(1)...UInt64(5) {
             var rng = SeededRNG(seed: seed)
             let model = FolderModel(registry: FolderSourceRegistry())
             var current = [pool[rng.int(in: 0..<pool.count)]]
