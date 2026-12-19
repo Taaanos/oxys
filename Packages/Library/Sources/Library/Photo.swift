@@ -70,6 +70,8 @@ public struct Photo: Sendable, Identifiable, Hashable {
     public let modificationDate: Date
     /// From EXIF `DateTimeOriginal`. Nil until the background read finishes, and for frames that have none.
     public var captureTime: Date?
+    /// Container duration for videos, populated during folder scan. Nil for photos and until scanned.
+    public var videoDuration: VideoDuration?
     /// Set once the preview has been opened; nil until then, and for files that have none.
     public var preview: PreviewInfo?
     /// Stars, reject and label. Saved to the sidecar on every change (M-08).
@@ -143,12 +145,20 @@ public struct Photo: Sendable, Identifiable, Hashable {
     /// The time the photo sorts by: capture time, else the file's modification date (screenshots, exported JPEGs).
     public var sortDate: Date { captureTime ?? modificationDate }
 
-    public init(url: URL, format: PhotoFormat, fileSize: Int, modificationDate: Date, captureTime: Date? = nil) {
+    public init(
+        url: URL,
+        format: PhotoFormat,
+        fileSize: Int,
+        modificationDate: Date,
+        captureTime: Date? = nil,
+        videoDuration: VideoDuration? = nil
+    ) {
         self.url = url
         self.format = format
         self.fileSize = fileSize
         self.modificationDate = modificationDate
         self.captureTime = captureTime
+        self.videoDuration = videoDuration
     }
 
     /// Capture time, then filename (Finder-style numeric ordering, so IMG_2 comes before IMG_10), then full path.

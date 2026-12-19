@@ -720,7 +720,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let shownKey = hit?.key
         let plain = hit?.image
         let failed = isVideo ? videoLoader.isFailed(primary) : loader.isFailed(primary)
-        let duration = isVideo ? videoLoader.duration(for: primary.frame) : nil
+        let duration = isVideo ? (photo.videoDuration ?? videoLoader.duration(for: primary.frame)) : nil
         let isCurrent = folder.currentURL.map { entry.contains($0) } ?? false
         let look = GlassCellLens.Look.bevel
         // A photo without a preview keeps "No preview" in the badge view, so its lens carries no marks.
@@ -737,7 +737,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     }
 
     private func label(for entry: BurstGridEntry) -> String {
-        let duration = entry.photo.isVideo ? videoLoader.duration(for: FrameLoader.key(for: entry.photo)) : nil
+        let duration = entry.photo.isVideo ? (entry.photo.videoDuration ?? videoLoader.duration(for: FrameLoader.key(for: entry.photo))) : nil
         let base = entry.photo.cellLabel(
             burst: folder.burstMember(for: entry.photo.url),
             videoDuration: duration,

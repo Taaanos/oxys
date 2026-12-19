@@ -102,6 +102,7 @@ private struct FolderModelOracle {
             }
         case (.folderThenCaptureTime, true): return list
         case (.folderThenCaptureTime, false): return list.reversed()
+        case (.duration, _): return list
         }
     }
 
@@ -192,6 +193,9 @@ private struct FolderModelOracle {
     mutating func updateFilter(_ change: (inout PhotoFilter) -> Void) {
         var next = filter
         change(&next)
+        if next.sortKey == .duration, next.mediaType != .videos {
+            next.sortKey = .captureTime
+        }
         guard next != filter else { return }
         filter = next
         // Without keep-current: changing the filter moves currentURL if hidden.

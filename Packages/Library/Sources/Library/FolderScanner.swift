@@ -41,26 +41,35 @@ public enum FolderScanner {
         return photos
     }
 
-    /// Reads capture times for `photos` with at most `width` files in flight and returns them in the order of `photos`.
-    public static func captureTimes(for photos: [Photo], width: Int = 8) async -> [Date?] {
+    /// Reads capture times (and video durations) for `photos` with at most `width` files in flight,
+    /// returning them in the order of `photos`.
+    public static func mediaMetadata(for photos: [Photo], width: Int = 8) async -> [(captureTime: Date?, videoDuration: VideoDuration?)] {
         let token = Perf.begin(.captureTimes)
         defer { Perf.end(token) }
         let files = photos.map { (url: $0.url, format: $0.format) }
-        return await withTaskGroup(of: (Int, Date?).self) { group in
-            var times = [Date?](repeating: nil, count: files.count)
+        return await withTaskGroup(of: (Int, Date?, VideoDuration?).self) { group in
+            var results = [(captureTime: Date?, videoDuration: VideoDuration?)](repeating: (nil, nil), count: files.count)
             var next = 0
             func addNext() {
                 guard next < files.count else { return }
                 let (index, file) = (next, files[next])
                 next += 1
-                group.addTask { (index, await GatedRead.captureTime(of: file.url, format: file.format)) }
+                group.addTask {
+                    let meta = await GatedRead.mediaMetadata(of: file.url, format: file.format)
+                    return (index, meta.captureTime, meta.videoDuration)
+                }
             }
             for _ in 0..<min(width, files.count) { addNext() }
-            while let (index, time) = await group.next() {
-                times[index] = time
+            while let (index, time, duration) = await group.next() {
+                results[index] = (time, duration)
                 addNext()
             }
-            return times
+            return results
         }
+    }
+
+    /// Reads capture times for `photos` with at most `width` files in flight and returns them in the order of `photos`.
+    public static func captureTimes(for photos: [Photo], width: Int = 8) async -> [Date?] {
+        await mediaMetadata(for: photos, width: width).map(\.captureTime)
     }
 }

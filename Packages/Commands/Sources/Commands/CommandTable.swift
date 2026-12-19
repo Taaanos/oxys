@@ -183,6 +183,8 @@ public struct CommandTable: Sendable {
                 aliases: ["order"]),
         Command("filter.sort.folderTime", "Sort by Folder, then Capture Time", menu: .init(.filter, group: 5), requires: .photos, kind: .toggle,
                 aliases: ["order", "chronological", "date"]),
+        Command("filter.sort.duration", "Sort by Duration", menu: .init(.filter, group: 5), requires: .photos, kind: .toggle,
+                aliases: ["order", "length", "video", "runtime"]),
         Command("filter.sort.reverse", "Descending Order", menu: .init(.filter, group: 5), requires: .photos, kind: .toggle,
                 aliases: ["sort", "reverse", "newest", "oldest"]),
 

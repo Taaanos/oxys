@@ -461,7 +461,9 @@ public final class FolderSource {
         isReadingCaptureTimes = true
         let snapshot = photos
         let snapshotEpoch = snapshot.count
-        let times = await FolderScanner.captureTimes(for: snapshot)
+        let metadata = await FolderScanner.mediaMetadata(for: snapshot)
+        let times = metadata.map(\.captureTime)
+        let durations = metadata.map(\.videoDuration)
         guard mine == generation, !Task.isCancelled else { return }
         // The sort is the slow part (it took 22 ms for 10,000 files, a dropped frame in Grid, P-08), so it runs on a
         // copy off the main thread and gives back the new order as positions in that copy.
@@ -472,12 +474,17 @@ public final class FolderSource {
             photos = order.map { index in
                 var photo = photos[index]
                 photo.captureTime = times[index]
+                photo.videoDuration = durations[index]
                 return photo
             }
         } else {
             var updated = photos
-            let byURL = Dictionary(uniqueKeysWithValues: zip(snapshot.map(\.url), times))
-            for index in updated.indices { updated[index].captureTime = byURL[updated[index].url] ?? nil }
+            let byURL = Dictionary(uniqueKeysWithValues: zip(snapshot.map(\.url), metadata))
+            for index in updated.indices {
+                let meta = byURL[updated[index].url]
+                updated[index].captureTime = meta?.captureTime
+                updated[index].videoDuration = meta?.videoDuration
+            }
             updated.sort(by: Photo.isOrderedBefore)
             photos = updated
         }

@@ -140,6 +140,60 @@ private struct SeededRNG {
         #expect(!filter.isOn)
     }
 
+    @Test func durationSortKeyIsOnlyListedForVideosOnlyFilter() {
+        #expect(SortKey.cases(multiFolder: false, videosOnly: false) == [.captureTime, .filename])
+        #expect(SortKey.cases(multiFolder: false, videosOnly: true) == [.captureTime, .filename, .duration])
+        #expect(SortKey.cases(multiFolder: true, videosOnly: false) == [.captureTime, .filename, .folder, .folderThenCaptureTime])
+        #expect(SortKey.cases(multiFolder: true, videosOnly: true) == [.captureTime, .filename, .folder, .folderThenCaptureTime, .duration])
+    }
+
+    @Test func durationSortOrdersByLengthAndKeepsMissingDurationsLast() throws {
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let shortDuration = try #require(VideoDuration(seconds: 4))
+        let tieDuration = try #require(VideoDuration(seconds: 12))
+        let short = Photo(
+            url: URL(fileURLWithPath: "/tmp/short.mp4"),
+            format: .mp4,
+            fileSize: 10,
+            modificationDate: base,
+            captureTime: base.addingTimeInterval(30),
+            videoDuration: shortDuration
+        )
+        let tieA = Photo(
+            url: URL(fileURLWithPath: "/tmp/a.mp4"),
+            format: .mp4,
+            fileSize: 10,
+            modificationDate: base,
+            captureTime: base.addingTimeInterval(10),
+            videoDuration: tieDuration
+        )
+        let tieB = Photo(
+            url: URL(fileURLWithPath: "/tmp/b.mp4"),
+            format: .mp4,
+            fileSize: 10,
+            modificationDate: base,
+            captureTime: base.addingTimeInterval(20),
+            videoDuration: tieDuration
+        )
+        let unknown = Photo(
+            url: URL(fileURLWithPath: "/tmp/unknown.mov"),
+            format: .mov,
+            fileSize: 10,
+            modificationDate: base,
+            captureTime: base
+        )
+        let photos = [unknown, tieB, short, tieA]
+
+        var filter = PhotoFilter()
+        filter.mediaType = .videos
+        filter.sortKey = .duration
+        filter.ascending = true
+        #expect(filter.apply(to: photos).map(\.name) == ["short.mp4", "a.mp4", "b.mp4", "unknown.mov"])
+
+        filter.ascending = false
+        #expect(filter.apply(to: photos).map(\.name) == ["a.mp4", "b.mp4", "short.mp4", "unknown.mov"])
+    }
+
     private func parseBadgeSeconds(_ text: String) -> Int? {
         let parts = text.split(separator: ":").compactMap { Int($0) }
         switch parts.count {

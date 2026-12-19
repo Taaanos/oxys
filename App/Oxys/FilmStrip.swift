@@ -449,7 +449,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         let isSelected = folder.loupeSelection.contains(photo.url)
         let image = isVideo ? videoLoader.image(for: key) : loader.image(for: key)
         let failed = isVideo ? videoLoader.isFailed(key) : loader.isFailed(key)
-        let duration = isVideo ? videoLoader.duration(for: key.frame) : nil
+        let duration = isVideo ? (photo.videoDuration ?? videoLoader.duration(for: key.frame)) : nil
         // A photo without a preview keeps "No preview" in the badge view, so its lens carries no marks.
         let lens = isCurrent ? glass.image(
             plain: image, imageKey: key, decision: failed ? .none : photo.decision, isPair: !failed && photo.isPair,

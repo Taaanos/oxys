@@ -82,13 +82,15 @@ extension PhotoFormat {
 
 /// The metadata readers of a folder open; RAW and TIFF still reads share `ImageIOGate`.
 enum GatedRead {
-    static func captureTime(of url: URL, format: PhotoFormat) async -> Date? {
+    static func mediaMetadata(of url: URL, format: PhotoFormat) async -> (captureTime: Date?, videoDuration: VideoDuration?) {
         switch format.mediaKind {
         case .photo:
-            if let direct = CaptureTime.readDirect(from: url) { return direct }
-            return await ImageIOGate.shared.run(if: format.readsThroughRawCamera) { CaptureTime.readViaImageIO(from: url) }
+            if let direct = CaptureTime.readDirect(from: url) { return (direct, nil) }
+            let time = await ImageIOGate.shared.run(if: format.readsThroughRawCamera) { CaptureTime.readViaImageIO(from: url) }
+            return (time, nil)
         case .video:
-            return await CaptureTime.readVideo(from: url)
+            let metadata = await CaptureTime.readVideoMetadata(from: url)
+            return (metadata.captureTime, metadata.durationSeconds.flatMap(VideoDuration.init(seconds:)))
         }
     }
 

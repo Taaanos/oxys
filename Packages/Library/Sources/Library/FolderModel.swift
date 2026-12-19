@@ -1907,6 +1907,9 @@ public final class FolderModel {
     public func updateFilter(_ change: (inout PhotoFilter) -> Void) {
         var next = filter
         change(&next)
+        if next.sortKey == .duration, next.mediaType != .videos {
+            next.sortKey = .captureTime
+        }
         guard next != filter else { return }
         filter = next
         if isSimilarityActive { return }

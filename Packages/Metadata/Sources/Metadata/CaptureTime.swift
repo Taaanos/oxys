@@ -307,11 +307,40 @@ public enum CaptureTime {
         return nil
     }
 
+    /// Capture time and container duration read from a single `AVURLAsset` pass.
+    public struct VideoMetadata: Sendable, Equatable {
+        public let captureTime: Date?
+        public let durationSeconds: Double?
+
+        public init(captureTime: Date?, durationSeconds: Double?) {
+            self.captureTime = captureTime
+            self.durationSeconds = durationSeconds
+        }
+    }
+
     /// Reads the normalized capture time of a video file without decoding video frames.
     public static func readVideo(from url: URL, timeZone: TimeZone = .current) async -> Date? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
+        await readVideoMetadata(from: url, timeZone: timeZone).captureTime
+    }
 
+    /// Reads capture time and duration from one `AVURLAsset` without decoding video frames.
+    public static func readVideoMetadata(from url: URL, timeZone: TimeZone = .current) async -> VideoMetadata {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return VideoMetadata(captureTime: nil, durationSeconds: nil)
+        }
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
+        let captureTime = await readVideoCaptureTime(from: asset, timeZone: timeZone)
+        let durationSeconds = await readVideoDuration(from: asset)
+        return VideoMetadata(captureTime: captureTime, durationSeconds: durationSeconds)
+    }
+
+    private static func readVideoDuration(from asset: AVURLAsset) async -> Double? {
+        guard let cmDuration = try? await asset.load(.duration) else { return nil }
+        let seconds = CMTimeGetSeconds(cmDuration)
+        return seconds.isFinite && seconds >= 0 ? seconds : nil
+    }
+
+    private static func readVideoCaptureTime(from asset: AVURLAsset, timeZone: TimeZone) async -> Date? {
         if let qtItems = try? await asset.loadMetadata(for: .quickTimeMetadata) {
             for item in qtItems where item.identifier == .quickTimeMetadataCreationDate || item.commonKey == .commonKeyCreationDate {
                 if let date = await normalizedDate(from: item, timeZone: timeZone) {

@@ -37,7 +37,7 @@ public enum RejectFilter: String, Sendable, CaseIterable, Codable {
 }
 
 public enum SortKey: String, Sendable, CaseIterable, Codable {
-    case captureTime, filename, folder, folderThenCaptureTime
+    case captureTime, filename, folder, folderThenCaptureTime, duration
 
     public var title: String {
         switch self {
@@ -45,17 +45,24 @@ public enum SortKey: String, Sendable, CaseIterable, Codable {
         case .filename: "Filename"
         case .folder: "Folder"
         case .folderThenCaptureTime: "Folder, then Capture Time"
+        case .duration: "Duration"
         }
     }
 
-    public static func cases(multiFolder: Bool) -> [SortKey] {
-        multiFolder ? allCases : [.captureTime, .filename]
+    public static func cases(multiFolder: Bool, videosOnly: Bool = false) -> [SortKey] {
+        var result: [SortKey] = multiFolder
+            ? [.captureTime, .filename, .folder, .folderThenCaptureTime]
+            : [.captureTime, .filename]
+        if videosOnly {
+            result.append(.duration)
+        }
+        return result
     }
 
     /// True when sorting orders photos by their folder diff-token label.
     public var usesFolderLabels: Bool {
         switch self {
-        case .captureTime, .filename: false
+        case .captureTime, .filename, .duration: false
         case .folder, .folderThenCaptureTime: true
         }
     }
@@ -232,6 +239,18 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
                 if folderOrder != .orderedSame { return folderOrder == .orderedAscending }
                 return Photo.isOrderedBefore(a, b)
             }
+            func isBeforeByDuration(_ a: Photo, _ b: Photo, ascending up: Bool) -> Bool {
+                switch (a.videoDuration, b.videoDuration) {
+                case let (da?, db?) where da != db:
+                    return up ? da < db : da > db
+                case (.some, .none):
+                    return true
+                case (.none, .some):
+                    return false
+                case (.some, .some), (.none, .none):
+                    return Photo.isOrderedBefore(a, b)
+                }
+            }
             switch (sortKey, ascending) {
             case (.captureTime, true): break
             case (.captureTime, false): result.reverse()
@@ -246,6 +265,8 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
                 result.sort { up ? isBeforeByFolder($0, $1) : isBeforeByFolder($1, $0) }
             case (.folderThenCaptureTime, let up):
                 result.sort { up ? isBeforeByFolderThenCaptureTime($0, $1) : isBeforeByFolderThenCaptureTime($1, $0) }
+            case (.duration, let up):
+                result.sort { isBeforeByDuration($0, $1, ascending: up) }
             }
             return result
         }

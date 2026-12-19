@@ -1901,6 +1901,11 @@ final class SessionModel: Identifiable {
                           isAvailable: { [unowned self] in folder.folders.count >= 2 }) { [unowned self] _ in
             setFilter(hud: true) { $0.sortKey = .folderThenCaptureTime }
         }
+        commands.register("filter.sort.duration",
+                          isOn: { [unowned self] in folder.filter.sortKey == .duration },
+                          isAvailable: { [unowned self] in folder.filter.mediaType == .videos }) { [unowned self] _ in
+            setFilter(hud: true) { $0.sortKey = .duration }
+        }
         commands.register("filter.sort.reverse", isOn: { [unowned self] in !folder.filter.ascending }) { [unowned self] _ in
             setFilter(hud: true) { $0.ascending.toggle() }
         }
