@@ -129,13 +129,75 @@ import UniformTypeIdentifiers
                 kCGImagePropertyExifOffsetTimeOriginal: "+02:00",
             ] as [CFString: Any],
         ]
-        let actual = try #require(ExifReader.parse(withOffset).captureTime)
+        let parsed = ExifReader.parse(withOffset)
+        let actual = try #require(parsed.captureTime)
+        #expect(parsed.captureTimeZone == TimeZone(secondsFromGMT: 2 * 3600))
         let expected = try #require(CaptureTime.parse(
             dateTimeOriginal: "2026:09:30 14:05:09",
             subseconds: "25",
             offset: "+02:00"
         ))
         #expect(abs(actual.timeIntervalSince(expected)) < 1e-6)
+
+        let withoutOffset = ExifReader.parse(properties)
+        #expect(withoutOffset.captureTimeZone == nil)
+    }
+
+    @Test func captureTimeShowsOriginalAndLocalWhenOffsetDiffers() throws {
+        let locale = Locale(identifier: "en_GB")
+        let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
+        let tokyo = try #require(TimeZone(secondsFromGMT: 9 * 3600))
+        let kolkata = try #require(TimeZone(secondsFromGMT: 5 * 3600 + 1800))
+        let newYork = try #require(TimeZone(secondsFromGMT: -5 * 3600))
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
+
+        // 1. Nil originalTimeZone formats in localTimeZone without offset or "(… local)".
+        let sameDay = try #require(CaptureTime.parse(dateTimeOriginal: "2026:10:01 18:30:00", offset: "+09:00"))
+        let noOffset = ExifFormat.captureTime(sameDay, originalTimeZone: nil, localTimeZone: berlin, locale: locale)
+        #expect(!noOffset.contains("local"))
+        #expect(!noOffset.contains("+"))
+        #expect(noOffset.contains("11:30:00"))
+
+        // 2. Matching offset (Europe/Berlin is CEST +02:00 in summer) omits offset and "(… local)".
+        let summer = try #require(CaptureTime.parse(dateTimeOriginal: "2026:07:15 14:00:00", offset: "+02:00"))
+        let summerTZ = try #require(TimeZone(secondsFromGMT: 2 * 3600))
+        let matching = ExifFormat.captureTime(summer, originalTimeZone: summerTZ, localTimeZone: berlin, locale: locale)
+        #expect(!matching.contains("local"))
+        #expect(!matching.contains("+02:00"))
+        #expect(matching.contains("14:00:00"))
+
+        // 3. Differing offset on same day includes original time, +09:00, and local time without repeating date.
+        let tokyoSameDay = ExifFormat.captureTime(sameDay, originalTimeZone: tokyo, localTimeZone: berlin, locale: locale)
+        #expect(tokyoSameDay.contains("18:30:00"))
+        #expect(tokyoSameDay.contains("+09:00"))
+        #expect(tokyoSameDay.hasSuffix("(11:30 local)"))
+
+        // 4. Differing offset across midnight (different day, same year) includes local month and day.
+        let crossDay = try #require(CaptureTime.parse(dateTimeOriginal: "2026:10:01 01:30:00", offset: "+09:00"))
+        let tokyoCrossDay = ExifFormat.captureTime(crossDay, originalTimeZone: tokyo, localTimeZone: berlin, locale: locale)
+        #expect(tokyoCrossDay.contains("1:30:00"))
+        #expect(tokyoCrossDay.contains("+09:00"))
+        #expect(tokyoCrossDay.contains("30 Sep"))
+        #expect(tokyoCrossDay.contains("18:30 local)"))
+
+        // 5. Differing offset across New Year's (different year) includes local year.
+        let crossYear = try #require(CaptureTime.parse(dateTimeOriginal: "2027:01:01 02:15:00", offset: "+09:00"))
+        let tokyoCrossYear = ExifFormat.captureTime(crossYear, originalTimeZone: tokyo, localTimeZone: berlin, locale: locale)
+        #expect(tokyoCrossYear.contains("2:15:00"))
+        #expect(tokyoCrossYear.contains("2026"))
+        #expect(tokyoCrossYear.contains("18:15 local)"))
+
+        // 6. Half-hour, negative, and zero offsets format accurately.
+        #expect(ExifFormat.captureTime(sameDay, originalTimeZone: kolkata, localTimeZone: berlin, locale: locale).contains("+05:30"))
+        #expect(ExifFormat.captureTime(sameDay, originalTimeZone: newYork, localTimeZone: berlin, locale: locale).contains("-05:00"))
+        #expect(ExifFormat.captureTime(sameDay, originalTimeZone: utc, localTimeZone: berlin, locale: locale).contains("+00:00"))
+
+        // 7. ExifInfo.fields(localTimeZone:locale:) wires captureTimeZone into Taken.
+        var info = ExifInfo()
+        info.captureTime = sameDay
+        info.captureTimeZone = tokyo
+        let taken = try #require(info.fields(localTimeZone: berlin, locale: locale).first(where: { $0.label == "Taken" })?.value)
+        #expect(taken == tokyoSameDay)
     }
 
     @Test func parseColorSpaceFromProfileAndExif() {
@@ -223,6 +285,31 @@ import UniformTypeIdentifiers
         let loaded = try #require(cache.info(for: url))
         #expect(loaded == direct)
         #expect(cache.cached(url) == .info(direct))
+    }
+
+    @Test func readFromDiskPreservesOffsetTimeOriginal() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oxys-exif-offset-test-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try #require(CGContext(
+            data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 16,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let image = try #require(ctx.makeImage())
+        let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        let props: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifDateTimeOriginal: "2026:10:01 18:30:00",
+                kCGImagePropertyExifOffsetTimeOriginal: "+09:00",
+            ],
+        ]
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        #expect(CGImageDestinationFinalize(dest))
+
+        let info = try #require(ExifReader.read(from: url))
+        #expect(info.captureTimeZone == TimeZone(secondsFromGMT: 9 * 3600))
     }
 }
 

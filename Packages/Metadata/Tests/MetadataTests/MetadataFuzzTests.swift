@@ -648,4 +648,33 @@ private func buildRandomBrandTIFF(rng: inout SeededRNG, make forcedMake: String?
             }
         }
     }
+
+    @Test(arguments: [UInt64(0xC001), 0xC002, 0xC003, 0xC004, 0xC005, 0xC006])
+    func captureTimeFormattingInvariants(seed: UInt64) throws {
+        var rng = SeededRNG(seed: seed)
+        let locale = Locale(identifier: "en_GB")
+        let offsets = [-12 * 3600, -5 * 3600, -3 * 3600 - 1800, 0, 1 * 3600, 2 * 3600,
+                       5 * 3600 + 1800, 5 * 3600 + 2700, 9 * 3600, 14 * 3600]
+        let localZoneIDs = ["UTC", "Europe/Berlin", "America/New_York", "Asia/Tokyo", "Asia/Kolkata", "Pacific/Auckland"]
+
+        for step in 0..<150 {
+            let timestamp = Double(rng.int(in: 1_577_836_800...1_893_456_000)) // 2020-01-01 to 2030-01-01
+            let date = Date(timeIntervalSince1970: timestamp)
+            let originalSeconds = rng.pick(offsets)
+            let originalTZ = try #require(TimeZone(secondsFromGMT: originalSeconds))
+            let localTZ = try #require(TimeZone(identifier: rng.pick(localZoneIDs)))
+
+            let formatted = ExifFormat.captureTime(date, originalTimeZone: originalTZ, localTimeZone: localTZ, locale: locale)
+            let differs = originalTZ.secondsFromGMT(for: date) != localTZ.secondsFromGMT(for: date)
+
+            #expect(!formatted.isEmpty, "seed=\(hex(seed)) step=\(step): empty output")
+            if differs {
+                let offsetText = ExifFormat.utcOffset(originalSeconds)
+                #expect(formatted.contains(" \(offsetText) ("), "seed=\(hex(seed)) step=\(step): missing offset \(offsetText) in \(formatted)")
+                #expect(formatted.hasSuffix(" local)"), "seed=\(hex(seed)) step=\(step): missing local suffix in \(formatted)")
+            } else {
+                #expect(!formatted.contains(" local)"), "seed=\(hex(seed)) step=\(step): unexpected local suffix in \(formatted)")
+            }
+        }
+    }
 }

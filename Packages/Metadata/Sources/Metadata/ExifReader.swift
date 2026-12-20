@@ -11,8 +11,11 @@ public enum ExifReader {
         var info = parse(properties)
         let mapped = try? Data(contentsOf: url, options: .alwaysMapped)
         // Apple's RawCamera plugin omits EXIF tag 0x9011 on RAW files; read directly so M-16 matches M-01.
-        if let mapped, let directTime = CaptureTime.readDirect(in: mapped) {
+        if let mapped,
+           let directFields = CaptureTime.readDirectFields(in: mapped),
+           let directTime = CaptureTime.parse(directFields) {
             info.captureTime = directTime
+            info.captureTimeZone = directFields.timeZone
         }
         if info.colorSpace == "Uncalibrated", let mapped, let interop = interopIndex(in: mapped),
            let resolved = ExifFormat.colorSpace(profileName: nil, exifCode: 0xFFFF, interopIndex: interop) {
@@ -54,7 +57,11 @@ public enum ExifReader {
         info.metering = number(exif[kCGImagePropertyExifMeteringMode]).flatMap { ExifFormat.meteringMode(Int($0)) }
         info.flash = number(exif[kCGImagePropertyExifFlash]).map { ExifFormat.flash(Int($0)) }
 
-        info.captureTime = CaptureTime.imageIOFields(from: properties).flatMap { CaptureTime.parse($0) }
+        if let fields = CaptureTime.imageIOFields(from: properties),
+           let parsed = CaptureTime.parse(fields) {
+            info.captureTime = parsed
+            info.captureTimeZone = fields.timeZone
+        }
         if let w = number(properties[kCGImagePropertyPixelWidth]), let h = number(properties[kCGImagePropertyPixelHeight]), w > 0, h > 0 {
             info.dimensions = "\(Int(w)) × \(Int(h))"
         }

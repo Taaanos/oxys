@@ -9,6 +9,10 @@ public enum CaptureTime {
         let dateTimeOriginal: String
         let subseconds: String?
         let offset: String?
+
+        var timeZone: TimeZone? {
+            offset.flatMap(CaptureTime.secondsFromGMT).flatMap(TimeZone.init(secondsFromGMT:))
+        }
     }
 
     /// `DateTimeOriginal` plus sub-seconds and the UTC offset when the camera recorded one.

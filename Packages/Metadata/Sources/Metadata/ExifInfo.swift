@@ -35,6 +35,8 @@ public struct ExifInfo: Sendable, Equatable {
     public var metering: String?
     public var flash: String?
     public var captureTime: Date?
+    /// Camera's UTC offset from EXIF `OffsetTimeOriginal` (tag `0x9011`), when recorded.
+    public var captureTimeZone: TimeZone?
     /// Pixel size as the file's main image reports it (the sensor for a RAW), and the file's size on disk.
     public var dimensions: String?
     public var colorSpace: String?
@@ -49,6 +51,10 @@ public struct ExifInfo: Sendable, Equatable {
     public var afFields: [Field] { maker?.afFields ?? [Field("AF point", "AF data not available")] }
 
     public var fields: [Field] {
+        fields(localTimeZone: .autoupdatingCurrent)
+    }
+
+    public func fields(localTimeZone: TimeZone, locale: Locale = .autoupdatingCurrent) -> [Field] {
         var out: [Field] = []
         func add(_ label: String, _ value: String?) { if let value { out.append(Field(label, value)) } }
         add("Camera", camera)
@@ -61,7 +67,9 @@ public struct ExifInfo: Sendable, Equatable {
         add("White balance", whiteBalance)
         add("Metering", metering)
         add("Flash", flash)
-        add("Taken", captureTime.map { $0.formatted(date: .abbreviated, time: .standard) })
+        add("Taken", captureTime.map {
+            ExifFormat.captureTime($0, originalTimeZone: captureTimeZone, localTimeZone: localTimeZone, locale: locale)
+        })
         add("Dimensions", dimensions)
         add("Color space", colorSpace)
         add("File size", fileSize)

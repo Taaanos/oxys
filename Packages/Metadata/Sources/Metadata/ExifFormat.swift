@@ -100,6 +100,59 @@ public enum ExifFormat {
         }
     }
 
+    /// Shows the camera's original wall-clock time. When `originalTimeZone` differs from `localTimeZone`
+    /// at `date`, appends the UTC offset and the compact local time in parentheses.
+    public static func captureTime(
+        _ date: Date,
+        originalTimeZone: TimeZone?,
+        localTimeZone: TimeZone = .autoupdatingCurrent,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String {
+        var localCalendar = locale.calendar
+        localCalendar.timeZone = localTimeZone
+        guard let originalTimeZone else {
+            return date.formatted(
+                Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale, calendar: localCalendar, timeZone: localTimeZone)
+            )
+        }
+        let originalOffset = originalTimeZone.secondsFromGMT(for: date)
+        let localOffset = localTimeZone.secondsFromGMT(for: date)
+        var originalCalendar = locale.calendar
+        originalCalendar.timeZone = originalTimeZone
+        let primary = date.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale, calendar: originalCalendar, timeZone: originalTimeZone)
+        )
+        guard originalOffset != localOffset else { return primary }
+
+        let offset = utcOffset(originalOffset)
+        let originalDay = originalCalendar.dateComponents([.era, .year, .month, .day], from: date)
+        let localDay = localCalendar.dateComponents([.era, .year, .month, .day], from: date)
+        let localText: String
+        if originalDay == localDay {
+            localText = date.formatted(
+                Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: localCalendar, timeZone: localTimeZone)
+            )
+        } else if originalDay.era == localDay.era && originalDay.year == localDay.year {
+            localText = date.formatted(
+                Date.FormatStyle(locale: locale, calendar: localCalendar, timeZone: localTimeZone)
+                    .month(.abbreviated).day().hour().minute()
+            )
+        } else {
+            localText = date.formatted(
+                Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, calendar: localCalendar, timeZone: localTimeZone)
+            )
+        }
+        return "\(primary) \(offset) (\(localText) local)"
+    }
+
+    static func utcOffset(_ seconds: Int) -> String {
+        let sign = seconds < 0 ? "-" : "+"
+        let totalMinutes = abs(seconds) / 60
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        return String(format: "%@%02d:%02d", sign, hours, minutes)
+    }
+
     public static func fileSize(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
