@@ -57,6 +57,17 @@ import UniformTypeIdentifiers
         #expect(ExifFormat.meteringMode(255) == nil)
         #expect(ExifFormat.whiteBalance(0) == "Auto")
     }
+
+    @Test func colorSpace() {
+        #expect(ExifFormat.colorSpace(profileName: "sRGB IEC61966-2.1", exifCode: 0xFFFF, interopIndex: "R03") == "sRGB IEC61966-2.1")
+        #expect(ExifFormat.colorSpace(profileName: "  Display P3  ", exifCode: 1, interopIndex: nil) == "Display P3")
+        #expect(ExifFormat.colorSpace(profileName: " ", exifCode: 1, interopIndex: nil) == "sRGB")
+        #expect(ExifFormat.colorSpace(profileName: nil, exifCode: 0xFFFF, interopIndex: "R03") == "Adobe RGB")
+        #expect(ExifFormat.colorSpace(profileName: nil, exifCode: 0xFFFF, interopIndex: "r98") == "sRGB")
+        #expect(ExifFormat.colorSpace(profileName: nil, exifCode: 0xFFFF, interopIndex: nil) == "Uncalibrated")
+        #expect(ExifFormat.colorSpace(profileName: nil, exifCode: nil, interopIndex: "R03") == nil)
+        #expect(ExifFormat.colorSpace(profileName: nil, exifCode: 2, interopIndex: nil) == nil)
+    }
 }
 
 @Suite struct ExifParseTests {
@@ -125,6 +136,21 @@ import UniformTypeIdentifiers
             offset: "+02:00"
         ))
         #expect(abs(actual.timeIntervalSince(expected)) < 1e-6)
+    }
+
+    @Test func parseColorSpaceFromProfileAndExif() {
+        let withProfile: [CFString: Any] = [
+            kCGImagePropertyProfileName: "Display P3",
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifColorSpace: 0xFFFF] as [CFString: Any],
+        ]
+        let profileInfo = ExifReader.parse(withProfile)
+        #expect(profileInfo.colorSpace == "Display P3")
+        #expect(profileInfo.fields == [ExifInfo.Field("Color space", "Display P3")])
+
+        let withExifOnly: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifColorSpace: 1] as [CFString: Any],
+        ]
+        #expect(ExifReader.parse(withExifOnly).colorSpace == "sRGB")
     }
 }
 

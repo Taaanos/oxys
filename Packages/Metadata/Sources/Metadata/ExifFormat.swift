@@ -80,6 +80,26 @@ public enum ExifFormat {
         "\(trimmed(abs(latitude), places: 4))° \(latitude < 0 ? "S" : "N"), \(trimmed(abs(longitude), places: 4))° \(longitude < 0 ? "W" : "E")"
     }
 
+    /// Raw embedded ICC profile name when present; otherwise EXIF `ColorSpace` (0xA001) and InteropIndex (0x0001).
+    public static func colorSpace(profileName: String?, exifCode: Int?, interopIndex: String?) -> String? {
+        if let name = profileName?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
+            return name
+        }
+        guard let exifCode else { return nil }
+        switch exifCode {
+        case 1:
+            return "sRGB"
+        case 0xFFFF:
+            switch interopIndex?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
+            case "R03": return "Adobe RGB"
+            case "R98": return "sRGB"
+            default: return "Uncalibrated"
+            }
+        default:
+            return nil
+        }
+    }
+
     public static func fileSize(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }

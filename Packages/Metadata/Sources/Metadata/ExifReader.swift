@@ -1,3 +1,4 @@
+import Containers
 import Foundation
 import ImageIO
 import Synchronization
@@ -12,6 +13,10 @@ public enum ExifReader {
         // Apple's RawCamera plugin omits EXIF tag 0x9011 on RAW files; read directly so M-16 matches M-01.
         if let mapped, let directTime = CaptureTime.readDirect(in: mapped) {
             info.captureTime = directTime
+        }
+        if info.colorSpace == "Uncalibrated", let mapped, let interop = interopIndex(in: mapped),
+           let resolved = ExifFormat.colorSpace(profileName: nil, exifCode: 0xFFFF, interopIndex: interop) {
+            info.colorSpace = resolved
         }
         info.maker = mapped.flatMap(MakerNoteReader.read(from:))
         if info.lens == nil { info.lens = info.maker?.lens }
@@ -53,6 +58,11 @@ public enum ExifReader {
         if let w = number(properties[kCGImagePropertyPixelWidth]), let h = number(properties[kCGImagePropertyPixelHeight]), w > 0, h > 0 {
             info.dimensions = "\(Int(w)) × \(Int(h))"
         }
+        info.colorSpace = ExifFormat.colorSpace(
+            profileName: properties[kCGImagePropertyProfileName] as? String,
+            exifCode: number(exif[kCGImagePropertyExifColorSpace]).map(Int.init),
+            interopIndex: nil
+        )
         if let lat = number(gps[kCGImagePropertyGPSLatitude]), let lon = number(gps[kCGImagePropertyGPSLongitude]) {
             let south = (gps[kCGImagePropertyGPSLatitudeRef] as? String)?.uppercased() == "S"
             let west = (gps[kCGImagePropertyGPSLongitudeRef] as? String)?.uppercased() == "W"
@@ -61,6 +71,14 @@ public enum ExifReader {
             info.gps = ExifInfo.GPS(latitude: south ? -abs(lat) : abs(lat), longitude: west ? -abs(lon) : abs(lon), altitude: altitude)
         }
         return info
+    }
+
+    private static func interopIndex(in data: Data) -> String? {
+        guard let exif = CaptureTime.exifDirectory(in: data),
+              let pointer = exif.integers(0xA005, limit: 1).first else { return nil }
+        let (position, overflowed) = exif.base.addingReportingOverflow(pointer)
+        guard !overflowed, let interop = TIFFDirectory(reader: exif.reader, at: position, base: exif.base) else { return nil }
+        return interop.string(0x0001)
     }
 
     private static func number(_ value: Any?) -> Double? {

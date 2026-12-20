@@ -37,6 +37,7 @@ public struct ExifInfo: Sendable, Equatable {
     public var captureTime: Date?
     /// Pixel size as the file's main image reports it (the sensor for a RAW), and the file's size on disk.
     public var dimensions: String?
+    public var colorSpace: String?
     public var fileSize: String?
     public var gps: GPS?
     /// What the maker note adds (V-01): the AF point, and a lens name when EXIF has none.
@@ -62,6 +63,7 @@ public struct ExifInfo: Sendable, Equatable {
         add("Flash", flash)
         add("Taken", captureTime.map { $0.formatted(date: .abbreviated, time: .standard) })
         add("Dimensions", dimensions)
+        add("Color space", colorSpace)
         add("File size", fileSize)
         add("GPS", gps.map { ExifFormat.coordinates(latitude: $0.latitude, longitude: $0.longitude) })
         return out

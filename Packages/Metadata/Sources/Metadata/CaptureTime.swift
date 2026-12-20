@@ -76,7 +76,7 @@ public enum CaptureTime {
         )
     }
 
-    private static func exifDirectory(in data: Data) -> TIFFDirectory? {
+    static func exifDirectory(in data: Data) -> TIFFDirectory? {
         if let ifd0 = TIFFDirectory.firstDirectory(in: data, at: 0) {
             return exifSubdirectory(from: ifd0)
         }
