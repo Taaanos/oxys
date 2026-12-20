@@ -365,10 +365,33 @@ private enum JXLTestFixtures {
     let alphaSource = try PreviewSource.open(alphaURL, isRaw: false)
     let alphaLoupe = try alphaSource.decodeLoupe()
     #expect(alphaLoupe.image.hasAlphaChannel)
+    #expect(alphaLoupe.hasAlpha)
     let alphaGrid = try alphaSource.decodeGrid(longEdge: 32)
     #expect(alphaGrid.image.hasAlphaChannel)
+    #expect(alphaGrid.hasAlpha)
     let ready = try #require(alphaGrid.image.displayReady(alphaGrid.orientation))
     #expect(ready.hasAlphaChannel)
+
+    // Opaque JXL files report `hasAlpha == false` so DiskThumbnailCache writes compact JPEG bytes.
+    let opaqueURL = try write(JXLTestFixtures.lossyBare, named: "opaque.jxl")
+    defer { try? FileManager.default.removeItem(at: opaqueURL) }
+    let opaqueGrid = try PreviewSource.open(opaqueURL, isRaw: false).decodeGrid(longEdge: 32)
+    #expect(!opaqueGrid.hasAlpha)
+
+    let cacheDir = FileManager.default.temporaryDirectory.appendingPathComponent("oxys-jxl-alpha-cache-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: cacheDir) }
+    let cache = DiskThumbnailCache(directory: cacheDir)
+    let modified = Date(timeIntervalSince1970: 1_000)
+
+    cache.store(opaqueGrid.image, orientation: opaqueGrid.orientation, path: opaqueURL.path, size: 1,
+                modified: modified, longEdge: 32, preserveAlpha: opaqueGrid.hasAlpha)
+    let opaqueBytes = try Data(contentsOf: cache.fileURL(path: opaqueURL.path, size: 1, modified: modified, longEdge: 32))
+    #expect(opaqueBytes.prefix(2) == Data([0xFF, 0xD8]))
+
+    cache.store(alphaGrid.image, orientation: alphaGrid.orientation, path: alphaURL.path, size: 1,
+                modified: modified, longEdge: 32, preserveAlpha: alphaGrid.hasAlpha)
+    let alphaBytes = try Data(contentsOf: cache.fileURL(path: alphaURL.path, size: 1, modified: modified, longEdge: 32))
+    #expect(alphaBytes.prefix(4) == Data([0x89, 0x50, 0x4E, 0x47]))
 }
 
 @Test func jxlRejectsAnimatedAndCorruptFilesWithoutCrashing() throws {

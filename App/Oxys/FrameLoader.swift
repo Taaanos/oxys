@@ -116,7 +116,7 @@ nonisolated enum FrameLoader {
             guard let gpu = LoupeGPU.shared else { throw PreviewError.corrupt }
             let needsThumbnail = !thumbnails.contains(path: key.url.path, size: key.fileSize, modified: key.modified,
                                                       longEdge: thumbnailEdge)
-            let hasAlpha = decoded.image.hasAlphaChannel
+            let hasAlpha = decoded.hasAlpha
             let uploaded = try await gpu.prepare(decoded.image, orientation: decoded.orientation) { pixels in
                 (histogram: Perf.measure(.histogram) { Histogram.compute(pixels.image, source: .preview) },
                  thumbnail: needsThumbnail ? pixels.image.downscaled(longEdge: thumbnailEdge, preserveAlpha: hasAlpha) : nil)
@@ -158,7 +158,7 @@ nonisolated enum FrameLoader {
         let wantsHistogram = request.histogram
         let needsThumbnail = !thumbnails.contains(path: key.url.path, size: key.fileSize, modified: key.modified,
                                                   longEdge: thumbnailEdge)
-        let hasAlpha = decoded.image.hasAlphaChannel
+        let hasAlpha = decoded.hasAlpha
         let uploaded = try await gpu.prepare(decoded.image, orientation: decoded.orientation, mipmapped: false) { pixels in
             (histogram: wantsHistogram ? Perf.measure(.histogram) { Histogram.compute(pixels.image, source: .preview) } : nil,
              thumbnail: needsThumbnail ? pixels.image.downscaled(longEdge: thumbnailEdge, preserveAlpha: hasAlpha) : nil)

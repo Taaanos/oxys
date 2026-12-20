@@ -113,3 +113,16 @@ public enum FrameCacheBudgetGuidance: Sendable, Equatable {
         return .withinTypicalRange
     }
 }
+
+/// Dynamic RAM budget policy for decoded Grid thumbnails, scaled to physical memory and clamped.
+public enum GridThumbnailBudget: Sendable {
+    public static let minimumBytes = 128 << 20
+    public static let maximumBytes = 1 << 30
+    public static let physicalMemoryDivisor: UInt64 = 32
+
+    public static func automaticBytes(physicalMemoryBytes: UInt64) -> Int {
+        let scaled = physicalMemoryBytes / physicalMemoryDivisor
+        let clamped = min(UInt64(maximumBytes), max(UInt64(minimumBytes), scaled))
+        return Int(clamped)
+    }
+}

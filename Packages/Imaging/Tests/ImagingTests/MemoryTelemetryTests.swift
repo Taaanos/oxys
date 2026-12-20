@@ -154,4 +154,16 @@ import Testing
             #expect(severity(ga) <= severity(gb), "seed=\(seed) iteration=\(iteration) ramGB=\(ramGB) a=\(a) b=\(b)")
         }
     }
+
+    @Test func gridThumbnailBudgetScalesAndClampsWithPhysicalMemory() {
+        let gb: UInt64 = 1 << 30
+        let mb = 1 << 20
+        #expect(GridThumbnailBudget.automaticBytes(physicalMemoryBytes: 0) == 128 * mb)
+        #expect(GridThumbnailBudget.automaticBytes(physicalMemoryBytes: 4 * gb) == 128 * mb)
+        #expect(GridThumbnailBudget.automaticBytes(physicalMemoryBytes: 8 * gb) == 256 * mb)
+        #expect(GridThumbnailBudget.automaticBytes(physicalMemoryBytes: 16 * gb) == 512 * mb)
+        #expect(GridThumbnailBudget.automaticBytes(physicalMemoryBytes: 24 * gb) == 768 * mb)
+        #expect(GridThumbnailBudget.automaticBytes(physicalMemoryBytes: 32 * gb) == 1024 * mb)
+        #expect(GridThumbnailBudget.automaticBytes(physicalMemoryBytes: 64 * gb) == 1024 * mb)
+    }
 }

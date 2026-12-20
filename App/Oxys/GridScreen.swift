@@ -684,22 +684,30 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     }
 
     func handleMemoryPressure(_ level: MemoryPressure) {
-        if !isDecodingAllowed || level == .critical {
+        if !isDecodingAllowed {
+            loader.shedMemory()
             videoLoader.shedMemory()
-            if !isDecodingAllowed {
-                refreshAllVisible()
-            }
+            refreshAllVisible()
             return
         }
-        var keep: Set<GridThumbnailLoader.Key> = []
+        var keepPhotos: Set<GridThumbnailLoader.Key> = []
+        var keepVideos: Set<GridThumbnailLoader.Key> = []
         for item in visibleItems {
             guard photos.indices.contains(item.index) else { continue }
             let photo = photos[item.index]
+            let k = key(for: photo, edge: edge)
             if photo.isVideo {
-                keep.insert(key(for: photo, edge: edge))
+                keepVideos.insert(k)
+            } else {
+                keepPhotos.insert(k)
             }
         }
-        videoLoader.trim(retaining: keep)
+        loader.trim(retaining: keepPhotos)
+        if level == .critical {
+            videoLoader.shedMemory()
+        } else {
+            videoLoader.trim(retaining: keepVideos)
+        }
     }
 
     func restoreIfNeeded() {

@@ -39,6 +39,17 @@ public struct DecodedPreview: @unchecked Sendable {
     /// Size of the full preview in pixels as stored, before any downscaling to `maxPixelSize`.
     public let sourceWidth: Int
     public let sourceHeight: Int
+    /// True when the source image itself declares an alpha channel (`kCGImagePropertyHasAlpha`).
+    /// ImageIO can report an alpha `CGImageAlphaInfo` on opaque JXL/HEIC thumbnails even when the source is opaque.
+    public let hasAlpha: Bool
+
+    public init(image: CGImage, orientation: CGImagePropertyOrientation, sourceWidth: Int, sourceHeight: Int, hasAlpha: Bool = false) {
+        self.image = image
+        self.orientation = orientation
+        self.sourceWidth = sourceWidth
+        self.sourceHeight = sourceHeight
+        self.hasAlpha = hasAlpha
+    }
 
     /// The size as displayed: width and height swap for the four rotated orientations.
     public var displaySize: (width: Int, height: Int) {
@@ -250,7 +261,7 @@ public struct PreviewSource: Sendable {
                                     interop: preview.header.exifInteropIndex ?? info.interopIndex)
         let image = preview.header.hasICCProfile ? decoded : (decoded.copy(colorSpace: space) ?? decoded)
         return DecodedPreview(image: image, orientation: Self.orientation(of: preview, in: info),
-                              sourceWidth: preview.width, sourceHeight: preview.height)
+                              sourceWidth: preview.width, sourceHeight: preview.height, hasAlpha: false)
     }
 
     /// The preview's own Exif orientation, else its container's tag, else the main image's (DNG reduced previews).
@@ -291,6 +302,7 @@ public struct PreviewSource: Sendable {
         }
         let raw = props[kCGImagePropertyOrientation] as? UInt32
         let orientation = raw.flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up
+        let hasAlpha = (props[kCGImagePropertyHasAlpha] as? Bool) ?? false
         // Do not defer JXL decodes: ImageIO reports statusComplete on truncated codestreams and only fails when
         // pixels are materialized.
         let deferringEdge = (deferred && jxl == nil) ? max(width, height) : nil
@@ -307,7 +319,7 @@ public struct PreviewSource: Sendable {
             let space = Self.colorSpace(hasICC: false, interop: header.exifInteropIndex)
             image = decoded.copy(colorSpace: space) ?? decoded
         }
-        return DecodedPreview(image: image, orientation: orientation, sourceWidth: width, sourceHeight: height)
+        return DecodedPreview(image: image, orientation: orientation, sourceWidth: width, sourceHeight: height, hasAlpha: hasAlpha)
     }
 
     // MARK: ImageIO

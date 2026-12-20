@@ -68,7 +68,7 @@ nonisolated struct VisionFeatureExtractor: FeatureExtracting {
                 size: key.fileSize,
                 modified: key.modified,
                 longEdge: edge,
-                preserveAlpha: decoded.image.hasAlphaChannel
+                preserveAlpha: decoded.hasAlpha
             )
             return DecodedThumbnail(image: decoded.image, orientation: decoded.orientation)
         }
