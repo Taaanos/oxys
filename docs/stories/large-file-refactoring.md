@@ -57,9 +57,9 @@ These stories reduce multi-turn read size and improve correctness in the four la
 - Prove cache invariants with existing `FolderModelSimulationTests`.
 
 **Acceptance criteria**
-- [ ] Cache invalidation happens through explicit methods on the cache value types.
-- [ ] Burst, Live Photo, and similarity action methods live in focused extensions.
-- [ ] `make verify` and `FolderModelSimulationTests` pass with zero warnings.
+- [x] Cache invalidation happens through explicit methods on the cache value types.
+- [x] Burst, Live Photo, and similarity action methods live in focused extensions.
+- [x] `make verify` and `FolderModelSimulationTests` pass with zero warnings.
 
 ---
 

@@ -18,9 +18,7 @@ public final class FolderModel {
     public let registry: FolderSourceRegistry
     public private(set) var sources: [FolderSource] = [] {
         didSet {
-            if let cache = folderLabelsCache, !matchesCachedSources(cache.ids) {
-                folderLabelsCache = nil
-            }
+            folderLabelCache.invalidateIfSourcesChanged(sources)
         }
     }
 
@@ -32,67 +30,8 @@ public final class FolderModel {
     /// Diff-token labels for the current `sources`, cached until source identity, count, or order changes.
     public var folderLabels: [URL: String] {
         let currentSources = sources
-        guard !currentSources.isEmpty else { return [:] }
-        if let cache = folderLabelsCache {
-            return cache.labels
-        }
-        let mapped = Perf.measure(.folderLabels) {
-            Self.buildFolderLabels(for: currentSources)
-        }
-        folderLabelsBuildCount &+= 1
-        folderLabelsCache = (ids: currentSources.map(ObjectIdentifier.init), labels: mapped)
-        return mapped
-    }
-
-    private func matchesCachedSources(_ ids: [ObjectIdentifier]) -> Bool {
-        guard ids.count == sources.count else { return false }
-        for index in sources.indices where ObjectIdentifier(sources[index]) != ids[index] {
-            return false
-        }
-        return true
-    }
-
-    private static func buildFolderLabels(for currentSources: [FolderSource]) -> [URL: String] {
-        let base = FolderLabeler.labels(for: currentSources.map(\.canonicalURL))
-        var mapped = base
-        mapped.reserveCapacity(base.count + currentSources.count * 4)
-        for source in currentSources {
-            let label = base[source.canonicalURL] ?? source.url.lastPathComponent
-            mapped[source.url] = label
-            let standardized = source.url.standardizedFileURL
-            if standardized != source.url {
-                mapped[standardized] = label
-            }
-            mapped[URL(fileURLWithPath: standardized.path, isDirectory: !standardized.hasDirectoryPath)] = label
-            if let firstPhoto = source.photos.first {
-                let rawDir = firstPhoto.url.deletingLastPathComponent()
-                mapped[rawDir] = label
-                let standardizedDir = rawDir.standardizedFileURL
-                if standardizedDir != rawDir {
-                    mapped[standardizedDir] = label
-                }
-            }
-        }
-        return mapped
-    }
-
-    private func registerScannedFolderAliasesIfCached() {
-        guard var cache = folderLabelsCache else { return }
-        var updated = false
-        for source in sources {
-            guard let firstPhoto = source.photos.first else { continue }
-            let rawDir = firstPhoto.url.deletingLastPathComponent()
-            guard cache.labels[rawDir] == nil else { continue }
-            let label = cache.labels[source.canonicalURL] ?? source.url.lastPathComponent
-            cache.labels[rawDir] = label
-            let standardizedDir = rawDir.standardizedFileURL
-            if standardizedDir != rawDir {
-                cache.labels[standardizedDir] = label
-            }
-            updated = true
-        }
-        if updated {
-            folderLabelsCache = cache
+        return folderLabelCache.labels(for: currentSources) { build in
+            Perf.measure(.folderLabels, build)
         }
     }
 
@@ -130,20 +69,22 @@ public final class FolderModel {
 
     /// Every photo across all open sources, in capture-time order. Decisions and sidecars are kept here;
     /// what the photographer sees and moves through is `visible`.
-    public private(set) var photos: [Photo] = [] { didSet { visibleVersion &+= 1 } }
+    public private(set) var photos: [Photo] = [] {
+        didSet {
+            visibleCache.invalidate()
+            gridProjectionCache.invalidate()
+        }
+    }
 
-    /// Counts the changes that add, remove or reorder photos, so work done off the main thread on a copy of the list
-    /// can tell whether its positions still fit the live one (P-08).
-    @ObservationIgnored private var listEpoch = 0
     /// The same count for a view: while the filter and the sort are at their defaults, `visible` is `photos`, so two
     /// reads with one revision hold the same photos in the same order. Comparing 10,000 URLs to find that out took
     /// 10 ms on each sidecar chunk (P-08).
-    public var listRevision: Int { listEpoch }
+    public var listRevision: Int { catalogCache.listEpoch }
     public private(set) var content: Content = .none
     public private(set) var isReadingCaptureTimes = false
     public private(set) var isReadingSidecars = false
     public private(set) var livePhotoPairs: [URL: LivePhotoPair] = [:] {
-        didSet { livePhotoPairsEpoch &+= 1 }
+        didSet { gridProjectionCache.invalidateForLivePhotoPairs() }
     }
     public private(set) var splitLivePhotoStills: Set<URL> = []
     public private(set) var splitLivePhotoPairs: [URL: LivePhotoPair] = [:]
@@ -152,7 +93,7 @@ public final class FolderModel {
     /// Returns the Live Photo pair for either the still URL or the paired MOV URL.
     public func livePhotoPair(for url: URL) -> LivePhotoPair? {
         if let direct = livePhotoPairs[url] { return direct }
-        guard let stillURL = stillURLByVideoURL[url] else { return nil }
+        guard let stillURL = livePhotoCache.stillURL(forVideoURL: url) else { return nil }
         return livePhotoPairs[stillURL]
     }
 
@@ -171,16 +112,30 @@ public final class FolderModel {
     }
 
     /// Grouping rule for stacking photos by capture time (`.off` disables stacking).
-    public var stackRule: StackRule = .defaultRule
+    public var stackRule: StackRule = .defaultRule {
+        didSet {
+            if stackRule != oldValue {
+                catalogCache.invalidateBursts()
+                gridProjectionCache.invalidate()
+            }
+        }
+    }
 
     /// Whether bursts group across all open folders or stay within each folder.
-    public var burstScope: BurstScope = .acrossFolders
+    public var burstScope: BurstScope = .acrossFolders {
+        didSet {
+            if burstScope != oldValue {
+                catalogCache.invalidateBursts()
+                gridProjectionCache.invalidate()
+            }
+        }
+    }
 
     /// Collapsed/expanded state for bursts in Grid.
     public var burstExpansion = BurstExpansionState() {
         didSet {
             if burstExpansion != oldValue {
-                burstExpansionEpoch &+= 1
+                gridProjectionCache.invalidateForBurstExpansion()
             }
         }
     }
@@ -189,20 +144,26 @@ public final class FolderModel {
     public var livePhotoExpansion = LivePhotoExpansionState() {
         didSet {
             if livePhotoExpansion != oldValue {
-                livePhotoExpansionEpoch &+= 1
+                gridProjectionCache.invalidateForLivePhotoExpansion()
             }
         }
     }
 
     /// The filter and sort bar's settings (M-20).
-    public private(set) var filter = PhotoFilter() { didSet { visibleVersion &+= 1 } }
+    public private(set) var filter = PhotoFilter() {
+        didSet {
+            visibleCache.invalidate()
+            gridProjectionCache.invalidate()
+        }
+    }
 
     /// Active visual similarity groups displayed in Grid, Loupe, and Compare (`ADR-020`).
     /// When non-nil, `visible` projects these groups in order instead of `filteredVisible`.
     public private(set) var similarityGroups: [SimilarityGroup]? {
         didSet {
-            similarityEpoch &+= 1
-            visibleVersion &+= 1
+            activeSimilarityCache.invalidateForSimilarityChange()
+            visibleCache.invalidate()
+            gridProjectionCache.invalidate()
         }
     }
 
@@ -210,66 +171,29 @@ public final class FolderModel {
 
     /// Active similarity groups filtered to photos currently present in `photos`.
     public var activeSimilarityGroups: [SimilarityGroup]? {
-        guard let groups = similarityGroups else { return nil }
-        if let cache = activeSimilarityGroupsCache,
-           cache.listEpoch == listEpoch,
-           cache.similarityEpoch == similarityEpoch {
-            return cache.groups
-        }
-        let filtered: [SimilarityGroup] = groups.compactMap { group in
-            let present = group.memberURLs.filter { position(of: $0) != nil }
-            guard !present.isEmpty else { return nil }
-            if present.count == group.memberURLs.count { return group }
-            return SimilarityGroup(
-                id: group.id,
-                anchorURL: present.contains(group.anchorURL) ? group.anchorURL : present[0],
-                memberURLs: present,
-                minSimilarity: group.minSimilarity
-            )
-        }
-        activeSimilarityGroupsCache = (listEpoch, similarityEpoch, filtered)
-        return filtered
+        activeSimilarityCache.groups(
+            from: similarityGroups,
+            listEpoch: catalogCache.listEpoch,
+            containsURL: { position(of: $0) != nil }
+        )
     }
 
-    private struct GridProjectionKey: Equatable {
-        let listEpoch: Int
-        let visibleVersion: Int
-        let effectiveKeeping: URL?
-        let stackRule: StackRule
-        let burstScope: BurstScope
-        let burstExpansionEpoch: Int
-        let livePhotoPairsEpoch: Int
-        let livePhotoExpansionEpoch: Int
-        let similarityEpoch: Int
-    }
+    @ObservationIgnored private var folderLabelCache = FolderLabelCache()
+    @ObservationIgnored private var catalogCache = PhotoCatalogCache()
+    @ObservationIgnored private var activeSimilarityCache = ActiveSimilarityGroupsCache()
+    @ObservationIgnored private var visibleCache = VisiblePhotosCache()
+    @ObservationIgnored private var gridProjectionCache = GridProjectionCache()
+    @ObservationIgnored private var livePhotoCache = LivePhotoDerivedCache()
 
-    @ObservationIgnored private var visibleVersion = 0
-    @ObservationIgnored private var similarityEpoch = 0
-    @ObservationIgnored private var activeSimilarityGroupsCache: (listEpoch: Int, similarityEpoch: Int, groups: [SimilarityGroup])?
-    @ObservationIgnored private var visibleCache: (version: Int, keeping: URL?, photos: [Photo], indexByURL: [URL: Int]?)?
-    @ObservationIgnored internal private(set) var visibleBuildCount = 0
-    @ObservationIgnored private var burstCache: (epoch: Int, rule: StackRule, scope: BurstScope, members: [URL: BurstMember])?
-    @ObservationIgnored private var burstExpansionEpoch = 0
-    @ObservationIgnored private var livePhotoPairsEpoch = 0
-    @ObservationIgnored private var livePhotoExpansionEpoch = 0
-    @ObservationIgnored private var gridProjectionRevision = 0
-    @ObservationIgnored private var gridProjectionCache: (key: GridProjectionKey, snapshot: GridProjectionSnapshot)?
-    @ObservationIgnored internal private(set) var gridProjectionBuildCount = 0
-    @ObservationIgnored private var videoCountCache: (epoch: Int, count: Int)?
-    @ObservationIgnored internal private(set) var videoCountBuildCount = 0
-    @ObservationIgnored private var folderLabelsCache: (ids: [ObjectIdentifier], labels: [URL: String])?
-    @ObservationIgnored internal private(set) var folderLabelsBuildCount = 0
+    internal var visibleBuildCount: Int { visibleCache.buildCount }
+    internal var gridProjectionBuildCount: Int { gridProjectionCache.buildCount }
+    internal var videoCountBuildCount: Int { catalogCache.videoCountBuildCount }
+    internal var folderLabelsBuildCount: Int { folderLabelCache.buildCount }
 
     /// Total video count in `photos`, cached with `listEpoch`.
     public var videoCount: Int {
         let all = photos
-        if let cache = videoCountCache, cache.epoch == listEpoch {
-            return cache.count
-        }
-        let count = all.reduce(0) { $0 + ($1.isVideo ? 1 : 0) }
-        videoCountCache = (listEpoch, count)
-        videoCountBuildCount &+= 1
-        return count
+        return catalogCache.videoCount(in: all)
     }
 
     private func effectiveKeepingURL(for currentFilter: PhotoFilter) -> URL? {
@@ -279,24 +203,14 @@ public final class FolderModel {
         return currentFilter.matches(photos[index]) ? nil : currentURL
     }
 
-    private func visibleIndex(of url: URL) -> Int? {
+    func visibleIndex(of url: URL) -> Int? {
         _ = photos
         let currentFilter = filter
         if !isSimilarityActive && !currentFilter.isNarrowing && currentFilter.isDefaultSort {
             return position(of: url)
         }
         _ = visible
-        guard var cache = visibleCache else { return nil }
-        if cache.indexByURL == nil {
-            var map: [URL: Int] = [:]
-            map.reserveCapacity(cache.photos.count)
-            for (index, photo) in cache.photos.enumerated() where map[photo.url] == nil {
-                map[photo.url] = index
-            }
-            cache.indexByURL = map
-            visibleCache = cache
-        }
-        return cache.indexByURL?[url]
+        return visibleCache.cachedIndex(of: url)
     }
 
     /// Photos passing the active filter and sort, ignoring any active similarity session snapshot.
@@ -305,16 +219,14 @@ public final class FolderModel {
         let currentFilter = filter
         guard currentFilter.isNarrowing || !currentFilter.isDefaultSort else { return all }
         let keeping = effectiveKeepingURL(for: currentFilter)
-        if !isSimilarityActive, let cache = visibleCache, cache.version == visibleVersion, cache.keeping == keeping {
-            return cache.photos
+        if isSimilarityActive {
+            let labels = currentFilter.sortKey.usesFolderLabels ? folderLabels : [:]
+            return currentFilter.apply(to: all, keeping: keeping, folderLabels: labels)
         }
-        let labels = currentFilter.sortKey.usesFolderLabels ? folderLabels : [:]
-        let result = currentFilter.apply(to: all, keeping: keeping, folderLabels: labels)
-        if !isSimilarityActive {
-            visibleCache = (visibleVersion, keeping, result, nil)
-            visibleBuildCount &+= 1
+        return visibleCache.photos(keeping: keeping, isSimilarity: false) {
+            let labels = currentFilter.sortKey.usesFolderLabels ? folderLabels : [:]
+            return currentFilter.apply(to: all, keeping: keeping, folderLabels: labels)
         }
-        return result
     }
 
     /// The photos that pass the filter, in the chosen order: what Grid shows and what the arrow keys walk. The
@@ -325,21 +237,18 @@ public final class FolderModel {
         if let groups = activeSimilarityGroups {
             // Register dependency on `photos` so `withObservationTracking` observes in-place decision updates on cache hits.
             _ = photos
-            if let cache = visibleCache, cache.version == visibleVersion, cache.keeping == nil {
-                return cache.photos
-            }
-            var result: [Photo] = []
-            result.reserveCapacity(groups.reduce(0) { $0 + $1.memberURLs.count })
-            for group in groups {
-                for url in group.memberURLs {
-                    if let photo = photo(for: url) {
-                        result.append(photo)
+            return visibleCache.photos(keeping: nil, isSimilarity: true) {
+                var result: [Photo] = []
+                result.reserveCapacity(groups.reduce(0) { $0 + $1.memberURLs.count })
+                for group in groups {
+                    for url in group.memberURLs {
+                        if let photo = photo(for: url) {
+                            result.append(photo)
+                        }
                     }
                 }
+                return result
             }
-            visibleCache = (visibleVersion, nil, result, nil)
-            visibleBuildCount &+= 1
-            return result
         }
         return filteredVisible
     }
@@ -398,26 +307,15 @@ public final class FolderModel {
         for source in sources { source.retryAndFlush() }
     }
 
-    private struct ContentIDCacheKey: Hashable, Sendable {
-        let url: URL
-        let fileSize: Int
-        let modificationDate: Date
-    }
-
-    private typealias LivePhotoQueueItem = LivePhotoResolutionQueue<ContentIDCacheKey, PhotoFormat>.Item
+    private typealias LivePhotoQueueItem = LivePhotoResolutionQueue<LivePhotoDerivedCache.ContentIDKey, PhotoFormat>.Item
 
     @ObservationIgnored public var onEmptyWithSubfolders: (([URL]) -> Void)?
     @ObservationIgnored private var injectedWriter: SidecarWriteQueue?
     @ObservationIgnored private var observerTokens: [(source: FolderSource, id: UUID)] = []
     @ObservationIgnored private var sourcesByFolder: [URL: FolderSource] = [:]
-    @ObservationIgnored private var positionCache: [URL: Int] = [:]
-    @ObservationIgnored private var positionCacheEpoch = -1
-    @ObservationIgnored private var contentIdentifierCache: [ContentIDCacheKey: ContentIdentifier?] = [:]
-    @ObservationIgnored private var stillURLByVideoURL: [URL: URL] = [:]
-    @ObservationIgnored private var splitStillURLByVideoURL: [URL: URL] = [:]
     @ObservationIgnored private var listCoalescer = ListRebuildCoalescer()
     @ObservationIgnored private var listCoalesceTask: Task<Void, Never>?
-    @ObservationIgnored private var livePhotoQueue = LivePhotoResolutionQueue<ContentIDCacheKey, PhotoFormat>()
+    @ObservationIgnored private var livePhotoQueue = LivePhotoResolutionQueue<LivePhotoDerivedCache.ContentIDKey, PhotoFormat>()
     @ObservationIgnored private var livePhotoResolutionTask: Task<Void, Never>?
     @ObservationIgnored internal private(set) var rebuildPhotosCount = 0
     @ObservationIgnored internal private(set) var livePhotoWorkerStartCount = 0
@@ -480,18 +378,16 @@ public final class FolderModel {
 
         applyListCoalescerEvent(.reset)
         photos = []
-        listEpoch &+= 1
-        positionCache.removeAll(keepingCapacity: true)
-        positionCacheEpoch = -1
+        catalogCache.invalidateForListChange()
+        activeSimilarityCache.invalidateForListChange()
         if livePhotoQueue.reset() {
             livePhotoResolutionTask?.cancel()
         }
         livePhotoResolutionTask = nil
         livePhotoPairs = [:]
-        stillURLByVideoURL = [:]
+        livePhotoCache.invalidatePairs()
         splitLivePhotoStills = []
         splitLivePhotoPairs = [:]
-        splitStillURLByVideoURL = [:]
         isResolvingLivePhotos = false
         currentURL = nil
         selection.removeAll()
@@ -622,12 +518,10 @@ public final class FolderModel {
         }
         livePhotoResolutionTask = nil
         livePhotoPairs = [:]
-        stillURLByVideoURL = [:]
         splitLivePhotoStills = []
         splitLivePhotoPairs = [:]
-        splitStillURLByVideoURL = [:]
+        livePhotoCache.invalidateAll()
         isResolvingLivePhotos = false
-        contentIdentifierCache.removeAll(keepingCapacity: true)
         applyListCoalescerEvent(.beginBatch)
         for source in sources {
             source.reload()
@@ -716,7 +610,7 @@ public final class FolderModel {
                             contentIdentifier: existingPair.contentIdentifier
                         )
                     }
-                } else if let stillURL = stillURLByVideoURL[photo.url],
+                } else if let stillURL = livePhotoCache.stillURL(forVideoURL: photo.url),
                           let index = position(of: stillURL),
                           let existingVideo = photos[index].livePhotoVideo {
                     photos[index].livePhotoVideo = Photo.LivePhotoVideo(
@@ -754,33 +648,16 @@ public final class FolderModel {
         rebuildPhotosCount &+= 1
         let rawMerged = sources.flatMap(\.photos).sorted(by: Photo.isOrderedBefore)
         let candidates = LivePhotoPairing.candidateFiles(in: rawMerged)
-        var identifiers: [URL: ContentIdentifier] = [:]
-        var uncached: [(key: ContentIDCacheKey, format: PhotoFormat)] = []
-        var seenUncached = Set<ContentIDCacheKey>()
-
-        for candidate in candidates {
-            let cacheKey = ContentIDCacheKey(
-                url: candidate.url,
-                fileSize: candidate.fileSize,
-                modificationDate: candidate.modificationDate
-            )
-            if let cached = contentIdentifierCache[cacheKey] {
-                if let id = cached {
-                    identifiers[candidate.url] = id
-                }
-            } else if seenUncached.insert(cacheKey).inserted {
-                uncached.append((cacheKey, candidate.format))
-            }
-        }
+        let (identifiers, uncached) = livePhotoCache.partitionCandidates(candidates)
 
         if !removed.isEmpty {
             for url in removed {
                 splitLivePhotoStills.remove(url)
-                if let stillURL = splitStillURLByVideoURL[url] {
+                if let stillURL = livePhotoCache.splitStillURL(forVideoURL: url) {
                     splitLivePhotoStills.remove(stillURL)
                 }
                 livePhotoExpansion.removeOverride(url)
-                if let stillURL = stillURLByVideoURL[url] {
+                if let stillURL = livePhotoCache.stillURL(forVideoURL: url) {
                     livePhotoExpansion.removeOverride(stillURL)
                 }
             }
@@ -792,9 +669,8 @@ public final class FolderModel {
             splitStillURLs: splitLivePhotoStills
         )
         livePhotoPairs = paired.pairs
-        stillURLByVideoURL = paired.stillByVideoURL
+        livePhotoCache.updatePairs(from: paired)
         splitLivePhotoPairs = paired.splitPairs
-        splitStillURLByVideoURL = paired.splitStillByVideoURL
 
         if let current = currentURL, let mappedStill = paired.stillByVideoURL[current], !livePhotoExpansion.isExpanded(mappedStill) {
             currentURL = mappedStill
@@ -809,10 +685,9 @@ public final class FolderModel {
         let merged = paired.photos
         let oldIndex = currentIndex ?? 0
         photos = merged
-        listEpoch &+= 1
-        positionCache.removeAll(keepingCapacity: true)
-        positionCacheEpoch = -1
-        registerScannedFolderAliasesIfCached()
+        catalogCache.invalidateForListChange()
+        activeSimilarityCache.invalidateForListChange()
+        folderLabelCache.registerScannedFolderAliases(for: sources)
         content = resolvedContent(hasPhotos: !merged.isEmpty)
 
         if merged.isEmpty {
@@ -874,9 +749,9 @@ public final class FolderModel {
 
     nonisolated private static func resolveContentIdentifiers(
         for batch: [LivePhotoQueueItem]
-    ) async -> [(ContentIDCacheKey, ContentIdentifier?)] {
-        await withTaskGroup(of: (ContentIDCacheKey, ContentIdentifier?)?.self) { group in
-            var results: [(ContentIDCacheKey, ContentIdentifier?)] = []
+    ) async -> [(LivePhotoDerivedCache.ContentIDKey, ContentIdentifier?)] {
+        await withTaskGroup(of: (LivePhotoDerivedCache.ContentIDKey, ContentIdentifier?)?.self) { group in
+            var results: [(LivePhotoDerivedCache.ContentIDKey, ContentIdentifier?)] = []
             results.reserveCapacity(batch.count)
             var next = 0
             let width = min(8, batch.count)
@@ -925,9 +800,7 @@ public final class FolderModel {
                       self.livePhotoQueue.finishBatch(batch.map(\.key), generation: mine) else {
                     return
                 }
-                for (key, id) in resolved {
-                    self.contentIdentifierCache[key] = id
-                }
+                self.livePhotoCache.storeContentIdentifiers(resolved)
                 if !resolved.isEmpty {
                     resolvedAny = true
                 }
@@ -1000,15 +873,7 @@ public final class FolderModel {
     }
 
     private func position(of url: URL) -> Int? {
-        if positionCacheEpoch != listEpoch {
-            positionCache.removeAll(keepingCapacity: true)
-            positionCache.reserveCapacity(photos.count)
-            for (i, photo) in photos.enumerated() where positionCache[photo.url] == nil {
-                positionCache[photo.url] = i
-            }
-            positionCacheEpoch = listEpoch
-        }
-        return positionCache[url]
+        catalogCache.position(of: url, in: photos)
     }
 
     /// Returns the photo in `photos` matching `url` in `O(1)` time.
@@ -1118,7 +983,7 @@ public final class FolderModel {
 
     /// One-based position of `url` in `visible` (B-44). Maps a Live Photo video URL to its still photo.
     public func visiblePosition(for url: URL) -> PhotoPosition? {
-        let canonical = stillURLByVideoURL[url] ?? url
+        let canonical = livePhotoCache.canonicalURL(for: url)
         guard let offset = visibleIndex(of: canonical) else { return nil }
         return PhotoPosition(zeroBasedIndex: offset, total: visible.count)
     }
@@ -1167,7 +1032,7 @@ public final class FolderModel {
     }
 
     public func decision(for url: URL) -> Decision? {
-        let canonical = stillURLByVideoURL[url] ?? url
+        let canonical = livePhotoCache.canonicalURL(for: url)
         guard let i = position(of: canonical) else { return nil }
         return photos[i].decision
     }
@@ -1175,7 +1040,7 @@ public final class FolderModel {
     public var currentPhoto: Photo? {
         if let i = currentIndex { return visible[i] }
         guard let currentURL,
-              let stillURL = stillURLByVideoURL[currentURL],
+              let stillURL = livePhotoCache.stillURL(forVideoURL: currentURL),
               let pair = livePhotoPairs[stillURL],
               let stillIndex = position(of: stillURL) else { return nil }
         var video = pair.video
@@ -1184,10 +1049,7 @@ public final class FolderModel {
         return video
     }
 
-    // MARK: bursts
-
-    /// True when photo stacking is turned on.
-    public var isBurstGroupingEnabled: Bool { stackRule.isEnabled }
+    // MARK: cached projections
 
     /// Multi-frame stack membership keyed by photo URL, computed over the full list in capture-time order.
     /// Cached across decision edits; recomputed only when the photo list/capture times, `stackRule`, or `burstScope` change.
@@ -1195,39 +1057,8 @@ public final class FolderModel {
         let all = photos
         let rule = stackRule
         let scope = burstScope
-        guard rule.isEnabled else { return [:] }
-        if let cache = burstCache, cache.epoch == listEpoch, cache.rule == rule, cache.scope == scope {
-            return cache.members
-        }
-        let computed = BurstGrouping.members(in: all, rule: rule, scope: scope)
-        burstCache = (listEpoch, rule, scope, computed)
-        return computed
+        return catalogCache.burstMembers(in: all, rule: rule, scope: scope)
     }
-
-    /// The burst membership of `url`, or nil when burst grouping is off or the photo is not part of a multi-frame burst.
-    public func burstMember(for url: URL) -> BurstMember? { burstMembers[url] }
-
-    /// The active photo's burst membership, if any.
-    public var currentBurstMember: BurstMember? { currentURL.flatMap { burstMember(for: $0) } }
-
-    /// Visual burst connection marks for `displayed`. Empty (all nil) when burst grouping is off or not sorted by capture time.
-    public func burstMarks(for displayed: [Photo]) -> [BurstMark?] {
-        guard !isSimilarityActive, stackRule.isEnabled, filter.sortKey == .captureTime else {
-            return Array(repeating: nil, count: displayed.count)
-        }
-        var members = burstMembers
-        if !livePhotoPairs.isEmpty {
-            for (videoURL, stillURL) in stillURLByVideoURL {
-                if let member = members[stillURL] {
-                    members[videoURL] = member
-                }
-            }
-        }
-        return BurstGrouping.marks(for: displayed, members: members)
-    }
-
-    /// True when bursts can be grouped and collapsed in Grid.
-    public var canCollapseBursts: Bool { !isSimilarityActive && stackRule.isEnabled && filter.sortKey == .captureTime }
 
     /// Cached Grid projection containing projected entries, URL index lookup, and Live Photo/burst summaries (B-53).
     public var gridProjection: GridProjectionSnapshot {
@@ -1242,43 +1073,33 @@ public final class FolderModel {
         let activeSimilarity = similarityGroups != nil
         let keeping = activeSimilarity ? nil : effectiveKeepingURL(for: currentFilter)
 
-        let key = GridProjectionKey(
-            listEpoch: listEpoch,
-            visibleVersion: visibleVersion,
+        return gridProjectionCache.snapshot(
+            listEpoch: catalogCache.listEpoch,
+            visibleVersion: visibleCache.version,
             effectiveKeeping: keeping,
             stackRule: rule,
             burstScope: scope,
-            burstExpansionEpoch: burstExpansionEpoch,
-            livePhotoPairsEpoch: livePhotoPairsEpoch,
-            livePhotoExpansionEpoch: livePhotoExpansionEpoch,
-            similarityEpoch: similarityEpoch
-        )
-        if let cache = gridProjectionCache, cache.key == key {
-            return cache.snapshot
+            similarityEpoch: activeSimilarityCache.similarityEpoch
+        ) { revision in
+            Perf.measure(.gridEntries) {
+                let shown = visible
+                let collapsible = !activeSimilarity && rule.isEnabled && currentFilter.sortKey == .captureTime
+                let members = collapsible ? burstMembers : [:]
+                let allowExpandedVideo = !activeSimilarity && !(currentFilter.isNarrowing && currentFilter.mediaType == .photos)
+                let effectiveLivePhotoExpansion = activeSimilarity ? LivePhotoExpansionState(defaultMode: .collapsed) : lpExpansion
+                return GridProjectionSnapshot.build(
+                    revision: revision,
+                    shown: shown,
+                    canCollapseBursts: collapsible,
+                    burstMembers: members,
+                    burstExpansion: bExpansion,
+                    livePhotoPairs: pairs,
+                    livePhotoExpansion: effectiveLivePhotoExpansion,
+                    allowExpandedVideo: allowExpandedVideo,
+                    trustPhotoLivePhotoFlag: true
+                )
+            }
         }
-
-        let snapshot = Perf.measure(.gridEntries) {
-            let shown = visible
-            let collapsible = !activeSimilarity && rule.isEnabled && currentFilter.sortKey == .captureTime
-            let members = collapsible ? burstMembers : [:]
-            let allowExpandedVideo = !activeSimilarity && !(currentFilter.isNarrowing && currentFilter.mediaType == .photos)
-            let effectiveLivePhotoExpansion = activeSimilarity ? LivePhotoExpansionState(defaultMode: .collapsed) : lpExpansion
-            gridProjectionRevision &+= 1
-            return GridProjectionSnapshot.build(
-                revision: gridProjectionRevision,
-                shown: shown,
-                canCollapseBursts: collapsible,
-                burstMembers: members,
-                burstExpansion: bExpansion,
-                livePhotoPairs: pairs,
-                livePhotoExpansion: effectiveLivePhotoExpansion,
-                allowExpandedVideo: allowExpandedVideo,
-                trustPhotoLivePhotoFlag: true
-            )
-        }
-        gridProjectionBuildCount &+= 1
-        gridProjectionCache = (key, snapshot)
-        return snapshot
     }
 
     /// Grid cells after folding collapsed multi-frame bursts and expanding any expanded Live Photo pairs.
@@ -1289,421 +1110,80 @@ public final class FolderModel {
     /// Still URL for `url` when it belongs to a Live Photo pair (still or paired MOV), else nil.
     public func livePhotoStillURL(for url: URL) -> URL? {
         if livePhotoPairs[url] != nil { return url }
-        return stillURLByVideoURL[url]
-    }
-
-    /// Distinct Live Photo still URLs currently visible as expandable cells in Grid (excludes collapsed burst covers).
-    public var visibleLivePhotoStillURLs: Set<URL> {
-        gridProjection.visibleLivePhotoStillURLs
-    }
-
-    /// True when every visible Live Photo in Grid is expanded (or default mode is expanded when none are visible).
-    public var areAllLivePhotosExpanded: Bool {
-        gridProjection.areAllLivePhotosExpanded
-    }
-
-    /// Toggles a single Live Photo pair between collapsed (1 cell) and expanded (2 cells) in Grid.
-    public func toggleLivePhoto(_ stillURL: URL) {
-        livePhotoExpansion.toggle(stillURL)
-        normalizeSelectionForCollapsedLivePhotos()
-    }
-
-    /// Expands or collapses the given Live Photo pairs together in Grid.
-    public func toggleLivePhotos(_ stillURLs: Set<URL>) {
-        guard !stillURLs.isEmpty else { return }
-        let allExpanded = stillURLs.allSatisfy { livePhotoExpansion.isExpanded($0) }
-        for stillURL in stillURLs {
-            if allExpanded {
-                livePhotoExpansion.setCollapsed(stillURL)
-            } else {
-                livePhotoExpansion.setExpanded(stillURL)
-            }
-        }
-        normalizeSelectionForCollapsedLivePhotos()
-    }
-
-    /// Switches all Live Photo pairs between collapsed and expanded, returning the new default mode.
-    @discardableResult
-    public func toggleAllLivePhotos() -> LivePhotoExpansionState.DefaultMode {
-        let mode = livePhotoExpansion.toggleAll(in: visibleLivePhotoStillURLs)
-        normalizeSelectionForCollapsedLivePhotos()
-        return mode
-    }
-
-    /// Applies a new global default Live Photo Grid expansion mode.
-    public func setLivePhotoDefaultExpansionMode(_ mode: LivePhotoExpansionState.DefaultMode) {
-        livePhotoExpansion.setAll(mode)
-        normalizeSelectionForCollapsedLivePhotos()
+        return livePhotoCache.stillURL(forVideoURL: url)
     }
 
     /// Still URL for `url` when it belongs to a currently split Live Photo pair, else nil.
     public func splitLivePhotoStillURL(for url: URL) -> URL? {
         if splitLivePhotoPairs[url] != nil { return url }
-        return splitStillURLByVideoURL[url]
+        return livePhotoCache.splitStillURL(forVideoURL: url)
     }
 
-    /// Paired Live Photo still URLs among `targets` that can be split into separate items.
-    public func splittableLivePhotoStillURLs(for targets: [URL]) -> Set<URL> {
-        Set(targets.compactMap { livePhotoStillURL(for: $0) })
+    // MARK: extension helpers
+
+    func assignCurrentURL(_ url: URL?) {
+        currentURL = url
     }
 
-    /// Split Live Photo still URLs among `targets` that can be rejoined into pairs.
-    public func rejoinableLivePhotoStillURLs(for targets: [URL]) -> Set<URL> {
-        Set(targets.compactMap { splitLivePhotoStillURL(for: $0) })
+    func assignSimilarityGroups(_ groups: [SimilarityGroup]?) {
+        similarityGroups = groups
     }
 
-    /// Splits paired Live Photos into separate still and MOV items in the current session,
-    /// copying existing metadata to both sidecars without modifying original files (ADR-018, B-36).
-    @discardableResult
-    public func splitLivePhotos(_ stillURLs: Set<URL>) -> Int {
-        var splitCount = 0
-        for stillURL in stillURLs {
-            guard let pair = livePhotoPairs[stillURL],
-                  let stillIndex = position(of: stillURL) else { continue }
-            let still = photos[stillIndex]
-            let shouldCopyMetadata = !still.decision.isUndecided
-                || still.sidecar.file != nil
-                || still.sidecar.labelPreservation != .managed
-            if shouldCopyMetadata {
-                source(for: still.url)?.applyDecision(
-                    still.decision,
-                    labelPreservation: still.sidecar.labelPreservation,
-                    to: still.url
-                )
-                source(for: pair.video.url)?.applyDecision(
-                    still.decision,
-                    labelPreservation: still.sidecar.labelPreservation,
-                    to: pair.video.url
-                )
-            }
-            splitLivePhotoStills.insert(stillURL)
-            livePhotoExpansion.removeOverride(stillURL)
-            splitCount += 1
-        }
-        guard splitCount > 0 else { return 0 }
+    func mutateSelection(_ body: (inout Selection) -> Void) {
+        body(&selection)
+    }
+
+    func mutateLoupeSelection(_ body: (inout Selection) -> Void) {
+        body(&loupeSelection)
+    }
+
+    func applyDecisionDirectly(_ decision: Decision, labelPreservation: SidecarInfo.LabelPreservation, to url: URL) {
+        source(for: url)?.applyDecision(decision, labelPreservation: labelPreservation, to: url)
+    }
+
+    func insertSplitLivePhotoStill(_ url: URL) {
+        splitLivePhotoStills.insert(url)
+    }
+
+    func removeSplitLivePhotoStill(_ url: URL) -> Bool {
+        splitLivePhotoStills.remove(url) != nil
+    }
+
+    func forceFlushListRebuild() {
         applyListCoalescerEvent(.forceFlush(removed: []))
-        return splitCount
     }
 
-    /// Rejoins previously split Live Photo pairs in the current session (ADR-018, B-36).
-    @discardableResult
-    public func rejoinLivePhotos(_ stillURLs: Set<URL>) -> Int {
-        var rejoinedCount = 0
-        for stillURL in stillURLs {
-            if splitLivePhotoStills.remove(stillURL) != nil {
-                rejoinedCount += 1
-            }
-        }
-        guard rejoinedCount > 0 else { return 0 }
-        applyListCoalescerEvent(.forceFlush(removed: []))
-        return rejoinedCount
-    }
-
-    /// Builds a trash plan for `targets`, keeping paired Live Photo files together (ADR-018, B-36).
-    public func trashPlan(for targets: [URL]) -> LivePhotoTrashPlan {
+    func buildLivePhotoTrashPlan(for targets: [URL]) -> LivePhotoTrashPlan {
         LivePhotoTrashPlan.plan(
             targets: targets,
             photos: photos,
             livePhotoPairs: livePhotoPairs,
-            stillURLByVideoURL: stillURLByVideoURL
+            stillURLByVideoURL: livePhotoCache.videoToStillMap
         )
     }
 
-    /// Removes files that were moved to the Trash from their owning folder sources.
-    public func removeTrashedURLs(_ urls: Set<URL>) {
-        guard !urls.isEmpty else { return }
-        for source in sources {
-            source.removeTrashed(urls)
-        }
-    }
-
-    private func normalizeSelectionForCollapsedLivePhotos() {
-        let entries = gridEntries
-        let shownPhotos = entries.map(\.photo)
-        let shownURLs = Set(shownPhotos.map(\.url))
-        if let currentURL, !shownURLs.contains(currentURL), let stillURL = stillURLByVideoURL[currentURL], shownURLs.contains(stillURL) {
-            self.currentURL = stillURL
-        }
-        remapSelection(&selection) { url in
-            if !shownURLs.contains(url), let stillURL = stillURLByVideoURL[url] { return stillURL }
-            return url
-        }
-        selection.retain(shownPhotos)
-        let visiblePhotos = visible
-        let visibleURLs = Set(visiblePhotos.map(\.url))
-        remapSelection(&loupeSelection) { url in
-            if !visibleURLs.contains(url), let stillURL = stillURLByVideoURL[url] { return stillURL }
-            return url
-        }
-        loupeSelection.retain(visiblePhotos)
-    }
-
-    /// Multi-frame burst IDs currently visible in Grid.
-    public var visibleBurstIDs: Set<Int> {
-        gridProjection.visibleBurstIDs
-    }
-
-    /// True when every visible burst in Grid is collapsed (or default mode is collapsed when no bursts exist).
-    public var areAllBurstsCollapsed: Bool {
-        gridProjection.areAllBurstsCollapsed
-    }
-
-    /// Index in `gridEntries` for `url`, matching either a visible cell or a hidden frame inside a collapsed stack.
-    public func gridIndex(for url: URL) -> Int? {
-        gridProjection.index(for: url)
-    }
-
-    /// The active photo's cell index in Grid.
-    public var currentGridIndex: Int? {
-        currentURL.flatMap { gridProjection.index(for: $0) }
-    }
-
-    /// All visible photos in the active photo's burst, for Loupe's burst mini-filmstrip.
-    public var currentBurstPhotos: [Photo] {
-        guard canCollapseBursts, let currentURL else { return [] }
-        return BurstGrouping.burstPhotos(for: currentURL, in: visible, members: burstMembers)
-    }
-
-    /// Returns collapsed burst IDs represented by any URL in `urls`.
-    public func collapsedBurstIDs(for urls: [URL]) -> Set<Int> {
-        guard canCollapseBursts, !urls.isEmpty else { return [] }
-        let projection = gridProjection
-        var ids = Set<Int>()
-        for url in urls {
-            guard let index = projection.index(for: url),
-                  case .collapsed(let burstID, _, _) = projection.entries[index].burst else { continue }
-            ids.insert(burstID)
-        }
-        return ids
-    }
-
-    /// Toggles a single burst between collapsed and expanded in Grid.
-    public func toggleBurst(_ burstID: Int) {
-        burstExpansion.toggle(burstID)
-        normalizeSelectionForCollapsedBursts()
-    }
-
-    /// Expands the given burst IDs inline in Grid.
-    public func expandBursts(_ burstIDs: Set<Int>) {
-        guard !burstIDs.isEmpty else { return }
-        for id in burstIDs { burstExpansion.setExpanded(id) }
-    }
-
-    /// Switches all bursts between collapsed and expanded, returning the new default mode.
-    @discardableResult
-    public func toggleAllBursts() -> BurstExpansionState.DefaultMode {
-        let mode = burstExpansion.toggleAll(in: visibleBurstIDs)
-        normalizeSelectionForCollapsedBursts()
-        return mode
-    }
-
-    /// Synchronizes `currentURL` and Grid `selection` with visible Grid cells (B-40).
-    /// Normalizes `currentURL` to the stack cover when it points to a hidden frame inside a collapsed stack.
-    @discardableResult
-    public func normalizeForGridEntry() -> Bool {
-        let projection = gridProjection
-        let shownPhotos = projection.entries.map(\.photo)
-        selection.retain(shownPhotos)
-        guard let currentURL,
-              let index = projection.index(for: currentURL) else {
-            return false
-        }
-        let resolved = projection.entries[index].photo.url
-        guard resolved != currentURL else { return false }
-        self.currentURL = resolved
-        return true
-    }
-
-    private func normalizeSelectionForCollapsedBursts() {
-        let projection = gridProjection
-        let shownPhotos = projection.entries.map(\.photo)
-        selection.retain(shownPhotos)
-        loupeSelection.retain(visible)
-        if let currentURL, let index = projection.index(for: currentURL) {
-            let resolved = projection.entries[index].photo.url
-            if resolved != currentURL {
-                self.currentURL = resolved
-            }
-        }
-    }
-
-    /// Moves the active photo across `gridEntries` (skipping hidden frames inside collapsed stacks).
-    @discardableResult
-    public func moveInGrid(_ step: Step) -> Bool {
-        let projection = gridProjection
-        let entries = projection.entries
-        guard !entries.isEmpty else { return false }
-        let from = currentURL.flatMap { projection.index(for: $0) } ?? 0
-        let to = switch step {
-        case .next: min(from + 1, entries.count - 1)
-        case .previous: max(from - 1, 0)
-        case .first: 0
-        case .last: entries.count - 1
-        }
-        let targetURL = entries[to].photo.url
-        guard targetURL != currentURL else { return false }
-        currentURL = targetURL
-        return true
-    }
-
-    /// Makes the Grid cell at `index` active.
-    @discardableResult
-    public func setCurrentInGrid(index: Int) -> Bool {
-        let entries = gridProjection.entries
-        guard entries.indices.contains(index) else { return false }
-        let targetURL = entries[index].photo.url
-        guard targetURL != currentURL else { return false }
-        currentURL = targetURL
-        return true
-    }
-
-    /// Extends the Grid selection to `index` in `gridEntries`.
-    public func extendSelectionInGrid(toIndex index: Int) {
-        let shown = gridEntries.map(\.photo)
-        guard shown.indices.contains(index) else { return }
-        selection.extend(to: shown[index].url, from: currentURL, in: shown)
-        currentURL = shown[index].url
-    }
-
-    /// Handles a Grid click across `gridEntries` so range selection never selects hidden frames inside collapsed bursts.
-    public func clickInGrid(_ url: URL, mode: ClickMode) {
-        let shown = gridEntries.map(\.photo)
-        guard shown.contains(where: { $0.url == url }) else { return }
-        switch mode {
-        case .replace: selection.select(only: url)
-        case .toggle: selection.toggle(url)
-        case .range: selection.extend(to: url, from: currentURL, in: shown)
-        }
-        currentURL = url
-    }
-
-    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst in Grid, including collapsed stacks.
-    @discardableResult
-    public func moveBurstInGrid(direction: Int) -> Bool {
-        guard canCollapseBursts else { return false }
-        let projection = gridProjection
-        let entries = projection.entries
-        guard !entries.isEmpty else { return false }
-        let from = currentURL.flatMap { projection.index(for: $0) } ?? 0
-        let to = BurstGrouping.stepInGrid(entries: entries, current: from, direction: direction)
-        let targetURL = entries[to].photo.url
-        guard targetURL != currentURL else { return false }
-        currentURL = targetURL
-        return true
-    }
-
-    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst run in `visible`.
-    /// Returns whether the current photo changed.
-    @discardableResult
-    public func moveBurst(direction: Int) -> Bool {
-        guard stackRule.isEnabled, filter.sortKey == .captureTime else { return false }
-        let shown = visible
-        guard !shown.isEmpty else { return false }
-        let from = currentIndex ?? 0
-        let to = BurstGrouping.step(in: shown, current: from, direction: direction, members: burstMembers)
-        guard to != from || currentURL == nil else { return false }
-        currentURL = shown[to].url
-        return true
-    }
-
-    /// Rejects every other unstarred, unrejected frame in the same burst as `url` (or `currentURL` when nil) as one
-    /// atomic undo step. Existing star ratings (1–5) on sibling frames are preserved.
-    @discardableResult
-    public func rejectRestOfBurst(keeping url: URL? = nil) -> RejectRestResult {
-        guard let keeper = url ?? currentURL else { return .empty }
-        return rejectRestOfBurst(keeping: [keeper])
-    }
-
-    /// Computes what `rejectRestOfBurst(keeping:)` would reject without mutating decisions.
-    public func planRejectRestOfBurst(keeping keepers: Set<URL>) -> RejectRestResult {
-        guard stackRule.isEnabled, !keepers.isEmpty else { return .empty }
-        return BurstGrouping.rejectRest(keeping: keepers, in: photos, members: burstMembers)
-    }
-
-    /// Rejects every other unstarred, unrejected frame in the stack(s) touched by `keepers` as one atomic undo step.
-    /// Every photo in `keepers` and every sibling with a star rating (1–5) is preserved.
-    @discardableResult
-    public func rejectRestOfBurst(keeping keepers: Set<URL>) -> RejectRestResult {
-        guard stackRule.isEnabled, !keepers.isEmpty else { return .empty }
-        let result = BurstGrouping.rejectRest(keeping: keepers, in: photos, members: burstMembers)
-        guard !result.rejected.isEmpty else { return result }
-        var changes: [DecisionChange] = []
-        changes.reserveCapacity(result.rejected.count)
-        for target in result.rejected {
-            guard let index = position(of: target), let owner = source(for: target) else { continue }
-            let before = photos[index].decision
-            let after = Decision(rating: .rejected, label: before.label)
-            guard after != before else { continue }
-            let preservation = photos[index].sidecar.labelPreservation
-            changes.append(DecisionChange(
-                url: target,
-                before: before,
-                after: after,
-                labelPreservationBefore: preservation,
-                labelPreservationAfter: preservation
-            ))
-            owner.applyDecision(after, labelPreservation: preservation, to: target)
-        }
-        undoStack.record(UndoStep(name: "Reject Rest of Stack", changes: changes))
-        return result
-    }
-
-    /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) active similarity group.
-    /// Returns whether the current photo changed.
-    @discardableResult
-    public func moveSimilarityGroup(direction: Int) -> Bool {
-        guard let groups = activeSimilarityGroups,
-              let target = SimilarityActions.step(in: groups, currentURL: currentURL, direction: direction),
-              target != currentURL
-        else { return false }
-        currentURL = target
-        return true
-    }
-
-    /// True when any active multi-photo similarity group contains at least one canonicalized URL from `keepers`.
-    public func hasActiveSimilarityGroup(for keepers: Set<URL>) -> Bool {
-        guard let groups = activeSimilarityGroups, !keepers.isEmpty else { return false }
-        let canonical = Set(keepers.map { stillURLByVideoURL[$0] ?? $0 })
-        return groups.contains { group in
-            group.memberURLs.count >= 2 && group.memberURLs.contains { canonical.contains($0) }
-        }
-    }
-
-    /// Computes what `applySimilarityAction(_:keeping:)` would change without mutating decisions.
-    public func planSimilarityAction(_ action: SimilarityAction, keeping keepers: Set<URL>) -> SimilarityActionResult {
-        guard let groups = activeSimilarityGroups, !keepers.isEmpty else { return .empty(for: action) }
-        let canonical = Set(keepers.map { stillURLByVideoURL[$0] ?? $0 })
-        return SimilarityActions.siblingTargets(for: action, keeping: canonical, in: groups, photos: photos)
-    }
-
-    /// Applies a sibling action to the active similarity group(s) touched by `keepers` as one atomic undo step.
-    @discardableResult
-    public func applySimilarityAction(_ action: SimilarityAction, keeping keepers: Set<URL>) -> SimilarityActionResult {
-        guard let groups = activeSimilarityGroups, !keepers.isEmpty else { return .empty(for: action) }
-        let canonical = Set(keepers.map { stillURLByVideoURL[$0] ?? $0 })
-        let result = SimilarityActions.siblingTargets(for: action, keeping: canonical, in: groups, photos: photos)
-        guard !result.changes.isEmpty else { return result }
-
+    func applyDecisionBatch(_ updates: [(url: URL, decision: Decision)], undoStepName: String) {
+        guard !updates.isEmpty else { return }
         var undoChanges: [DecisionChange] = []
-        undoChanges.reserveCapacity(result.changes.count)
-        for change in result.changes {
-            guard let index = position(of: change.url), let owner = source(for: change.url) else { continue }
+        undoChanges.reserveCapacity(updates.count)
+        for update in updates {
+            guard let index = position(of: update.url), let owner = source(for: update.url) else { continue }
             let before = photos[index].decision
-            guard change.to != before else { continue }
-            let preservation = photos[index].sidecar.labelPreservation
+            guard update.decision != before else { continue }
+            let preservationBefore = photos[index].sidecar.labelPreservation
+            let preservationAfter: SidecarInfo.LabelPreservation = update.decision.label != before.label ? .managed : preservationBefore
             undoChanges.append(DecisionChange(
-                url: change.url,
+                url: update.url,
                 before: before,
-                after: change.to,
-                labelPreservationBefore: preservation,
-                labelPreservationAfter: preservation
+                after: update.decision,
+                labelPreservationBefore: preservationBefore,
+                labelPreservationAfter: preservationAfter
             ))
-            owner.applyDecision(change.to, labelPreservation: preservation, to: change.url)
+            owner.applyDecision(update.decision, labelPreservation: preservationAfter, to: update.url)
         }
         if !undoChanges.isEmpty {
-            undoStack.record(UndoStep(name: action.undoStepName, changes: undoChanges))
+            undoStack.record(UndoStep(name: undoStepName, changes: undoChanges))
         }
-        return result
     }
 
     public enum Step: Sendable { case next, previous, first, last }
@@ -1715,7 +1195,7 @@ public final class FolderModel {
         guard !shown.isEmpty else { return false }
         let from: Int = if let idx = currentIndex {
             idx
-        } else if let currentURL, let stillURL = stillURLByVideoURL[currentURL],
+        } else if let currentURL, let stillURL = livePhotoCache.stillURL(forVideoURL: currentURL),
                   let idx = shown.firstIndex(where: { $0.url == stillURL }) {
             idx
         } else {
@@ -1838,7 +1318,7 @@ public final class FolderModel {
         }
     }
 
-    private func remapSelection(_ target: inout Selection, using transform: (URL) -> URL) {
+    func remapSelection(_ target: inout Selection, using transform: (URL) -> URL) {
         guard !target.isEmpty else { return }
         let remappedURLs = Set(target.urls.map(transform))
         let remappedAnchor = target.anchor.map(transform)
@@ -1873,38 +1353,6 @@ public final class FolderModel {
     /// Changes the filter or sort. Selected photos the filter now hides are dropped from the selection, so
     /// what a cull key reaches is what is on screen (M-19/Q1). The current photo, if hidden, moves to the
     /// nearest shown one at or after it, else the last.
-    /// Activates or clears visual similarity group projection in Grid, Loupe, and Compare (`ADR-020`).
-    public func setSimilarityGroups(_ groups: [SimilarityGroup]?) {
-        similarityGroups = groups
-        if groups == nil {
-            let currentFilter = filter
-            let labels = currentFilter.sortKey.usesFolderLabels ? folderLabels : [:]
-            let matching = (currentFilter.isNarrowing || !currentFilter.isDefaultSort)
-                ? currentFilter.apply(to: photos, folderLabels: labels)
-                : photos
-            selection.retain(matching)
-            loupeSelection.retain(matching)
-            if let currentURL {
-                if !matching.contains(where: { $0.url == currentURL }) {
-                    self.currentURL = nearestShown(to: currentURL, in: matching)
-                }
-            } else {
-                self.currentURL = matching.first?.url
-            }
-            return
-        }
-        let shown = visible
-        selection.retain(shown)
-        loupeSelection.retain(shown)
-        if let currentURL {
-            if visibleIndex(of: currentURL) == nil {
-                self.currentURL = shown.first?.url
-            }
-        } else {
-            self.currentURL = shown.first?.url
-        }
-    }
-
     public func updateFilter(_ change: (inout PhotoFilter) -> Void) {
         var next = filter
         change(&next)
@@ -1931,7 +1379,7 @@ public final class FolderModel {
     public func toggleFilter() { updateFilter { $0.isOn.toggle() } }
 
     /// The shown photo that follows `url` in the full list, else the one before it, else nil.
-    private func nearestShown(to url: URL, in shown: [Photo]) -> URL? {
+    func nearestShown(to url: URL, in shown: [Photo]) -> URL? {
         guard let from = photos.firstIndex(where: { $0.url == url }) else { return shown.first?.url }
         let ids = Set(shown.map(\.url))
         if let after = photos[from...].first(where: { ids.contains($0.url) }) { return after.url }
@@ -1960,7 +1408,7 @@ public final class FolderModel {
         var name = ""
         var seenCanonical = Set<URL>()
         for rawURL in urls {
-            let url = stillURLByVideoURL[rawURL] ?? rawURL
+            let url = livePhotoCache.canonicalURL(for: rawURL)
             guard seenCanonical.insert(url).inserted else { continue }
             guard let index = position(of: url), let owner = source(for: url) else { continue }
             let before = photos[index].decision
@@ -2018,7 +1466,7 @@ public final class FolderModel {
     /// Where the next write for `photo` goes: the sidecar it has, else the configured naming style's file (M-18).
     public func sidecarTarget(for photo: Photo) -> URL? {
         let canonicalPhoto: Photo
-        if let stillURL = stillURLByVideoURL[photo.url], let idx = position(of: stillURL) {
+        if let stillURL = livePhotoCache.stillURL(forVideoURL: photo.url), let idx = position(of: stillURL) {
             canonicalPhoto = photos[idx]
         } else {
             canonicalPhoto = photo
