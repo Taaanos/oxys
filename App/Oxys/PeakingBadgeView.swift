@@ -1,9 +1,10 @@
+import Canvas
 import SwiftUI
 
 /// Says that focus peaking is on, in which mode, and whether the preview or the RAW was analyzed (V-06). Bottom left,
 /// above the info strip, on the same glass as the truth badge. Text and an icon, never color alone.
 struct PeakingBadgeView: View {
-    let label: LoupeController.PeakingLabel
+    let label: PeakingLabel
 
     var body: some View {
         PlateLabel(text: label.text, systemImage: "scope", tint: Plate.secondary)

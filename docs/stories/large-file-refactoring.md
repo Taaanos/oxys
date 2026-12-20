@@ -75,6 +75,6 @@ These stories reduce multi-turn read size and improve correctness in the four la
 - Leave frame loading, RAW development, and canvas lifecycle code intact.
 
 **Acceptance criteria**
-- [ ] Peaking, clipping, and info-level label builders live in `Packages/` with unit tests.
-- [ ] `LoupeController` delegates overlay state formatting to the new value type.
-- [ ] `make verify` and `make build` pass with zero warnings.
+- [x] Peaking, clipping, and info-level label builders live in `Packages/` with unit tests.
+- [x] `LoupeController` delegates overlay state formatting to the new value type.
+- [x] `make verify` and `make build` pass with zero warnings.

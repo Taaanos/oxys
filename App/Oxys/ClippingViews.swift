@@ -4,14 +4,14 @@ import SwiftUI
 /// The clipped share of the frame, for each overlay that is on, and which pixels were analyzed (V-07). Bottom left,
 /// above the peaking label. Text and an icon, never color alone.
 struct ClippingReadout: View {
-    let label: LoupeController.ClippingLabel
+    let label: ClippingLabel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(label.rows, id: \.title) { row in
                 PlateLabel(text: "\(row.title) \(row.value)", systemImage: row.symbol, tint: Plate.secondary)
             }
-            Text(label.source).foregroundStyle(Plate.secondary).font(.caption)
+            Text(label.source.title).foregroundStyle(Plate.secondary).font(.caption)
         }
         .probeContent()
         .font(.callout.weight(.semibold).monospacedDigit())

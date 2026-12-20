@@ -94,6 +94,17 @@ final class LoupeController {
             return false
         }
 
+        var overlayPixelSource: OverlayPixelSource? {
+            switch self {
+            case .empty, .thumbnail, .screenSize, .video, .failed:
+                nil
+            case .preview(let photo, _, _, _):
+                OverlayPixelSource(showsRaw: photo.showsRaw, isPair: photo.isPair, developed: false)
+            case .raw(let photo, _, _, _):
+                OverlayPixelSource(showsRaw: photo.showsRaw, isPair: photo.isPair, developed: true)
+            }
+        }
+
         mutating func setDeveloping(_ developing: Bool) {
             switch self {
             case .thumbnail(let p, _): self = .thumbnail(photo: p, developing: developing)
@@ -122,39 +133,25 @@ final class LoupeController {
     @ObservationIgnored private var exifLoaded = false
     @ObservationIgnored var compareExifLoaded: () -> Bool = { false }
     /// How much sits on the image (M-18): `I` steps through the levels. The histogram is not a level; `⇧I` owns it. Remembered across launches.
-    enum InfoLevel: Int, CaseIterable, Comparable {
-        case off, name, exif
-        static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
-        var next: Self { Self(rawValue: rawValue + 1) ?? .off }
-        var title: String {
-            switch self {
-            case .off: "Off"
-            case .name: "Filename"
-            case .exif: "EXIF"
-            }
-        }
-        var spoken: String {
-            switch self {
-            case .off: "Info off"
-            case .name: "Filename and rating"
-            case .exif: "Filename, rating, and EXIF"
-            }
-        }
-    }
-    private(set) var infoLevel = InfoLevel(rawValue: UserDefaults.standard.object(forKey: "infoLevel") as? Int ?? 1) ?? .exif {
-        didSet { UserDefaults.standard.set(infoLevel.rawValue, forKey: "infoLevel") }
-    }
-    var showExif: Bool { infoLevel >= .exif }
-    var showInfoStrip: Bool { infoLevel != .off }
+    /// Session-only peaking and clipping flags share this value type (V-06, V-07); their settings stay in UserDefaults.
+    private(set) var overlays = LoupeOverlayState(
+        infoLevel: InfoLevel.fromStoredRawValue(UserDefaults.standard.object(forKey: "infoLevel") as? Int),
+        peaking: .off(mode: PeakingSettings.mode)
+    )
+    var infoLevel: InfoLevel { overlays.infoLevel }
+    var showExif: Bool { overlays.showExif }
+    var showInfoStrip: Bool { overlays.showInfoStrip }
 
     func cycleInfo() {
-        infoLevel = infoLevel.next
-        announce(infoLevel.spoken)
+        let spoken = overlays.cycleInfo()
+        UserDefaults.standard.set(overlays.infoLevel.rawValue, forKey: "infoLevel")
+        announce(spoken)
     }
 
     func setInfoLevel(_ level: InfoLevel) {
-        infoLevel = level
-        announce(level.spoken)
+        let spoken = overlays.setInfoLevel(level)
+        UserDefaults.standard.set(overlays.infoLevel.rawValue, forKey: "infoLevel")
+        announce(spoken)
     }
 
     /// `⇧I`, independent of the level: `I` never shows or hides it.
@@ -208,43 +205,35 @@ final class LoupeController {
     // MARK: focus peaking (V-06)
 
     /// The overlay is on. Not remembered across launches; the mode, color and sensitivity are (Settings → Peaking).
-    private(set) var peakingOn = false
-    private(set) var peakingMode = PeakingSettings.mode
+    var peakingOn: Bool { overlays.peakingOn }
+    var peakingMode: PeakingMode { overlays.peakingMode }
     /// A thumbnail or screen-size frame stands in for the preview: peaking waits for the real frame.
     var showingStandIn: Bool { presented.isStandIn }
     /// The stand-in is a screen-size frame of the photo (P-03), not a disk thumbnail.
     var showingScreenSize: Bool { presented.isScreenSize }
 
     /// What the label over the canvas says: the mode, and which pixels were analyzed. Nil when nothing is painted.
-    struct PeakingLabel: Equatable {
-        let mode: PeakingMode
-        let source: String
-        var text: String { "Peaking: \(mode.title) · \(source)" }
-        var spoken: String { "Focus peaking, \(mode.title), on the \(source.lowercased())" }
-    }
     var peakingLabel: PeakingLabel? {
-        guard !showingStandIn, !presented.isVideo, failure == nil, let photo = shown else { return nil }
-        return peakingLabel(for: photo, developed: developState == .raw)
+        overlays.peakingLabel(for: presented.overlayPixelSource)
     }
 
     /// The label for any photo on screen; Compare's panes call it with their own state (V-09).
     func peakingLabel(for photo: Photo, developed: Bool) -> PeakingLabel? {
-        guard peakingOn else { return nil }
-        return PeakingLabel(mode: peakingMode, source: sourceName(of: photo, developed: developed))
+        overlays.peakingLabel(for: OverlayPixelSource(showsRaw: photo.showsRaw, isPair: photo.isPair, developed: developed))
     }
 
-    private func sourceName(of photo: Photo, developed: Bool) -> String {
-        !photo.showsRaw ? (photo.isPair ? "Camera JPEG" : "File") : developed ? "RAW" : "Preview"
+    private var peakingStyle: PeakingStyle? {
+        overlays.peakingStyle { PeakingSettings.style }
     }
 
     /// `F`: the overlay on or off. A held `F` calls this again on release.
     func togglePeaking() {
         guard canPeak else { return }
         let token = Perf.begin(.peaking)
-        peakingOn.toggle()
+        let spoken = overlays.togglePeaking()
         if peakingOn { livePhoto.cancelPlayback() }
-        paint(token: token) { $0.setPeaking(peakingOn ? PeakingSettings.style : nil, token: $1) }
-        announce(peakingOn ? "Focus peaking on, \(peakingMode.title)" : "Focus peaking off")
+        paint(token: token) { $0.setPeaking(peakingStyle, token: $1) }
+        announce(spoken)
     }
 
     /// `⇧F`: Edges and Fine detail, and the overlay on if it was off, so the change is visible.
@@ -256,12 +245,11 @@ final class LoupeController {
     func setPeakingMode(_ mode: PeakingMode) {
         guard canPeak else { return }
         let token = Perf.begin(.peaking)
-        peakingMode = mode
+        let spoken = overlays.setPeakingMode(mode)
         PeakingSettings.setMode(mode)
-        peakingOn = true
         livePhoto.cancelPlayback()
-        paint(token: token) { $0.setPeaking(PeakingSettings.style, token: $1) }
-        announce("Focus peaking on, \(mode.title)")
+        paint(token: token) { $0.setPeaking(peakingStyle, token: $1) }
+        announce(spoken)
     }
 
     private var canPeak: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && !presented.isVideo && failure == nil) }
@@ -320,7 +308,7 @@ final class LoupeController {
 
     /// Puts the overlays that are on onto a canvas that was just made or changed.
     func applyOverlays(to canvas: LoupeView) {
-        canvas.setPeaking(peakingOn ? PeakingSettings.style : nil)
+        canvas.setPeaking(peakingStyle)
         canvas.setClipping(clippingStyle)
         canvas.setShowFocusPoints(focusPointsOn)
     }
@@ -328,61 +316,50 @@ final class LoupeController {
     /// Settings changed (color, sensitivity, or the mode in the Peaking pane): the canvas redraws with them.
     private func applyPeakingSettings() {
         let mode = PeakingSettings.mode
-        if mode != peakingMode { peakingMode = mode }
-        paint { view, _ in view.setPeaking(peakingOn ? PeakingSettings.style : nil) }
+        if mode != peakingMode { overlays.syncPeakingMode(mode) }
+        paint { view, _ in view.setPeaking(peakingStyle) }
     }
     // MARK: clipping (V-07)
 
     /// `H` and `S`. Not remembered across launches; the thresholds are (`ClippingSettings`).
-    private(set) var highlightsOn = false
-    private(set) var shadowsOn = false
+    var highlightsOn: Bool { overlays.highlightsOn }
+    var shadowsOn: Bool { overlays.shadowsOn }
     /// The `⌥H` popover is open.
     var showClippingPopover = false
     /// The clipped share of the whole frame, for the picture on screen; nil until the analysis is back.
     private(set) var clippingStats: ClippingStats?
 
-    struct ClippingLabel: Equatable {
-        struct Row: Equatable { let title: String, value: String, symbol: String }
-        let rows: [Row]
-        let source: String
-        var spoken: String {
-            "Clipping, " + rows.map { "\($0.title) \($0.value)" }.joined(separator: ", ") + ", on the \(source.lowercased())"
-        }
-    }
     /// The readout: one row per overlay that is on. Nil when nothing is painted or the numbers are not back yet.
     var clippingLabel: ClippingLabel? {
-        guard !showingStandIn, !presented.isVideo, failure == nil, let photo = shown else { return nil }
-        return clippingLabel(for: photo, developed: developState == .raw, stats: clippingStats)
+        overlays.clippingLabel(for: presented.overlayPixelSource, stats: clippingStats)
     }
 
     /// The readout for any photo on screen; Compare's panes call it with their own state and numbers (V-09).
     func clippingLabel(for photo: Photo, developed: Bool, stats: ClippingStats?) -> ClippingLabel? {
-        guard highlightsOn || shadowsOn, let stats else { return nil }
-        let source = sourceName(of: photo, developed: developed)
-        var rows: [ClippingLabel.Row] = []
-        if highlightsOn { rows.append(.init(title: "Highlights", value: stats.highlightText, symbol: "sun.max.fill")) }
-        if shadowsOn { rows.append(.init(title: "Shadows", value: stats.shadowText, symbol: "moon.fill")) }
-        return ClippingLabel(rows: rows, source: source)
+        overlays.clippingLabel(
+            for: OverlayPixelSource(showsRaw: photo.showsRaw, isPair: photo.isPair, developed: developed),
+            stats: stats
+        )
     }
 
     /// `H`: highlight clipping on or off. A held `H` calls this again on release.
     func toggleHighlights() {
         guard canClip else { return }
         let token = Perf.begin(.clipping)
-        highlightsOn.toggle()
+        let spoken = overlays.toggleHighlights(stats: clippingStats)
         if highlightsOn { livePhoto.cancelPlayback() }
         applyClipping(token: token)
-        announce(clippingPhrase("Highlight clipping", on: highlightsOn, stats: clippingStats?.highlightText))
+        announce(spoken)
     }
 
     /// `S`: shadow clipping on or off. A held `S` calls this again on release.
     func toggleShadows() {
         guard canClip else { return }
         let token = Perf.begin(.clipping)
-        shadowsOn.toggle()
+        let spoken = overlays.toggleShadows(stats: clippingStats)
         if shadowsOn { livePhoto.cancelPlayback() }
         applyClipping(token: token)
-        announce(clippingPhrase("Shadow clipping", on: shadowsOn, stats: clippingStats?.shadowText))
+        announce(spoken)
     }
 
     func toggleClippingPopover() {
@@ -390,17 +367,10 @@ final class LoupeController {
         showClippingPopover.toggle()
     }
 
-    private func clippingPhrase(_ name: String, on: Bool, stats: String?) -> String {
-        on ? "\(name) on" + (stats.map { ", \($0) of the frame" } ?? "") : "\(name) off"
-    }
-
     private var canClip: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && !presented.isVideo && failure == nil) }
 
     private var clippingStyle: ClippingStyle? {
-        var marks: ClippingMarks = []
-        if highlightsOn { marks.insert(.highlights) }
-        if shadowsOn { marks.insert(.shadows) }
-        return marks.isEmpty ? nil : ClippingStyle(marks: marks, thresholds: ClippingSettings.thresholds, pattern: ClippingSettings.pattern)
+        overlays.clippingStyle(thresholds: ClippingSettings.thresholds, pattern: ClippingSettings.pattern)
     }
 
     private func applyClipping(token: Perf.Token? = nil) {
@@ -410,7 +380,7 @@ final class LoupeController {
 
     /// Settings changed (thresholds, stripes): the canvas redraws, and the numbers come back for the new thresholds.
     private func applyClippingSettings() {
-        guard highlightsOn || shadowsOn else { return }
+        guard overlays.isClippingOn else { return }
         paint { view, _ in view.setClipping(clippingStyle) }
     }
 
@@ -486,7 +456,7 @@ final class LoupeController {
                 self?.developAtActualSizeIfNeeded()
             }
             canvas?.stickyZoom = stickyZoom
-            canvas?.setPeaking(peakingOn ? PeakingSettings.style : nil)
+            canvas?.setPeaking(peakingStyle)
             canvas?.onClippingStats = { [weak self] in self?.clippingStats = $0 }
             canvas?.setClipping(clippingStyle)
             canvas?.setFocusMarks(Self.focusMarks(from: exif), redraw: false)
