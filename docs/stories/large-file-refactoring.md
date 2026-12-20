@@ -38,9 +38,9 @@ These stories reduce multi-turn read size and improve correctness in the four la
 - Keep `SessionModel` private stored properties un-widened.
 
 **Acceptance criteria**
-- [ ] Pure availability predicates and modal key transitions have unit tests in `Packages/`.
-- [ ] `SessionModel.swift` does not contain the inline `registerCommands()` body.
-- [ ] `make verify` and `make build` pass with zero warnings.
+- [x] Pure availability predicates and modal key transitions have unit tests in `Packages/`.
+- [x] `SessionModel.swift` does not contain the inline `registerCommands()` body.
+- [x] `make verify` and `make build` pass with zero warnings.
 
 ---
 
