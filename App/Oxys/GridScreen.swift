@@ -668,11 +668,23 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private func refresh(index: Int) {
         guard let item = attached?.collectionView.item(at: IndexPath(item: index, section: 0)), let cell = item.view as? GridCellView
         else { return }
-        cell.configure(from: self, index: index)
+        configureCell(cell, at: index)
     }
 
     private func refreshAllVisible() {
-        for item in visibleItems { item.cell.configure(from: self, index: item.index) }
+        for item in visibleItems { configureCell(item.cell, at: item.index) }
+    }
+
+    private func configureCell(_ cell: GridCellView, at index: Int) {
+        cell.configure(presentation(at: index), onPointerAction: { [weak self] action, event, view in
+            self?.handlePointerAction(action, event: event, in: view) ?? false
+        }, onContextMenu: { [weak self] url in
+            self?.onContextMenu?(url)
+        }, onToggleBurst: { [weak self] burstID in
+            self?.toggleBurst(burstID)
+        }, onToggleLivePhoto: { [weak self] stillURL in
+            self?.toggleLivePhoto(stillURL)
+        })
     }
 
     func shedDecodedBuffers() {
@@ -718,7 +730,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     /// What a cell shows for the photo at `index`: its thumbnail (or one of the other size while that loads). The
     /// active photo's cell shows it through the glass lens, with its marks under the glass (D-13).
-    fileprivate func presentation(at index: Int) -> GridCellView.Content {
+    private func presentation(at index: Int) -> GridCellView.Content {
         let entry = entries[index]
         let photo = entry.photo
         let activeTier = tier
@@ -757,13 +769,13 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         return base
     }
 
-    fileprivate func toggleBurst(_ burstID: Int) {
+    private func toggleBurst(_ burstID: Int) {
         let wasCollapsed = folder.burstExpansion.isCollapsed(burstID)
         folder.toggleBurst(burstID)
         announce(wasCollapsed ? "Expanded stack" : "Collapsed stack")
     }
 
-    fileprivate func toggleLivePhoto(_ stillURL: URL) {
+    private func toggleLivePhoto(_ stillURL: URL) {
         let wasExpanded = folder.livePhotoExpansion.isExpanded(stillURL)
         folder.toggleLivePhoto(stillURL)
         announce(wasExpanded ? "Collapsed Live Photo" : "Expanded Live Photo")
@@ -796,11 +808,11 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         return nil
     }
 
-    fileprivate func dragTargets(startingAt anchorURL: URL) -> [URL] {
+    private func dragTargets(startingAt anchorURL: URL) -> [URL] {
         folder.selection.contains(anchorURL) ? folder.cullTargets : [anchorURL]
     }
 
-    fileprivate func handlePointerAction(_ action: GridPointerTracker.Action, event: NSEvent, in view: NSView) -> Bool {
+    private func handlePointerAction(_ action: GridPointerTracker.Action, event: NSEvent, in view: NSView) -> Bool {
         switch action {
         case .open(let url):
             folder.setCurrent(url)
@@ -837,7 +849,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let item = collectionView.makeItem(withIdentifier: GridItem.identifier, for: indexPath)
-        (item.view as? GridCellView)?.configure(from: self, index: indexPath.item)
+        if let cell = item.view as? GridCellView { configureCell(cell, at: indexPath.item) }
         return item
     }
 
@@ -856,541 +868,6 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             header.configure(section: sections[indexPath.item])
         }
         return view
-    }
-}
-
-extension Photo {
-    /// What VoiceOver says for a cell: "name, RAW and JPEG, burst 2 of 5, 3 stars, red label" (Grid and the film strip).
-    var cellLabel: String { cellLabel(burst: nil) }
-
-    func cellLabel(burst: BurstMember? = nil, videoDuration: VideoDuration? = nil, livePhoto: LivePhotoCellState? = nil) -> String {
-        let livePhrase: String? = switch livePhoto {
-        case .collapsed: "Live Photo"
-        case .expandedStill: "Live Photo, expanded"
-        case .expandedVideo: "Live Photo video"
-        case nil: isLivePhoto ? "Live Photo" : nil
-        }
-        return [
-            name,
-            isVideo ? "video" : nil,
-            isVideo ? videoDuration?.spokenSummary : nil,
-            livePhrase,
-            isPair ? "RAW and JPEG" : nil,
-            burst?.spokenSummary,
-            decision.isUndecided ? nil : decision.summary,
-        ].compactMap { $0 }.joined(separator: ", ")
-    }
-}
-
-// MARK: - cell
-
-final class GridItem: NSCollectionViewItem {
-    static let identifier = NSUserInterfaceItemIdentifier("grid-item")
-    override func loadView() { view = GridCellView() }
-}
-
-/// One thumbnail: a gray tile, the image fitted inside it, and a small capsule of marks near the bottom (stars, label
-/// letter, reject mark, "R+J") that never relies on color alone. The active photo's cell is a glass lens instead of a
-/// tile (D-13), with the marks drawn into it, under the glass.
-@MainActor
-final class GridCellView: NSView {
-    /// How the thumbnail is rendered: on a gray tile (optional image while loading) or inside the active glass lens
-    /// (which always carries a composited bitmap and its corner radius).
-    enum Surface {
-        case tile(CGImage?)
-        case glass(CGImage, corner: CGFloat = 3)
-
-        var image: CGImage? {
-            switch self {
-            case .tile(let image): image
-            case .glass(let image, _): image
-            }
-        }
-
-        var isGlass: Bool { if case .glass = self { true } else { false } }
-
-        var corner: CGFloat {
-            switch self {
-            case .tile: 3
-            case .glass(_, let corner): corner
-            }
-        }
-    }
-
-    /// Either the preview failed ("No preview") or the cell shows the photo's decision and pair badges.
-    enum Status {
-        case normal(decision: Decision, isPair: Bool)
-        case failed
-
-        var isFailed: Bool { if case .failed = self { true } else { false } }
-        var isReject: Bool { if case .normal(let decision, _) = self { decision.isReject } else { false } }
-    }
-
-    struct Content {
-        let url: URL
-        let surface: Surface
-        let status: Status
-        let isCurrent: Bool
-        let isSelected: Bool
-        let label: String
-        var burst: BurstCellState? = nil
-        var livePhoto: LivePhotoCellState? = nil
-        var isVideo: Bool = false
-        var videoDuration: VideoDuration? = nil
-    }
-
-    /// The tile behind a thumbnail, as a gray from 0 to 1.
-    static let tileGray: Double = 0.2
-    /// How much of the accent color a selected cell is tinted with.
-    static let selectionTint: CGFloat = 0.28
-    /// Offset in points for the two stacked card edges behind a collapsed burst thumbnail.
-    private static let stackInset: CGFloat = 7
-
-    private let stackBackLayer = CALayer()
-    private let stackMidLayer = CALayer()
-    private let frontTileLayer = CALayer()
-    private let imageLayer = CALayer()
-    private let tintLayer = CALayer()
-    private let checkLayer = CATextLayer()
-    private let badges = GridBadgeView()
-    private let stackBadge = BurstStackBadgeView()
-    private let livePhotoBadge = LivePhotoBadgeView()
-    private let videoBadge = VideoBadgeView()
-    private(set) var url: URL?
-    private var burstState: BurstCellState?
-    private var livePhotoState: LivePhotoCellState?
-    private var pointerTracker = GridPointerTracker()
-    private var isCellSelected = false
-    private var onPointerAction: ((GridPointerTracker.Action, NSEvent, NSView) -> Bool)?
-    private var onContextMenu: ((URL) -> NSMenu?)?
-    private var onToggleBurst: ((Int) -> Void)?
-    private var onToggleLivePhoto: ((URL) -> Void)?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(white: Self.tileGray, alpha: 1).cgColor
-        layer?.cornerRadius = 3
-        layer?.masksToBounds = true
-
-        stackBackLayer.backgroundColor = NSColor(white: 0.14, alpha: 1).cgColor
-        stackBackLayer.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        stackBackLayer.borderWidth = 0.5
-        stackBackLayer.cornerRadius = 3
-        stackBackLayer.isHidden = true
-        layer?.addSublayer(stackBackLayer)
-
-        stackMidLayer.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
-        stackMidLayer.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
-        stackMidLayer.borderWidth = 0.5
-        stackMidLayer.cornerRadius = 3
-        stackMidLayer.isHidden = true
-        layer?.addSublayer(stackMidLayer)
-
-        frontTileLayer.backgroundColor = NSColor(white: Self.tileGray, alpha: 1).cgColor
-        frontTileLayer.cornerRadius = 3
-        frontTileLayer.masksToBounds = true
-        layer?.addSublayer(frontTileLayer)
-
-        imageLayer.contentsGravity = .resizeAspect
-        imageLayer.magnificationFilter = .trilinear
-        imageLayer.minificationFilter = .trilinear
-        frontTileLayer.addSublayer(imageLayer)
-
-        tintLayer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(Self.selectionTint).cgColor
-        tintLayer.isHidden = true
-        frontTileLayer.addSublayer(tintLayer)
-
-        // A checkmark as well as the tint, so selection never relies on color alone.
-        checkLayer.string = "✓"
-        checkLayer.fontSize = 13
-        checkLayer.alignmentMode = .center
-        checkLayer.foregroundColor = NSColor.white.cgColor
-        checkLayer.backgroundColor = NSColor.controlAccentColor.cgColor
-        checkLayer.cornerRadius = 9
-        checkLayer.isHidden = true
-        layer?.addSublayer(checkLayer)
-
-        addSubview(badges)
-        stackBadge.isHidden = true
-        stackBadge.onPress = { [weak self] in
-            if let burstID = self?.burstState?.burstID { self?.onToggleBurst?(burstID) }
-        }
-        addSubview(stackBadge)
-        livePhotoBadge.isHidden = true
-        addSubview(livePhotoBadge)
-        videoBadge.isHidden = true
-        addSubview(videoBadge)
-        setAccessibilityRole(.cell)
-        setAccessibilityElement(true)
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-
-    private var frontCardFrame: NSRect {
-        guard burstState?.isCollapsed == true else { return bounds }
-        let inset = Self.stackInset
-        return NSRect(x: 0, y: 0, width: max(bounds.width - inset, 1), height: max(bounds.height - inset, 1))
-    }
-
-    override func layout() {
-        super.layout()
-        let front = frontCardFrame
-        let collapsed = burstState?.isCollapsed == true
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if collapsed {
-            let inset = Self.stackInset
-            let mid = inset / 2
-            stackBackLayer.frame = NSRect(x: inset, y: inset, width: front.width, height: front.height)
-            stackMidLayer.frame = NSRect(x: mid, y: mid, width: front.width, height: front.height)
-        }
-        frontTileLayer.frame = front
-        imageLayer.frame = frontTileLayer.bounds
-        tintLayer.frame = frontTileLayer.bounds
-        checkLayer.frame = NSRect(x: front.maxX - 24, y: front.maxY - 24, width: 18, height: 18)
-        checkLayer.contentsScale = window?.backingScaleFactor ?? 2
-        CATransaction.commit()
-        badges.frame = NSRect(x: front.minX, y: front.minY + GridBadgeView.lift, width: front.width, height: GridBadgeView.height)
-        let pad: CGFloat = 5
-        var topLeftX = front.minX + pad
-        if !stackBadge.isHidden {
-            let badgeSize = stackBadge.intrinsicContentSize
-            stackBadge.frame = NSRect(x: topLeftX,
-                                      y: front.maxY - badgeSize.height - pad,
-                                      width: badgeSize.width, height: badgeSize.height)
-            topLeftX = stackBadge.frame.maxX + 4
-        }
-        if !livePhotoBadge.isHidden {
-            let badgeSize = livePhotoBadge.intrinsicContentSize
-            livePhotoBadge.frame = NSRect(x: topLeftX,
-                                          y: front.maxY - badgeSize.height - pad,
-                                          width: badgeSize.width, height: badgeSize.height)
-            topLeftX = livePhotoBadge.frame.maxX + 4
-        }
-        if !videoBadge.isHidden {
-            let badgeSize = videoBadge.intrinsicContentSize
-            videoBadge.frame = NSRect(x: topLeftX,
-                                      y: front.maxY - badgeSize.height - pad,
-                                      width: badgeSize.width, height: badgeSize.height)
-        }
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        imageLayer.contentsScale = window?.backingScaleFactor ?? 2
-    }
-
-    func configure(from controller: GridController, index: Int) {
-        configure(controller.presentation(at: index), onPointerAction: { [weak controller] action, event, view in
-            controller?.handlePointerAction(action, event: event, in: view) ?? false
-        }, onContextMenu: { [weak controller] url in
-            controller?.onContextMenu?(url)
-        }, onToggleBurst: { [weak controller] burstID in
-            controller?.toggleBurst(burstID)
-        }, onToggleLivePhoto: { [weak controller] stillURL in
-            controller?.toggleLivePhoto(stillURL)
-        })
-    }
-
-    func configure(_ content: Content,
-                   onPointerAction: @escaping (GridPointerTracker.Action, NSEvent, NSView) -> Bool,
-                   onContextMenu: ((URL) -> NSMenu?)? = nil,
-                   onToggleBurst: ((Int) -> Void)? = nil,
-                   onToggleLivePhoto: ((URL) -> Void)? = nil) {
-        if url != content.url { pointerTracker.cancel() }
-        self.onPointerAction = onPointerAction
-        self.onContextMenu = onContextMenu
-        self.onToggleBurst = onToggleBurst
-        self.onToggleLivePhoto = onToggleLivePhoto
-        url = content.url
-        burstState = content.burst
-        livePhotoState = content.livePhoto
-        isCellSelected = content.isSelected
-        let isGlass = content.surface.isGlass
-        let isCollapsed = content.burst?.isCollapsed == true
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        imageLayer.contents = content.surface.image
-        imageLayer.contentsScale = window?.backingScaleFactor ?? 2
-        // A reject is dimmed; on the lens the bitmap carries the dimming with the marks.
-        imageLayer.opacity = content.status.isReject && !isGlass ? 0.35 : 1
-        layer?.backgroundColor = (isGlass || isCollapsed) ? nil : NSColor(white: Self.tileGray, alpha: 1).cgColor
-        layer?.cornerRadius = isCollapsed ? 0 : content.surface.corner
-        stackBackLayer.isHidden = !isCollapsed
-        stackMidLayer.isHidden = !isCollapsed
-        frontTileLayer.backgroundColor = isGlass ? nil : NSColor(white: Self.tileGray, alpha: 1).cgColor
-        frontTileLayer.cornerRadius = content.surface.corner
-        frontTileLayer.borderColor = isCollapsed ? NSColor.white.withAlphaComponent(0.3).cgColor : nil
-        frontTileLayer.borderWidth = isCollapsed && !isGlass ? 0.5 : 0
-        // On the lens the tint is in the bitmap, under the glass.
-        tintLayer.isHidden = !content.isSelected || isGlass
-        checkLayer.isHidden = !content.isSelected
-        CATransaction.commit()
-        switch content.burst {
-        case .collapsed(_, let count, _):
-            stackBadge.isHidden = false
-            stackBadge.configure(count: count, collapsed: true)
-        case .expanded(_, let count, true, _):
-            stackBadge.isHidden = false
-            stackBadge.configure(count: count, collapsed: false)
-        default:
-            stackBadge.isHidden = true
-        }
-        if let livePhoto = content.livePhoto {
-            livePhotoBadge.isHidden = false
-            if onToggleLivePhoto != nil && !isCollapsed {
-                livePhotoBadge.onPress = { [weak self] in
-                    if let stillURL = self?.livePhotoState?.stillURL {
-                        self?.onToggleLivePhoto?(stillURL)
-                    }
-                }
-            } else {
-                livePhotoBadge.onPress = nil
-            }
-            livePhotoBadge.configure(state: livePhoto, compact: onToggleLivePhoto == nil)
-        } else {
-            livePhotoBadge.isHidden = true
-            livePhotoBadge.onPress = nil
-        }
-        if content.isVideo {
-            videoBadge.isHidden = false
-            videoBadge.configure(duration: content.videoDuration)
-        } else {
-            videoBadge.isHidden = true
-        }
-        needsLayout = true
-        switch content.status {
-        case .failed:
-            badges.isHidden = false
-            badges.content = .failed
-            setAccessibilityLabel("\(content.label), no preview")
-        case .normal(let decision, let isPair):
-            badges.isHidden = isGlass
-            badges.content = .badges(decision: decision, isPair: isPair)
-            setAccessibilityLabel(content.label)
-        }
-        setAccessibilitySelected(content.isCurrent || content.isSelected)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
-            window?.makeFirstResponder(nil)
-        }
-        guard let url else { return }
-        var modifiers: GridPointerTracker.Modifiers = []
-        if event.modifierFlags.contains(.shift) { modifiers.insert(.shift) }
-        if event.modifierFlags.contains(.command) { modifiers.insert(.command) }
-        let point = convert(event.locationInWindow, from: nil)
-        let actions = pointerTracker.mouseDown(
-            url: url,
-            clickCount: event.clickCount,
-            modifiers: modifiers,
-            isSelected: isCellSelected,
-            at: point
-        )
-        applyPointerActions(actions, event: event)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        applyPointerActions(pointerTracker.mouseDragged(to: point), event: event)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        applyPointerActions(pointerTracker.mouseUp(), event: event)
-    }
-
-    private func applyPointerActions(_ actions: [GridPointerTracker.Action], event: NSEvent) {
-        for action in actions {
-            let handled = onPointerAction?(action, event, self) ?? false
-            if case .beginDrag = action, !handled {
-                pointerTracker.cancel()
-            }
-        }
-    }
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        pointerTracker.cancel()
-        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
-            window?.makeFirstResponder(nil)
-        }
-        guard let url else { return nil }
-        return onContextMenu?(url)
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard let url else { return false }
-        _ = onPointerAction?(.open(url), NSApp.currentEvent ?? NSEvent(), self)
-        return true
-    }
-}
-
-/// The marks of a decision: one small dark capsule near the bottom of the cell. Draws nothing for an undecided photo.
-final class GridBadgeView: NSView {
-    static let height: CGFloat = 22
-    /// Space between the bottom of the cell and the bottom of the strip (22 pt, with the 20 pt capsule centered in it),
-    /// so the capsule's bottom edge is 3 pt above the cell's bottom edge: one height on every cell, whatever the shape
-    /// of its picture, and the same on the active cell, so nothing moves when a cell becomes the active one. On the lens
-    /// the rim bends the capsule's lower edge; that is accepted (user decision, V-20).
-    static let lift: CGFloat = 2
-
-    /// The strip inside a cell of `cellWidth` × `height` points, in a flipped coordinate system (top-left origin).
-    static func strip(cellWidth: CGFloat, height cellHeight: CGFloat) -> NSRect {
-        NSRect(x: 0, y: cellHeight - Self.height - lift, width: cellWidth, height: Self.height)
-    }
-
-    enum Content: Equatable {
-        case failed
-        case badges(decision: Decision, isPair: Bool)
-    }
-
-    var content: Content = .badges(decision: .none, isPair: false) {
-        didSet { if content != oldValue { needsDisplay = true } }
-    }
-    private var accessibilityObserver: NSObjectProtocol?
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil, accessibilityObserver == nil {
-            accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.needsDisplay = true }
-            }
-        } else if window == nil, let observer = accessibilityObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
-            accessibilityObserver = nil
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        switch content {
-        case .failed:
-            if let font = Self.font(size: 11) { Self.draw("No preview", at: NSPoint(x: 6, y: 4), color: .white, font: font) }
-        case .badges(let decision, let isPair):
-            Self.drawBadges(decision: decision, isPair: isPair, in: bounds)
-        }
-    }
-
-    /// All the marks in one dark capsule with a faint light edge, centered in `strip` (a rectangle in a flipped
-    /// coordinate system, `height` tall; V-20, D-13). Also drawn into the lens bitmap of the active cell, so the glass
-    /// bends them with the picture. When the marks do not fit in the strip the stars and chips shrink in two steps,
-    /// so a rating always reads as a pattern of stars; only the stars of a rating with both chips left over turn into
-    /// a star and a number.
-    static func drawBadges(decision: Decision, isPair: Bool, in strip: NSRect) {
-        guard !decision.isUndecided || isPair else { return }
-        struct Level { let star: CGFloat, chip: CGFloat, gap: CGFloat, padding: CGFloat }
-        let levels = [Level(star: 12, chip: 16, gap: 6, padding: 7), Level(star: 10.5, chip: 15, gap: 5, padding: 6),
-                      Level(star: 9, chip: 14, gap: 4, padding: 5)]
-        let height: CGFloat = 20, available = strip.width - 4
-        func text(_ level: Level, numeric: Bool) -> NSAttributedString {
-            let value = numeric && decision.stars > 1 ? "★\(decision.stars)" : String(repeating: "★", count: decision.stars)
-            guard let font = font(size: level.star) else { return NSAttributedString() }
-            return NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: NSColor.systemYellow])
-        }
-        func width(_ level: Level, numeric: Bool) -> CGFloat {
-            var items: [CGFloat] = []
-            if decision.isReject { items.append(level.chip) }
-            else if decision.stars > 0 { items.append(text(level, numeric: numeric).size().width) }
-            if isPair { items.append(level.chip * 2) }
-            if decision.label != nil { items.append(level.chip) }
-            return items.reduce(0, +) + level.gap * CGFloat(max(items.count - 1, 0)) + 2 * level.padding
-        }
-        let fitting = levels.first { width($0, numeric: false) <= available }
-        let numeric = fitting == nil
-        let level = fitting ?? levels[levels.count - 1]
-        let total = width(level, numeric: numeric)
-        let pill = NSRect(x: strip.midX - total / 2, y: strip.midY - height / 2, width: total, height: height)
-        let shape = NSBezierPath(roundedRect: pill, xRadius: height / 2, yRadius: height / 2)
-        NSColor.black.withAlphaComponent(0.5).setFill()
-        shape.fill()
-        NSColor.white.withAlphaComponent(0.2).setStroke()
-        shape.lineWidth = 0.5
-        shape.stroke()
-        let chip = level.chip
-        let letterSize = chip - 5
-        var x = pill.minX + level.padding
-        let markY = pill.midY - chip / 2
-        if decision.isReject {
-            let mark = NSRect(x: x, y: markY, width: chip, height: chip)
-            NSColor(srgbRed: 0.78, green: 0.06, blue: 0.12, alpha: 1).setFill()
-            NSBezierPath(roundedRect: mark, xRadius: 4, yRadius: 4).fill()
-            draw("✕", in: mark, color: .white, font: font(size: letterSize, weight: .bold))
-            x += chip + level.gap
-        } else if decision.stars > 0 {
-            let stars = text(level, numeric: numeric)
-            let size = stars.size()
-            stars.draw(at: NSPoint(x: x, y: pill.midY - size.height / 2))
-            x += size.width + level.gap
-        }
-        if isPair {
-            let rect = NSRect(x: x, y: markY, width: chip * 2, height: chip)
-            NSColor.white.withAlphaComponent(0.85).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
-            draw("R+J", in: rect, color: .black, font: font(size: letterSize - 1, weight: .bold, monospaced: true))
-            x += chip * 2 + level.gap
-        }
-        if let label = decision.label {
-            if NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor {
-                let rect = NSRect(x: x, y: markY, width: chip, height: chip)
-                label.nsColor.setFill()
-                NSBezierPath(ovalIn: rect).fill()
-                draw(String(label.letter), in: rect, color: .black, font: font(size: letterSize, weight: .bold, monospaced: true))
-            } else {
-                let dotSize = min(chip, max(10, round(chip * 0.78)))
-                let dotRect = NSRect(x: x + (chip - dotSize) / 2, y: markY + (chip - dotSize) / 2, width: dotSize, height: dotSize)
-                label.nsColor.setFill()
-                NSBezierPath(ovalIn: dotRect).fill()
-            }
-        }
-    }
-
-    /// The badge fonts, made once per size. They are made through the failable `NSFont(descriptor:size:)`, because
-    /// `systemFont` and `monospacedSystemFont` are imported as non-optional: once one of them gave nil while a newly
-    /// opened folder loaded its thumbnails. Swift did not check the nil, and CoreText aborted the app when it copied
-    /// the attributes ("attempt to insert nil object", 4 Oct 2026). Nil here: the mark is not drawn, and the next draw
-    /// tries again. Same typefaces and metrics as those two calls.
-    private static var fonts: [String: NSFont] = [:]
-
-    static func font(size: CGFloat, weight: NSFont.Weight = .regular, monospaced: Bool = false) -> NSFont? {
-        let key = "\(size) \(weight.rawValue) \(monospaced)"
-        if let font = fonts[key] { return font }
-        var descriptor: NSFontDescriptor? = NSFontDescriptor.preferredFontDescriptor(forTextStyle: .body)
-        if monospaced { descriptor = descriptor?.withDesign(.monospaced) }
-        guard let descriptor = descriptor?.addingAttributes([.traits: [NSFontDescriptor.TraitKey.weight: weight]]),
-              let font = NSFont(descriptor: descriptor, size: size) else { return nil }
-        fonts[key] = font
-        return font
-    }
-
-    @discardableResult
-    private static func draw(_ text: String, at point: NSPoint, color: NSColor, font: NSFont) -> CGFloat {
-        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
-        string.draw(at: point)
-        return string.size().width
-    }
-
-    private static func draw(_ text: String, in rect: NSRect, color: NSColor, font: NSFont?) {
-        guard let font else { return }
-        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
-        let size = string.size()
-        string.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
-    }
-}
-
-private extension ColorLabel {
-    var nsColor: NSColor {
-        switch self {
-        case .red: .systemRed
-        case .yellow: .systemYellow
-        case .green: .systemGreen
-        case .blue: .systemBlue
-        case .purple: .systemPurple
-        }
     }
 }
 
@@ -1435,102 +912,5 @@ private final class GridScroller: NSObject {
             scrollView.reflectScrolledClipView(clip)
         }
         last = link.timestamp
-    }
-}
-
-/// Interactive top-left count pill on burst cells: clicking expands a collapsed stack or collapses an expanded burst.
-@MainActor
-private final class BurstStackBadgeView: NSView {
-    private static let pillHeight: CGFloat = 17
-    private static let horizontalPadding: CGFloat = 5
-    private static let iconGap: CGFloat = 3
-
-    private var count = 0
-    private var collapsed = true
-    private var hovered = false
-    private var trackingArea: NSTrackingArea?
-    var onPress: (() -> Void)?
-
-    override var isFlipped: Bool { true }
-
-    override var intrinsicContentSize: NSSize {
-        let label = attributedCount
-        let textW = ceil(label.size().width)
-        let iconW: CGFloat = 11
-        return NSSize(width: Self.horizontalPadding * 2 + iconW + Self.iconGap + textW, height: Self.pillHeight)
-    }
-
-    func configure(count: Int, collapsed: Bool) {
-        guard count != self.count || collapsed != self.collapsed else { return }
-        self.count = count
-        self.collapsed = collapsed
-        toolTip = collapsed ? "Expand stack (\(count) photos)" : "Collapse stack (\(count) photos)"
-        setAccessibilityRole(.button)
-        setAccessibilityElement(true)
-        setAccessibilityLabel(collapsed ? "Expand stack of \(count) photos" : "Collapse stack of \(count) photos")
-        invalidateIntrinsicContentSize()
-        needsDisplay = true
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        hovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        hovered = false
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onPress?()
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onPress?()
-        return true
-    }
-
-    private var attributedCount: NSAttributedString {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-        let color = NSColor.white.withAlphaComponent(hovered ? 0.95 : 0.85)
-        return NSAttributedString(string: "\(count)", attributes: [.font: font, .foregroundColor: color])
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
-                                 xRadius: bounds.height / 2, yRadius: bounds.height / 2)
-        NSColor.black.withAlphaComponent(hovered ? 0.65 : 0.5).setFill()
-        shape.fill()
-        NSColor.white.withAlphaComponent(hovered ? 0.35 : 0.2).setStroke()
-        shape.lineWidth = 0.5
-        shape.stroke()
-
-        let symbolName = collapsed ? "square.stack.fill" : "square.stack"
-        let config = NSImage.SymbolConfiguration(pointSize: 8.5, weight: .medium)
-            .applying(.init(paletteColors: [NSColor.white.withAlphaComponent(hovered ? 0.95 : 0.82)]))
-        let iconSize: CGFloat = 10
-        if let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config) {
-            let iconRect = NSRect(x: Self.horizontalPadding, y: (bounds.height - iconSize) / 2,
-                                  width: iconSize, height: iconSize)
-            symbol.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1.0,
-                        respectFlipped: true, hints: nil)
-        }
-
-        let label = attributedCount
-        let textSize = label.size()
-        let textX = Self.horizontalPadding + iconSize + Self.iconGap
-        let textY = (bounds.height - textSize.height) / 2
-        label.draw(at: NSPoint(x: textX, y: textY))
     }
 }

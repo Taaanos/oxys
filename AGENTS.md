@@ -15,7 +15,7 @@
 - Use **Functional Core, Imperative Shell**.
 - Put pure domain logic, parsing, and state transitions in `Packages/<Module>/`.
 - Keep `App/Oxys/` thin. Build app UI with SwiftUI and use `NSViewRepresentable` for AppKit views.
-- Freeze growth in large shell files (`AppModel.swift`, `LoupeController.swift`, `GridScreen.swift`). Put every new state machine or pure rule in `Packages/` first, then wire a thin call in `App/Oxys/`.
+- Freeze growth in large shell files (`SessionModel.swift`, `FolderModel.swift`, `LoupeController.swift`, `GridScreen.swift`). Put every new state machine or pure rule in `Packages/` first, then wire a thin call in `App/Oxys/`.
 - Isolate side effects (disk I/O, clocks, environment, UI) at the shell boundary.
 - Introduce a protocol only when a boundary needs test doubles or multiple implementations.
 - Read `OXYS_*` environment variables only through `DevHooks.environment` (`App/Oxys/DevHooks.swift`). Never read them in `Packages/`.

@@ -185,6 +185,11 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-60 | Pure similarity clustering, session state machine, and generalized Grid sections | B-59 | done |
 | B-61 | Vision extractor, `SimilarityController`, and Similar Photos Grid view | B-60 | done |
 | B-62 | Sibling group actions, Settings cache clear, and performance gate benchmark | B-61 | done |
+| **Phase 3** | **Large-file refactoring** | | |
+| B-63 | Split cell and badge views out of `GridScreen.swift` | M-12, D-13, B-32, B-35 | done |
+| B-64 | Extract command wiring and pure overlay rules from `SessionModel.swift` | M-05, B-26, B-62 | todo |
+| B-65 | Encapsulate derived caches and split extensions in `FolderModel.swift` | B-52, B-53, B-57, B-60 | todo |
+| B-66 | Extract pure overlay state and labels from `LoupeController.swift` | V-06, V-07, M-18 | todo |
 
 
 
@@ -206,3 +211,4 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 - [Light Table](light-table.md)
 - [Merged-view and Grid navigation performance](merged-view-performance.md)
 - [Visual similarity grouping](similar-photos.md)
+- [Large-file refactoring](large-file-refactoring.md)
