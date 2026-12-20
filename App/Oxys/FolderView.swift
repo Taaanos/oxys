@@ -146,7 +146,7 @@ struct FolderView: View {
                                            folderURL: folder.folders.count == 1 ? folder.folder : nil,
                                            onWindow: { model.attachWindow($0) }))
         .navigationTitle(folder.displayTitle)
-        .navigationSubtitle(Self.subtitle(folder, selectedCount: model.activeSelectionCount, reloadKey: model.commands.keyText("file.reload")))
+        .navigationSubtitle(Self.subtitle(folder, similarityState: model.similarity.state, selectedCount: model.activeSelectionCount, reloadKey: model.commands.keyText("file.reload")))
         .focusedSceneValue(\.activeSession, model)
         .dropDestination(for: URL.self) { (urls: [URL], _: CGPoint) -> Bool in model.handleDrop(urls) }
         .sheet(item: Binding(
@@ -157,20 +157,12 @@ struct FolderView: View {
         }
     }
 
-    static func subtitle(_ folder: FolderModel, selectedCount: Int, reloadKey: String) -> String {
-        guard case .photos = folder.content else { return "" }
-        let totalVideos = folder.videoCount
-        let totalPhotos = folder.photos.count - totalVideos
-        let isNarrowing = folder.filter.isNarrowing || folder.isSimilarityActive
-        let shownCount = isNarrowing ? folder.visible.count : folder.photos.count
-        let counts = TimelineSubtitle.Counts(
-            totalPhotos: totalPhotos,
-            totalVideos: totalVideos,
-            shownCount: shownCount,
-            isNarrowing: isNarrowing,
-            selectedCount: selectedCount,
-            newFileCount: folder.newFileCount
-        )
+    static func subtitle(_ folder: FolderModel, similarityState: SimilaritySessionState, selectedCount: Int, reloadKey: String) -> String {
+        guard let counts = TimelineSubtitle.Counts(
+            folder: folder,
+            similarityState: similarityState,
+            selectedCount: selectedCount
+        ) else { return "" }
         return TimelineSubtitle.format(counts, reloadKey: reloadKey)
     }
 }

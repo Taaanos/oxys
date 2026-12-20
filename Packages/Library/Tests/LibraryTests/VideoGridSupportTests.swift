@@ -87,27 +87,27 @@ private struct SeededRNG {
 
     @Test func timelineSubtitleFormatsSingleMixedAndNarrowedStates() {
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 1, totalVideos: 0, shownCount: 1, isNarrowing: false, selectedCount: 0, newFileCount: 0),
+            .init(totalPhotos: 1, totalVideos: 0, shownCount: 1, filter: .all, selectedCount: 0, newFileCount: 0),
             reloadKey: "⌥⌘R"
         ) == "1 photo")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 0, totalVideos: 1, shownCount: 1, isNarrowing: false, selectedCount: 0, newFileCount: 0),
+            .init(totalPhotos: 0, totalVideos: 1, shownCount: 1, filter: .all, selectedCount: 0, newFileCount: 0),
             reloadKey: "⌥⌘R"
         ) == "1 video")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 120, totalVideos: 14, shownCount: 134, isNarrowing: false, selectedCount: 0, newFileCount: 0),
+            .init(totalPhotos: 120, totalVideos: 14, shownCount: 134, filter: .all, selectedCount: 0, newFileCount: 0),
             reloadKey: "⌥⌘R"
         ) == "120 photos, 14 videos")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 120, totalVideos: 14, shownCount: 14, isNarrowing: true, selectedCount: 2, newFileCount: 0),
+            .init(totalPhotos: 120, totalVideos: 14, shownCount: 14, filter: .filtered, selectedCount: 2, newFileCount: 0),
             reloadKey: "⌥⌘R"
         ) == "14 of 134 shown · 2 selected")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 120, totalVideos: 14, shownCount: 0, isNarrowing: true, selectedCount: 0, newFileCount: 3),
+            .init(totalPhotos: 120, totalVideos: 14, shownCount: 0, filter: .filtered, selectedCount: 0, newFileCount: 3),
             reloadKey: "⌥⌘R"
         ) == "0 of 134 shown · 3 new files (⌥⌘R to reload)")
     }

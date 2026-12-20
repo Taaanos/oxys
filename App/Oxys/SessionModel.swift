@@ -219,6 +219,7 @@ final class SessionModel: Identifiable {
                 let pairing = Self.pairsRawAndJpeg
                 if self.folder.pairsRawAndJpeg != pairing {
                     self.folder.pairsRawAndJpeg = pairing
+                    self.similarity.exit()
                     self.folder.flushSidecarWrites()
                     self.folder.reload()
                 }
@@ -522,6 +523,7 @@ final class SessionModel: Identifiable {
             if needsSelector {
                 self.presentSubfolderSelector(for: newURLs, mode: .addToCurrentView)
             } else {
+                self.similarity.exit()
                 self.saveSession()
                 self.grid.noteOpening()
                 self.folder.open(self.folder.folders + newURLs)
