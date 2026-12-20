@@ -273,6 +273,7 @@ public final class FolderModel {
     }
 
     private func effectiveKeepingURL(for currentFilter: PhotoFilter) -> URL? {
+        guard !isSimilarityActive else { return nil }
         guard currentFilter.isNarrowing, let currentURL else { return nil }
         guard let index = position(of: currentURL) else { return nil }
         return currentFilter.matches(photos[index]) ? nil : currentURL
@@ -1896,8 +1897,8 @@ public final class FolderModel {
         selection.retain(shown)
         loupeSelection.retain(shown)
         if let currentURL {
-            if visibleIndex(of: currentURL) == nil, let first = shown.first?.url {
-                self.currentURL = first
+            if visibleIndex(of: currentURL) == nil {
+                self.currentURL = shown.first?.url
             }
         } else {
             self.currentURL = shown.first?.url

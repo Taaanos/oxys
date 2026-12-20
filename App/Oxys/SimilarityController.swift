@@ -297,9 +297,14 @@ final class SimilarityController {
     @ObservationIgnored private let extractor: any FeatureExtracting
     @ObservationIgnored private let decoder: ThumbnailDecoder
     @ObservationIgnored private var indexTask: Task<Void, Never>?
+    @ObservationIgnored private var filterRebuildTask: Task<Void, Never>?
+    @ObservationIgnored private var filterSync = SimilarityFilterSync()
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var pinnedGroupID: Int?
     @ObservationIgnored private var isObservingFolder = false
+    @ObservationIgnored var onProjectionChange: (() -> Void)?
+
+    private static let filterRebuildDebounce: Duration = .milliseconds(120)
 
     var isActive: Bool { state.isActive }
     var isIndexing: Bool {
@@ -340,11 +345,18 @@ final class SimilarityController {
 
     /// Freezes the current filtered view into a snapshot and runs cached or Vision similarity analysis.
     func start() {
+        filterRebuildTask?.cancel()
+        filterRebuildTask = nil
         indexTask?.cancel()
         indexTask = nil
         generation &+= 1
         let myGeneration = generation
         pinnedGroupID = nil
+
+        filterSync.beginSession(filter: folder.filter)
+
+        let hadGroups = folder.isSimilarityActive
+        folder.setSimilarityGroups(nil)
 
         let sourcePhotos = folder.filteredVisible
         let prepared = SimilarityClustering.prepareInputs(from: sourcePhotos)
@@ -365,8 +377,8 @@ final class SimilarityController {
             stillIndex += 1
         }
 
-        folder.setSimilarityGroups(nil)
         state.apply(.startIndexing(total: prepared.items.count, skippedVideoCount: prepared.skippedVideoCount))
+        observeFolderIfNeeded()
 
         let threshold = preferredThreshold
         let matchMode = preferredMatchMode
@@ -384,8 +396,11 @@ final class SimilarityController {
             )
             state.apply(.finishIndexing(snapshot))
             syncFolderGroups()
-            observeFolderIfNeeded()
             return
+        }
+
+        if hadGroups {
+            onProjectionChange?()
         }
 
         let cache = self.cache
@@ -584,34 +599,85 @@ final class SimilarityController {
         updatePinnedGroupFromCurrent()
     }
 
+    @discardableResult
+    func handleFilterChange() -> Bool {
+        guard state.isActive else { return false }
+        switch filterSync.filterChanged(to: folder.filter) {
+        case .none:
+            return filterSync.isPendingRebuild
+        case .cancelPendingRebuild:
+            filterRebuildTask?.cancel()
+            filterRebuildTask = nil
+            return false
+        case .scheduleRebuild:
+            scheduleFilterRebuild()
+            return true
+        }
+    }
+
+    private func scheduleFilterRebuild() {
+        filterRebuildTask?.cancel()
+        filterRebuildTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.filterRebuildDebounce)
+            guard !Task.isCancelled, let self, self.state.isActive else { return }
+            guard self.filterSync.debounceFired(currentFilter: self.folder.filter) else {
+                self.filterRebuildTask = nil
+                return
+            }
+            self.filterRebuildTask = nil
+            self.start()
+        }
+    }
+
     func cancel() {
         guard isIndexing else { return }
+        filterRebuildTask?.cancel()
+        filterRebuildTask = nil
+        filterSync.endSession()
         generation &+= 1
         indexTask?.cancel()
         indexTask = nil
         pinnedGroupID = nil
         state.apply(.cancel)
+        let hadGroups = folder.isSimilarityActive
         folder.setSimilarityGroups(nil)
+        if hadGroups {
+            onProjectionChange?()
+        }
     }
 
     func exit() {
         guard state.isActive || folder.isSimilarityActive else { return }
+        filterRebuildTask?.cancel()
+        filterRebuildTask = nil
+        filterSync.endSession()
         generation &+= 1
         indexTask?.cancel()
         indexTask = nil
         pinnedGroupID = nil
         state.apply(.exit)
+        let hadGroups = folder.isSimilarityActive
         folder.setSimilarityGroups(nil)
+        if hadGroups {
+            onProjectionChange?()
+        }
     }
 
     func shedBuffers() {
         guard state.isActive || indexTask != nil else { return }
+        filterRebuildTask?.cancel()
+        filterRebuildTask = nil
+        filterSync.endSession()
         generation &+= 1
         indexTask?.cancel()
         indexTask = nil
         pinnedGroupID = nil
         state.apply(.shedBuffers)
+        let hadGroups = folder.isSimilarityActive
         folder.setSimilarityGroups(nil)
+        if hadGroups {
+            onProjectionChange?()
+        }
     }
 
     // MARK: - Group Projection & Observation
@@ -631,6 +697,7 @@ final class SimilarityController {
         guard let snapshot = state.snapshot else {
             if folder.isSimilarityActive {
                 folder.setSimilarityGroups(nil)
+                onProjectionChange?()
             }
             return
         }
@@ -640,6 +707,7 @@ final class SimilarityController {
         )
         if folder.similarityGroups != next {
             folder.setSimilarityGroups(next)
+            onProjectionChange?()
         }
     }
 
@@ -669,6 +737,7 @@ final class SimilarityController {
         withObservationTracking {
             _ = folder.currentURL
             _ = folder.photos
+            _ = folder.filter
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -676,7 +745,8 @@ final class SimilarityController {
                     self.isObservingFolder = false
                     return
                 }
-                if let snapshot = self.state.snapshot, snapshot.hideResolved {
+                _ = self.handleFilterChange()
+                if let snapshot = self.state.snapshot, snapshot.hideResolved, !self.filterSync.isPendingRebuild {
                     self.updatePinnedGroupFromCurrent()
                     self.syncFolderGroups()
                 }

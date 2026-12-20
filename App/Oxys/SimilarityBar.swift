@@ -3,7 +3,7 @@ import Commands
 import Library
 import SwiftUI
 
-/// Controls for visual similarity grouping shown below `FilterBar` in Grid (`ADR-020`, B-61).
+/// Controls for visual similarity grouping shown below `FilterBar` across Grid, Loupe, and Compare (`ADR-020`, `BUG-06`).
 struct SimilarityBar: View {
     let model: SessionModel
 
@@ -146,7 +146,8 @@ struct SimilarityBar: View {
         Spacer(minLength: 8)
 
         Button {
-            model.refreshSimilarPhotos()
+            model.rebuildSimilarPhotos()
+            model.releaseControlFocus()
         } label: {
             Label("Refresh", systemImage: "arrow.clockwise")
         }
@@ -173,7 +174,8 @@ struct SimilarityBar: View {
         Spacer(minLength: 8)
 
         Button("Retry") {
-            model.refreshSimilarPhotos()
+            model.rebuildSimilarPhotos()
+            model.releaseControlFocus()
         }
 
         Button("Exit") {

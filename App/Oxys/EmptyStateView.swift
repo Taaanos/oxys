@@ -145,7 +145,7 @@ struct EmptyFilterView: View {
     }
 }
 
-/// Shown over Grid when Similar Photos has no visible groups to display (`ADR-020`, B-61).
+/// Shown over Grid or Loupe when Similar Photos has no visible groups to display (`ADR-020`, `BUG-06`).
 struct EmptySimilarityView: View {
     let totalGroupCount: Int
     let skippedVideoCount: Int

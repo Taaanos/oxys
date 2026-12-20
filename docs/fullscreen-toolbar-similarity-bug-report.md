@@ -11,19 +11,19 @@
 
 ## Summary of Findings
 
-| ID | Severity | Area | Symptom |
-|---|---|---|---|
-| **BUG-01** | High | Toolbar layout | `Grid \| Loupe \| Compare` and toggles hug the left and jump horizontally |
-| **BUG-02** | High | Multi-folder titlebar | Top-left title and photo count vanish in merged views (2+ folders) |
-| **BUG-03** | High | Full-screen chrome | Toolbar visibility and title state race during full-screen transitions |
-| **BUG-04** | High | Similarity + reload | Changing `pairRawJpeg` in Settings leaves stale `SimilarityBar` counts |
-| **BUG-05** | Medium | Similarity + filter | Filter edits during Similarity change UI state without updating photos |
-| **BUG-06** | Medium | Full-screen layout | Switching between Grid and Loupe in Similarity shifts the top canvas edge |
-| **BUG-07** | Medium | Subtitle counts | Top-left subtitle drops `"X of Y shown"` when all photos match groups |
-| **BUG-08** | Medium | Subtitle counts | Top-left subtitle reverts during Similarity indexing or failure |
-| **BUG-09** | Low | Copy / Discoverability | `SimilarityBar` tooltip says `78%` to `90%`; slider range is `0.72...0.96` |
-| **BUG-10** | Low | Counts / Consistency | Subtitle counts differ from Grid tiles (collapsed bursts) and drop selection in Loupe/Compare |
-| **BUG-11** | Low | Key routing (`Esc`) | `Esc` cannot exit Similarity from Loupe or Compare |
+| ID | Severity | Area | Symptom | Status |
+|---|---|---|---|---|
+| **BUG-01** | High | Toolbar layout | `Grid \| Loupe \| Compare` and toggles hug the left and jump horizontally | Fixed (`1e45cf5`) |
+| **BUG-02** | High | Multi-folder titlebar | Top-left title and photo count vanish in merged views (2+ folders) | Fixed (`1e45cf5`) |
+| **BUG-03** | High | Full-screen chrome | Toolbar visibility and title state race during full-screen transitions | Fixed (`1e45cf5`) |
+| **BUG-04** | High | Similarity + reload | Changing `pairRawJpeg` in Settings leaves stale `SimilarityBar` counts | Fixed (`ed6d825`) |
+| **BUG-05** | Medium | Similarity + filter | Filter edits during Similarity change UI state without updating photos | Fixed (Slice 3) |
+| **BUG-06** | Medium | Full-screen layout | Switching between Grid and Loupe in Similarity shifts the top canvas edge | Fixed (Slice 3) |
+| **BUG-07** | Medium | Subtitle counts | Top-left subtitle drops `"X of Y shown"` when all photos match groups | Fixed (`ed6d825`) |
+| **BUG-08** | Medium | Subtitle counts | Top-left subtitle reverts during Similarity indexing or failure | Fixed (`ed6d825`) |
+| **BUG-09** | Low | Copy / Discoverability | `SimilarityBar` tooltip says `78%` to `90%`; slider range is `0.72...0.96` | Fixed (`1e45cf5`) |
+| **BUG-10** | Low | Counts / Consistency | Subtitle counts differ from Grid tiles (collapsed bursts) and drop selection in Loupe/Compare | Verified (Slice 3) |
+| **BUG-11** | Low | Key routing (`Esc`) | `Esc` cannot exit Similarity from Loupe or Compare | Verified (Slice 3) |
 
 ---
 
@@ -158,18 +158,19 @@
 
 ## Recommended Fix Order (Vertical Slices)
 
-1. **Slice 1 — Toolbar stability & titlebar counts (`BUG-01`, `BUG-02`, `BUG-03`, `BUG-09`):**
+1. [x] **Slice 1 — Toolbar stability & titlebar counts (`BUG-01`, `BUG-02`, `BUG-03`, `BUG-09`) — Done (`1e45cf5`):**
    - Place `mode` in `.principal` and separate tool toggles with a leading `ToolbarSpacer(.flexible)` in [FolderView.swift](../App/Oxys/FolderView.swift).
    - Separate `showsTitle: folder.content == .photos` from `representedURL` in `WindowToolbarCollapser`.
    - Reconcile toolbar visibility writes and re-apply `titleVisibility` on full-screen enter/exit notifications.
    - Update `SimilarityBar` tooltip range to match `0.72...0.96`.
-2. **Slice 2 — Similarity state consistency (`BUG-04`, `BUG-07`, `BUG-08`):**
+2. [x] **Slice 2 — Similarity state consistency (`BUG-04`, `BUG-07`, `BUG-08`) — Done (`ed6d825`):**
    - Call `similarity.exit()` before `folder.reload()` in the `pairRawJpeg` observer.
    - Update `TimelineSubtitle` / `FolderView.subtitle` for Similarity indexing, failure, and all-matched states.
-3. **Slice 3 — Cross-mode Similarity UX (`BUG-05`, `BUG-06`, `BUG-10`, `BUG-11`):**
+3. [x] **Slice 3 — Cross-mode Similarity UX (`BUG-05`, `BUG-06`, `BUG-10`, `BUG-11`) — Done:**
    - Change `similarityBarVisible` to `similarity.isActive` so `SimilarityBar` remains visible in Grid, Loupe, and Compare.
+   - Keep `EmptySimilarityView` available in Loupe and keep `Refresh`/`Retry` in the current mode.
    - Call `compare.listChanged()` when Similarity groups change while Compare is active.
-   - Re-run Similarity automatically (using cached feature prints) when filter criteria or `isOn` change during Similarity, and fix `announceFilter` to avoid stale counts.
+   - Re-run Similarity automatically (debounced, using cached feature prints) when filter criteria or `isOn` change during Similarity, and fix `announceFilter` to avoid stale counts.
    - Keep frame count primary in the subtitle and preserve layered `Esc` behavior.
 
 ---

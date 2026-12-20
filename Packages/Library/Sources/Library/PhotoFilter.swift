@@ -110,6 +110,35 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         ascending = try c.decode(Bool.self, forKey: .ascending)
     }
 
+    /// Snapshot of criteria that narrow the filtered photo set. Excludes sort order and `starAnchor`.
+    public struct NarrowingCriteria: Equatable, Sendable {
+        public let stars: Set<Int>
+        public let labels: Set<ColorLabel>
+        public let noLabel: Bool
+        public let rejects: RejectFilter
+        public let trimmedSearch: String
+        public let folders: Set<URL>
+        public let mediaType: MediaTypeFilter
+
+        public init(
+            stars: Set<Int> = [],
+            labels: Set<ColorLabel> = [],
+            noLabel: Bool = false,
+            rejects: RejectFilter = .showAll,
+            trimmedSearch: String = "",
+            folders: Set<URL> = [],
+            mediaType: MediaTypeFilter = .all
+        ) {
+            self.stars = stars
+            self.labels = labels
+            self.noLabel = noLabel
+            self.rejects = rejects
+            self.trimmedSearch = trimmedSearch
+            self.folders = folders
+            self.mediaType = mediaType
+        }
+    }
+
     /// True when some filter setting would hide photos.
     public var hasCriteria: Bool {
         !stars.isEmpty || !labels.isEmpty || noLabel || rejects != .showAll || !trimmedSearch.isEmpty || !folders.isEmpty || mediaType != .all
@@ -117,6 +146,25 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
 
     /// True when the list is being narrowed right now.
     public var isNarrowing: Bool { isOn && hasCriteria }
+
+    /// The active narrowing criteria, or `nil` when filtering is off or has no criteria.
+    public var effectiveNarrowing: NarrowingCriteria? {
+        guard isNarrowing else { return nil }
+        return NarrowingCriteria(
+            stars: stars,
+            labels: labels,
+            noLabel: noLabel,
+            rejects: rejects,
+            trimmedSearch: trimmedSearch,
+            folders: folders,
+            mediaType: mediaType
+        )
+    }
+
+    /// True when changing from `self` to `other` alters which photos enter the filtered input set.
+    public func changesFilteredInput(to other: PhotoFilter) -> Bool {
+        effectiveNarrowing != other.effectiveNarrowing
+    }
 
     /// A click on star `n` in the bar: exactly that many stars. `⌘` adds or removes it (1 star and 3 stars), `⇧` makes
     /// a range from the last star clicked, `⌥` is `n` or more. A click on the only lit star clears the row.

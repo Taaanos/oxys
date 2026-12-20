@@ -137,8 +137,8 @@ final class SessionModel: Identifiable {
 
     /// The filter and sort bar (`\`, M-20).
     private(set) var showFilterBar = false
-    /// Whether the Similar Photos bar is visible above Grid (`ADR-020`, B-61).
-    var similarityBarVisible: Bool { similarity.isActive && commands.mode == .grid }
+    /// Whether the Similar Photos bar is visible across Grid, Loupe, and Compare (`ADR-020`, `BUG-06`).
+    var similarityBarVisible: Bool { similarity.isActive }
     /// Bumped by `⌘F`; the bar focuses its search field when it changes.
     private(set) var findRequest = 0
 
@@ -179,6 +179,12 @@ final class SessionModel: Identifiable {
             thumbnails: FrameLoader.sharedThumbnails
         )
 
+        similarity.onProjectionChange = { [weak self] in
+            guard let self else { return }
+            if self.commands.mode == .compare {
+                self.compare.listChanged()
+            }
+        }
         commands.onModeChange = { [unowned self] from, to in handleModeChange(from: from, to: to) }
         grid.onInitialLayoutReady = { [weak self] in self?.advanceGridFadeIfPreparing() }
 
@@ -1202,7 +1208,8 @@ final class SessionModel: Identifiable {
 
     func setFilter(hud: Bool = false, _ change: (inout PhotoFilter) -> Void) {
         folder.updateFilter { change(&$0); $0.isOn = true }
-        announceFilter(nil, hud: hud)
+        let willRebuild = similarity.handleFilterChange()
+        announceFilter(nil, hud: hud, willRebuildSimilarity: willRebuild)
         releaseKeyboardFromFilterBar()
     }
 
@@ -1238,14 +1245,24 @@ final class SessionModel: Identifiable {
         similarity.start()
     }
 
+    func rebuildSimilarPhotos() {
+        guard folder.content == .photos else { return }
+        similarity.start()
+    }
+
     func cancelSimilarPhotos() {
         similarity.cancel()
     }
 
-    private func announceFilter(_ lead: String?, hud: Bool = false) {
-        let shown = folder.visible.count, total = folder.photos.count
-        let state = folder.filter.isNarrowing ? "\(shown.formatted()) of \(total.formatted()) shown, \(folder.filter.summary)" : "\(total.formatted()) shown"
-        let phrase = [lead, state].compactMap { $0 }.joined(separator: ". ")
+    private func announceFilter(_ lead: String?, hud: Bool = false, willRebuildSimilarity: Bool = false) {
+        let phrase = FilterAnnouncement.format(
+            lead: lead,
+            filter: folder.filter,
+            shownCount: folder.visible.count,
+            totalCount: folder.photos.count,
+            similarityState: similarity.state,
+            willRebuildSimilarity: willRebuildSimilarity
+        )
         announce(phrase)
         if hud { HUD.shared.show(phrase) }
     }
@@ -1835,7 +1852,8 @@ final class SessionModel: Identifiable {
         }
         commands.register("filter.enabled", isOn: { [unowned self] in folder.filter.isOn }) { [unowned self] _ in
             folder.toggleFilter()
-            announceFilter(folder.filter.isOn ? "Filter on" : "Filter off", hud: true)
+            let willRebuild = similarity.handleFilterChange()
+            announceFilter(folder.filter.isOn ? "Filter on" : "Filter off", hud: true, willRebuildSimilarity: willRebuild)
             releaseKeyboardFromFilterBar()
         }
         commands.register("filter.find") { [unowned self] _ in
@@ -1845,7 +1863,8 @@ final class SessionModel: Identifiable {
         }
         commands.register("filter.clear", isAvailable: { [unowned self] in folder.filter.hasCriteria }) { [unowned self] _ in
             folder.updateFilter { $0.clearCriteria() }
-            announceFilter("Filter cleared", hud: true)
+            let willRebuild = similarity.handleFilterChange()
+            announceFilter("Filter cleared", hud: true, willRebuildSimilarity: willRebuild)
             releaseKeyboardFromFilterBar()
         }
         for n in 0...5 {

@@ -55,7 +55,7 @@ struct FolderView: View {
                                 .accessibilityHidden(mode != .grid)
                                 .animation(reduceMotion || !transition.animatesGridOpacity ? nil : .easeOut(duration: 0.12), value: transition.gridOpacity)
                         }
-                        if case .ready(let snapshot) = model.similarity.state, folder.visible.isEmpty, mode == .grid {
+                        if case .ready(let snapshot) = model.similarity.state, folder.visible.isEmpty, mode != .compare {
                             EmptySimilarityView(
                                 totalGroupCount: snapshot.groups.count,
                                 skippedVideoCount: snapshot.skippedVideoCount,
