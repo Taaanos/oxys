@@ -141,7 +141,9 @@ struct FolderView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: folder.banner != nil)
         .toolbar(id: "oxys.main") { ToolbarItems(model: model) }
         .toolbarVisibility(model.toolbarVisible ? .visible : .hidden, for: .windowToolbar)
-        .background(WindowToolbarCollapser(hidden: !model.toolbarVisible, folderURL: folder.folders.count == 1 ? folder.folder : nil,
+        .background(WindowToolbarCollapser(hidden: !model.toolbarVisible,
+                                           showsTitle: !folder.folders.isEmpty && folder.content != .none,
+                                           folderURL: folder.folders.count == 1 ? folder.folder : nil,
                                            onWindow: { model.attachWindow($0) }))
         .navigationTitle(folder.displayTitle)
         .navigationSubtitle(Self.subtitle(folder, selectedCount: model.activeSelectionCount, reloadKey: model.commands.keyText("file.reload")))
@@ -182,7 +184,7 @@ private struct ToolbarItems: CustomizableToolbarContent {
     private func symbol(_ id: CommandID) -> String { model.commands.table[id]?.symbol ?? "questionmark" }
 
     var body: some CustomizableToolbarContent {
-        ToolbarItem(id: "mode") {
+        ToolbarItem(id: "mode", placement: .principal) {
             Picker("Mode", selection: Binding(
                 get: { model.commands.mode },
                 set: { mode in
@@ -203,7 +205,7 @@ private struct ToolbarItems: CustomizableToolbarContent {
             .accessibilityLabel("View mode")
             .disabled(model.folder.content != .photos)
         }
-        ToolbarSpacer(.fixed)
+        ToolbarSpacer(.flexible)
         // A Toggle with the button style: the system draws the on state on the glass, so the symbol does not have to.
         // The command still decides, so the menu item and the key stay the one way in.
         ToolbarItem(id: "filter") {
@@ -249,7 +251,7 @@ private struct ToolbarItems: CustomizableToolbarContent {
             .help("Find Similar Photos\(model.commands.hint("view.findSimilar"))")
             .disabled(model.folder.content != .photos)
         }
-        ToolbarSpacer(.flexible)
+        ToolbarSpacer(.fixed)
         ToolbarItem(id: "inspector", placement: .primaryAction) {
             Toggle("Inspector", systemImage: symbol("info.inspector"), isOn: Binding(
                 get: { model.inspectorVisible },
@@ -346,15 +348,99 @@ private struct WriteBanner: View {
 /// strip's height reserved, so the photo would sit under an empty band instead of reclaiming it.
 private struct WindowToolbarCollapser: NSViewRepresentable {
     let hidden: Bool
+    let showsTitle: Bool
     let folderURL: URL?
     let onWindow: @MainActor (NSWindow) -> Void
 
+    @MainActor
     final class HostView: NSView {
         var onWindow: (@MainActor (NSWindow) -> Void)?
+        private var sync = WindowChromeSync()
+        private var pendingPlan: WindowChromeSync.ApplyPlan?
+        private var syncScheduled = false
+        private var windowObservers: [NSObjectProtocol] = []
+        private weak var observedWindow: NSWindow?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let window { onWindow?(window) }
+            guard window !== observedWindow else { return }
+            removeObservers()
+            observedWindow = window
+            guard let window else {
+                handle(.detach)
+                return
+            }
+            installObservers(for: window)
+            onWindow?(window)
+            handle(.attach(isFullScreen: window.styleMask.contains(.fullScreen)))
+        }
+
+        func updateDesired(_ state: WindowChromeState) {
+            handle(.updateDesired(state))
+        }
+
+        func detach() {
+            removeObservers()
+            observedWindow = nil
+            handle(.detach)
+        }
+
+        private func installObservers(for window: NSWindow) {
+            let center = NotificationCenter.default
+            let transitions: [(Notification.Name, WindowChromeSync.Event)] = [
+                (NSWindow.willEnterFullScreenNotification, .willEnterFullScreen),
+                (NSWindow.didEnterFullScreenNotification, .didEnterFullScreen),
+                (NSWindow.willExitFullScreenNotification, .willExitFullScreen),
+                (NSWindow.didExitFullScreenNotification, .didExitFullScreen),
+            ]
+            windowObservers = transitions.map { name, event in
+                center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.handle(event)
+                    }
+                }
+            }
+        }
+
+        private func removeObservers() {
+            let center = NotificationCenter.default
+            for observer in windowObservers {
+                center.removeObserver(observer)
+            }
+            windowObservers.removeAll()
+        }
+
+        private func handle(_ event: WindowChromeSync.Event) {
+            switch event {
+            case .detach, .willEnterFullScreen, .willExitFullScreen:
+                pendingPlan = nil
+            case .attach, .updateDesired, .didEnterFullScreen, .didExitFullScreen:
+                break
+            }
+            guard let plan = sync.handle(event) else { return }
+            pendingPlan = pendingPlan?.merged(with: plan) ?? plan
+            guard !syncScheduled else { return }
+            syncScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                self?.flushPendingPlan()
+            }
+        }
+
+        private func flushPendingPlan() {
+            syncScheduled = false
+            guard let plan = pendingPlan, let window = self.window else { return }
+            pendingPlan = nil
+            onWindow?(window)
+            if let toolbarVisible = plan.toolbarVisible, let toolbar = window.toolbar, toolbar.isVisible != toolbarVisible {
+                toolbar.isVisible = toolbarVisible
+            }
+            let visibility: NSWindow.TitleVisibility = plan.showsTitle ? .visible : .hidden
+            if window.titleVisibility != visibility {
+                window.titleVisibility = visibility
+            }
+            if window.representedURL != plan.representedURL {
+                window.representedURL = plan.representedURL
+            }
         }
     }
 
@@ -366,21 +452,10 @@ private struct WindowToolbarCollapser: NSViewRepresentable {
 
     func updateNSView(_ view: HostView, context: Context) {
         view.onWindow = onWindow
-        let hidden = hidden
-        let folderURL = folderURL
-        DispatchQueue.main.async { [weak view] in
-            guard let view, let window = view.window else { return }
-            view.onWindow?(window)
-            if let toolbar = window.toolbar, toolbar.isVisible != !hidden {
-                toolbar.isVisible = !hidden
-            }
-            let visibility: NSWindow.TitleVisibility = folderURL == nil ? .hidden : .visible
-            if window.titleVisibility != visibility {
-                window.titleVisibility = visibility
-            }
-            if window.representedURL != folderURL {
-                window.representedURL = folderURL
-            }
-        }
+        view.updateDesired(WindowChromeState(toolbarHidden: hidden, showsTitle: showsTitle, representedURL: folderURL))
+    }
+
+    static func dismantleNSView(_ view: HostView, coordinator: ()) {
+        view.detach()
     }
 }

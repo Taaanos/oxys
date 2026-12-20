@@ -8,6 +8,11 @@ struct SimilarityBar: View {
     let model: SessionModel
 
     private static let sliderRange: ClosedRange<Double> = 0.72...0.96
+    private static var thresholdHelpText: String {
+        let loose = Int((sliderRange.lowerBound * 100).rounded())
+        let tight = Int((sliderRange.upperBound * 100).rounded())
+        return "Adjust visual similarity threshold from Loose (\(loose)%) to Tight (\(tight)%)"
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -93,7 +98,7 @@ struct SimilarityBar: View {
                 }
             )
             .frame(width: 120)
-            .help("Adjust visual similarity threshold from Loose (78%) to Tight (90%)")
+            .help(Self.thresholdHelpText)
             .accessibilityLabel("Similarity threshold")
             .accessibilityValue(snapshot.threshold.title)
             Text("Tight")
