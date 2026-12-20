@@ -208,24 +208,28 @@ public struct LoupeOverlayState: Equatable, Sendable {
     public var shadowsOn: Bool { clippingMarks.contains(.shadows) }
     public var isClippingOn: Bool { !clippingMarks.isEmpty }
 
-    @discardableResult
-    public mutating func toggleHighlights(stats: ClippingStats?) -> String {
+    public mutating func toggleHighlights() {
         if clippingMarks.contains(.highlights) {
             clippingMarks.remove(.highlights)
         } else {
             clippingMarks.insert(.highlights)
         }
-        return Self.clippingPhrase("Highlight clipping", on: highlightsOn, stats: stats?.highlightText)
     }
 
-    @discardableResult
-    public mutating func toggleShadows(stats: ClippingStats?) -> String {
+    public mutating func toggleShadows() {
         if clippingMarks.contains(.shadows) {
             clippingMarks.remove(.shadows)
         } else {
             clippingMarks.insert(.shadows)
         }
-        return Self.clippingPhrase("Shadow clipping", on: shadowsOn, stats: stats?.shadowText)
+    }
+
+    public func highlightsAnnouncement(stats: ClippingStats?) -> String {
+        Self.clippingPhrase("Highlight clipping", on: highlightsOn, stats: stats?.highlightText)
+    }
+
+    public func shadowsAnnouncement(stats: ClippingStats?) -> String {
+        Self.clippingPhrase("Shadow clipping", on: shadowsOn, stats: stats?.shadowText)
     }
 
     public func clippingStyle(thresholds: ClippingThresholds, pattern: Bool) -> ClippingStyle? {

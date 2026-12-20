@@ -346,20 +346,20 @@ final class LoupeController {
     func toggleHighlights() {
         guard canClip else { return }
         let token = Perf.begin(.clipping)
-        let spoken = overlays.toggleHighlights(stats: clippingStats)
+        overlays.toggleHighlights()
         if highlightsOn { livePhoto.cancelPlayback() }
         applyClipping(token: token)
-        announce(spoken)
+        announce(overlays.highlightsAnnouncement(stats: clippingStats))
     }
 
     /// `S`: shadow clipping on or off. A held `S` calls this again on release.
     func toggleShadows() {
         guard canClip else { return }
         let token = Perf.begin(.clipping)
-        let spoken = overlays.toggleShadows(stats: clippingStats)
+        overlays.toggleShadows()
         if shadowsOn { livePhoto.cancelPlayback() }
         applyClipping(token: token)
-        announce(spoken)
+        announce(overlays.shadowsAnnouncement(stats: clippingStats))
     }
 
     func toggleClippingPopover() {

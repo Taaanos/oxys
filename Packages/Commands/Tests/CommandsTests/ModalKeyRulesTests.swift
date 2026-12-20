@@ -113,6 +113,80 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
         rowIDs: rows
     ) == .focused(rowID: "camera"))
     #expect(focus.handleKey(
+        code: PhysicalKey.escape.rawValue,
+        shift: false,
+        option: false,
+        isVisible: true,
+        mode: .compare,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus.handleKey(
+        code: PhysicalKey.upArrow.rawValue,
+        shift: false,
+        option: false,
+        isVisible: true,
+        mode: .compare,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus.handleKey(
+        code: PhysicalKey.downArrow.rawValue,
+        shift: false,
+        option: false,
+        isVisible: true,
+        mode: .compare,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus == .active(rowID: "camera"))
+    #expect(focus.handleKey(
+        code: PhysicalKey.escape.rawValue,
+        shift: false,
+        option: false,
+        isVisible: false,
+        mode: .loupe,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus.handleKey(
+        code: PhysicalKey.upArrow.rawValue,
+        shift: false,
+        option: false,
+        isVisible: false,
+        mode: .loupe,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus.handleKey(
+        code: PhysicalKey.downArrow.rawValue,
+        shift: false,
+        option: false,
+        isVisible: false,
+        mode: .loupe,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus.handleKey(
+        code: PhysicalKey.upArrow.rawValue,
+        shift: true,
+        option: false,
+        isVisible: true,
+        mode: .grid,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus.handleKey(
+        code: PhysicalKey.downArrow.rawValue,
+        shift: true,
+        option: false,
+        isVisible: true,
+        mode: .grid,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus.handleKey(
+        code: PhysicalKey.escape.rawValue,
+        shift: true,
+        option: false,
+        isVisible: true,
+        mode: .loupe,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus == .active(rowID: "camera"))
+    #expect(focus.handleKey(
         code: PhysicalKey.upArrow.rawValue,
         shift: false,
         option: false,
@@ -179,16 +253,15 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
 
             switch outcome {
             case .focused(let rowID):
+                #expect(isVisible && mode != .compare && !shift, "seed=\(seed) step=\(step) invalid focus state")
                 #expect(rows.contains(rowID), "seed=\(seed) step=\(step) focused unknown row=\(rowID)")
                 #expect(focus == .active(rowID: rowID), "seed=\(seed) step=\(step) focus mismatch")
-                if option {
-                    #expect(mode != .compare, "seed=\(seed) step=\(step) compare mode focused inspector via option arrow")
-                    #expect(isVisible && !shift, "seed=\(seed) step=\(step) invalid option focus")
-                }
             case .deactivated:
+                #expect(isVisible && mode != .compare && !shift, "seed=\(seed) step=\(step) invalid deactivate state")
                 #expect(!focus.isActive, "seed=\(seed) step=\(step) still active after deactivate")
                 #expect(focus.lastID == previousLastID, "seed=\(seed) step=\(step) lastID lost on deactivate")
             case .consumedEmpty:
+                #expect(isVisible && mode != .compare && !shift, "seed=\(seed) step=\(step) invalid consumedEmpty state")
                 #expect(rows.isEmpty, "seed=\(seed) step=\(step) consumedEmpty with non-empty rows")
             case .ignored:
                 break

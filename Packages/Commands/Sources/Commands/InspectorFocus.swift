@@ -65,7 +65,8 @@ public enum InspectorFocus: Equatable, Sendable {
         mode: ViewMode,
         rowIDs: [String]
     ) -> KeyOutcome {
-        if option, !shift, isVisible, mode != .compare,
+        guard isVisible, mode != .compare else { return .ignored }
+        if option, !shift,
            code == PhysicalKey.upArrow.rawValue || code == PhysicalKey.downArrow.rawValue {
             let step = code == PhysicalKey.downArrow.rawValue ? 1 : -1
             if let rowID = move(by: step, wraps: false, startingFresh: !isActive, rowIDs: rowIDs) {
@@ -73,7 +74,7 @@ public enum InspectorFocus: Equatable, Sendable {
             }
             return .consumedEmpty
         }
-        guard isActive, !option else { return .ignored }
+        guard isActive, !option, !shift else { return .ignored }
         switch code {
         case PhysicalKey.escape.rawValue:
             deactivate()

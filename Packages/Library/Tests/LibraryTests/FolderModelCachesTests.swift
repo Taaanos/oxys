@@ -236,5 +236,24 @@ import Testing
         let labels2 = labelCache.labels(for: [descA, descB]) { FolderLabelCache.buildLabels(for: [descA, descB]) }
         #expect(labels2[descB.url] == "day2")
         #expect(labelCache.buildCount == 2)
+
+        // Reordered descriptors rebuild without prior manual invalidation.
+        let labels3 = labelCache.labels(for: [descB, descA]) { FolderLabelCache.buildLabels(for: [descB, descA]) }
+        #expect(labels3[descA.url] == "day1")
+        #expect(labels3[descB.url] == "day2")
+        #expect(labelCache.buildCount == 3)
+
+        // Changed descriptor set rebuilds without prior manual invalidation.
+        let labels4 = labelCache.labels(for: [descB]) { FolderLabelCache.buildLabels(for: [descB]) }
+        #expect(labels4[descB.url] == "day2")
+        #expect(labelCache.buildCount == 4)
+
+        // Empty descriptors invalidate cached entry.
+        let emptyDescriptors: [FolderLabelCache.SourceDescriptor] = []
+        let emptyLabels = labelCache.labels(for: emptyDescriptors) { FolderLabelCache.buildLabels(for: emptyDescriptors) }
+        #expect(emptyLabels.isEmpty)
+        let labels5 = labelCache.labels(for: [descB]) { FolderLabelCache.buildLabels(for: [descB]) }
+        #expect(labels5[descB.url] == "day2")
+        #expect(labelCache.buildCount == 5)
     }
 }

@@ -1316,6 +1316,7 @@ final class SessionModel: Identifiable {
     private func handleModeChange(from: ViewMode, to: ViewMode) {
         modeTransitionTask?.cancel()
         modeTransitionTask = nil
+        if to == .compare { deactivateInspector() }
         if from == .grid, to == .loupe, folder.content == .photos, let photo = folder.currentPhoto {
             loupe.seedFromGrid(thumbnail: grid.cachedThumbnail(for: photo), for: photo, in: folder)
         }

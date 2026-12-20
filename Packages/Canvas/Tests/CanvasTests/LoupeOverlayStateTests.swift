@@ -137,7 +137,9 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
     #expect(state.clippingStyle(thresholds: thresholds, pattern: true) == nil)
     #expect(state.clippingLabel(for: .preview, stats: stats) == nil)
 
-    #expect(state.toggleHighlights(stats: nil) == "Highlight clipping on")
+    state.toggleHighlights()
+    #expect(state.highlightsAnnouncement(stats: nil) == "Highlight clipping on")
+    #expect(state.highlightsAnnouncement(stats: stats) == "Highlight clipping on, 12% of the frame")
     #expect(state.highlightsOn && !state.shadowsOn && state.isClippingOn)
     #expect(state.clippingLabel(for: nil, stats: stats) == nil)
     #expect(state.clippingLabel(for: .preview, stats: nil) == nil)
@@ -149,7 +151,8 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
     ))
     #expect(highlightsOnly?.spoken == "Clipping, Highlights 12%, on the preview")
 
-    #expect(state.toggleShadows(stats: stats) == "Shadow clipping on, 0.5% of the frame")
+    state.toggleShadows()
+    #expect(state.shadowsAnnouncement(stats: stats) == "Shadow clipping on, 0.5% of the frame")
     #expect(state.highlightsOn && state.shadowsOn)
     #expect(state.clippingStyle(thresholds: thresholds, pattern: true) == ClippingStyle(marks: [.highlights, .shadows], thresholds: thresholds, pattern: true))
 
@@ -163,7 +166,12 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
     ))
     #expect(both?.spoken == "Clipping, Highlights 12%, Shadows 0.5%, on the camera jpeg")
 
-    #expect(state.toggleHighlights(stats: stats) == "Highlight clipping off")
+    state.toggleHighlights()
+    #expect(state.highlightsAnnouncement(stats: stats) == "Highlight clipping off")
+    state.toggleHighlights()
+    #expect(state.highlightsAnnouncement(stats: stats) == "Highlight clipping on, 12% of the frame")
+    state.toggleHighlights()
+    #expect(state.highlightsAnnouncement(stats: stats) == "Highlight clipping off")
     let shadowsOnly = state.clippingLabel(for: .raw, stats: stats)
     #expect(shadowsOnly == ClippingLabel(
         rows: [.init(title: "Shadows", value: "0.5%", symbol: "moon.fill")],
@@ -171,7 +179,12 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
     ))
     #expect(shadowsOnly?.spoken == "Clipping, Shadows 0.5%, on the raw")
 
-    #expect(state.toggleShadows(stats: stats) == "Shadow clipping off")
+    state.toggleShadows()
+    #expect(state.shadowsAnnouncement(stats: stats) == "Shadow clipping off")
+    state.toggleShadows()
+    #expect(state.shadowsAnnouncement(stats: stats) == "Shadow clipping on, 0.5% of the frame")
+    state.toggleShadows()
+    #expect(state.shadowsAnnouncement(stats: stats) == "Shadow clipping off")
     #expect(!state.isClippingOn)
     #expect(state.clippingStyle(thresholds: thresholds, pattern: false) == nil)
     #expect(state.clippingLabel(for: .raw, stats: stats) == nil)
@@ -194,8 +207,8 @@ func overlayStateInvariantsUnderRandomTransitions(seed: UInt64) {
         case 3: _ = state.switchPeakingMode()
         case 4: _ = state.setPeakingMode(rng.pick(PeakingMode.allCases))
         case 5: state.syncPeakingMode(rng.pick(PeakingMode.allCases))
-        case 6: _ = state.toggleHighlights(stats: rng.int(in: 0...1) == 0 ? nil : stats)
-        default: _ = state.toggleShadows(stats: rng.int(in: 0...1) == 0 ? nil : stats)
+        case 6: state.toggleHighlights()
+        default: state.toggleShadows()
         }
 
         let context = "seed=\(hex(seed)) step=\(step)"

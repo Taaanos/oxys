@@ -28,22 +28,37 @@ struct FolderLabelCache: Sendable {
         }
     }
 
+    private static func matches(_ cachedIDs: [ObjectIdentifier], descriptors: [SourceDescriptor]) -> Bool {
+        guard cachedIDs.count == descriptors.count else { return false }
+        for index in descriptors.indices where descriptors[index].id != cachedIDs[index] {
+            return false
+        }
+        return true
+    }
+
+    @MainActor
+    private static func matches(_ cachedIDs: [ObjectIdentifier], sources: [FolderSource]) -> Bool {
+        guard cachedIDs.count == sources.count else { return false }
+        for index in sources.indices where ObjectIdentifier(sources[index]) != cachedIDs[index] {
+            return false
+        }
+        return true
+    }
+
     @MainActor
     mutating func invalidateIfSourcesChanged(_ sources: [FolderSource]) {
         guard let cached else { return }
-        guard cached.ids.count == sources.count else {
+        if !Self.matches(cached.ids, sources: sources) {
             invalidate()
-            return
-        }
-        for index in sources.indices where ObjectIdentifier(sources[index]) != cached.ids[index] {
-            invalidate()
-            return
         }
     }
 
     mutating func labels(for descriptors: [SourceDescriptor], build: () -> [URL: String]) -> [URL: String] {
-        guard !descriptors.isEmpty else { return [:] }
-        if let cached {
+        guard !descriptors.isEmpty else {
+            invalidate()
+            return [:]
+        }
+        if let cached, Self.matches(cached.ids, descriptors: descriptors) {
             return cached.labels
         }
         let mapped = build()
@@ -54,8 +69,11 @@ struct FolderLabelCache: Sendable {
 
     @MainActor
     mutating func labels(for sources: [FolderSource], measure: (() -> [URL: String]) -> [URL: String]) -> [URL: String] {
-        guard !sources.isEmpty else { return [:] }
-        if let cached {
+        guard !sources.isEmpty else {
+            invalidate()
+            return [:]
+        }
+        if let cached, Self.matches(cached.ids, sources: sources) {
             return cached.labels
         }
         let mapped = measure {
