@@ -4,6 +4,13 @@ public enum GroupStepDirection: Equatable, Sendable {
     case previous
 }
 
+/// Which view advances after a cull command runs.
+public enum CullAdvanceTarget: Equatable, Sendable {
+    case none
+    case grid
+    case loupe
+}
+
 /// Pure availability predicates, dynamic menu titles, and auto-advance rules for session commands.
 public enum SessionCommandRules: Sendable {
     // MARK: Selection availability
@@ -250,5 +257,20 @@ public enum SessionCommandRules: Sendable {
 
     public static func shouldAdvanceAfterCull(autoAdvanceSetting: Bool, isShiftAdvancing: Bool) -> Bool {
         autoAdvanceSetting != isShiftAdvancing
+    }
+
+    public static func cullAdvanceTarget(
+        in mode: ViewMode,
+        autoAdvanceSetting: Bool,
+        isShiftAdvancing: Bool
+    ) -> CullAdvanceTarget {
+        guard shouldAdvanceAfterCull(autoAdvanceSetting: autoAdvanceSetting, isShiftAdvancing: isShiftAdvancing) else {
+            return .none
+        }
+        return switch mode {
+        case .grid: .grid
+        case .loupe: .loupe
+        case .compare: .none
+        }
     }
 }

@@ -20,7 +20,7 @@ final class PhotoContextMenu: NSObject {
         if let clickedURL {
             if inGrid {
                 if !model.folder.selection.contains(clickedURL) {
-                    model.folder.click(clickedURL, mode: .replace)
+                    model.folder.clickInGrid(clickedURL, mode: .replace)
                 }
             } else if !(model.filmStripVisible && model.folder.loupeSelection.contains(clickedURL)) {
                 model.folder.clearLoupeSelection()

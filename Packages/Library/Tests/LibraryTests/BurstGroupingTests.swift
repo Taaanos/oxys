@@ -780,4 +780,179 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         #expect(model.cullTargets == [newCover])
         #expect(model.fileActionTargets(in: .grid) == [newCover])
     }
+
+    @MainActor
+    @Test func gridBulkSelectionAndFilterSortRespectCollapsedStacks() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        // Lead singleton, 3-frame burst (frame 2 starred 5★ so it is the non-first cover), trailing singleton.
+        _ = try writeJPEG(named: "00_lead.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "000", in: folder)
+        _ = try writeJPEG(named: "01_b0.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "100", in: folder)
+        _ = try writeJPEG(named: "02_b1.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "400", in: folder)
+        _ = try writeJPEG(named: "03_b2.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "700", in: folder)
+        _ = try writeJPEG(named: "04_tail.jpg", dateTimeOriginal: "2026:10:01 12:00:20", subsec: "000", in: folder)
+
+        let model = FolderModel()
+        model.stackRule = .gap(value: 1, unit: .seconds)
+        model.burstExpansion = BurstExpansionState(defaultMode: .collapsed)
+        model.open(folder.url)
+        for _ in 0..<500 where model.content != .photos || model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<500 where model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        let lead = try #require(model.photos.first { $0.name == "00_lead.jpg" }).url
+        let b0 = try #require(model.photos.first { $0.name == "01_b0.jpg" }).url
+        let b1 = try #require(model.photos.first { $0.name == "02_b1.jpg" }).url
+        let b2 = try #require(model.photos.first { $0.name == "03_b2.jpg" }).url
+        let tail = try #require(model.photos.first { $0.name == "04_tail.jpg" }).url
+
+        model.apply(.setRating(5), to: b1)
+        let expectedGrid = [lead, b1, tail]
+        #expect(model.gridEntries.map(\.photo.url) == expectedGrid)
+
+        // selectAll scopes to visible Grid cells only.
+        model.selectAll()
+        #expect(model.selection.urls == Set(expectedGrid))
+        #expect(model.cullTargets == expectedGrid)
+        #expect(model.fileActionTargets(in: .grid) == expectedGrid)
+
+        // invertSelection inverts over visible Grid cells and never selects hidden frames.
+        model.clickInGrid(lead, mode: .replace)
+        model.invertSelection()
+        #expect(model.selection.urls == [b1, tail])
+        #expect(!model.selection.contains(b0) && !model.selection.contains(b2))
+
+        // select(matching:) skips hidden frames and includes the visible cover.
+        model.select(matching: .init(rating: .unrated))
+        #expect(model.selection.urls == [lead, tail])
+        model.select(matching: .init(rating: .exactly(5)))
+        #expect(model.selection.urls == [b1])
+
+        // Loupe selection still operates across all visible frames.
+        model.selectAllInLoupe()
+        #expect(model.loupeSelection.urls == Set([lead, b0, b1, b2, tail]))
+        model.clickInLoupe(lead, mode: .replace)
+        model.invertLoupeSelection()
+        #expect(model.loupeSelection.urls == Set([b0, b1, b2, tail]))
+        model.selectInLoupe(matching: .init(rating: .unrated))
+        #expect(model.loupeSelection.urls == Set([lead, b0, b2, tail]))
+
+        // Switching sort from .filename to .captureTime trims newly hidden stack frames from Grid selection.
+        model.updateFilter { $0.sortKey = .filename }
+        model.selectAll()
+        #expect(model.selection.urls == Set([lead, b0, b1, b2, tail]))
+        model.updateFilter { $0.sortKey = .captureTime }
+        #expect(model.selection.urls == Set(expectedGrid))
+    }
+
+    @MainActor
+    @Test func gridAdvanceSkipsHiddenBurstFramesAndStepsIntoExpandedLivePhotoVideo() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        _ = try writeJPEG(named: "00_lead.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "000", in: folder)
+        _ = try writeJPEG(named: "01_b0.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "100", in: folder)
+        _ = try writeJPEG(named: "02_b1.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "400", in: folder)
+        _ = try writeJPEG(named: "03_b2.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "700", in: folder)
+
+        let model = FolderModel()
+        model.stackRule = .gap(value: 1, unit: .seconds)
+        model.burstExpansion = BurstExpansionState(defaultMode: .collapsed)
+        model.open(folder.url)
+        for _ in 0..<500 where model.content != .photos || model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<500 where model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+
+        let lead = try #require(model.photos.first { $0.name == "00_lead.jpg" }).url
+        let b1 = try #require(model.photos.first { $0.name == "02_b1.jpg" }).url
+        model.apply(.setRating(5), to: b1)
+        model.selectNone()
+        model.setCurrent(lead)
+
+        // Rating and advancing in Grid lands on the starred non-first cover, not hidden frame b0.
+        model.apply(.setRating(3), toAll: model.cullTargets)
+        #expect(model.moveInGrid(.next))
+        #expect(model.currentURL == b1)
+    }
+
+    @MainActor
+    @Test func seededGridSelectionRespectsCollapsedStackBoundaries() async throws {
+        let seed: UInt64 = 0xB065_C011_A95E_0005
+        var rng = SeededRNG(seed: seed)
+        let folder = try TempFolder(); defer { folder.remove() }
+        _ = try writeJPEG(named: "00.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "000", in: folder)
+        _ = try writeJPEG(named: "01.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "100", in: folder)
+        _ = try writeJPEG(named: "02.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "400", in: folder)
+        _ = try writeJPEG(named: "03.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "700", in: folder)
+        _ = try writeJPEG(named: "04.jpg", dateTimeOriginal: "2026:10:01 12:00:20", subsec: "000", in: folder)
+        _ = try writeJPEG(named: "05.jpg", dateTimeOriginal: "2026:10:01 12:00:20", subsec: "300", in: folder)
+
+        let model = FolderModel()
+        model.stackRule = .gap(value: 1, unit: .seconds)
+        model.open(folder.url)
+        for _ in 0..<500 where model.content != .photos || model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<500 where model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        model.stopWatcher()
+
+        let burstIDs = Array(model.visibleBurstIDs).sorted()
+        for step in 0..<120 {
+            let op = rng.int(in: 0..<10)
+            switch op {
+            case 0:
+                if !burstIDs.isEmpty { model.toggleBurst(burstIDs[rng.int(in: 0..<burstIDs.count)]) }
+            case 1:
+                _ = model.toggleAllBursts()
+            case 2:
+                model.selectAll()
+            case 3:
+                model.invertSelection()
+            case 4:
+                let criteria: SelectionCriteria = rng.int(in: 0..<2) == 0
+                    ? .init(rating: .unrated)
+                    : .init(rating: .atLeast(rng.int(in: 1..<6)))
+                model.select(matching: criteria)
+            case 5:
+                let entries = model.gridEntries
+                if !entries.isEmpty {
+                    let target = entries[rng.int(in: 0..<entries.count)].photo.url
+                    let mode: FolderModel.ClickMode = [.replace, .toggle, .range][rng.int(in: 0..<3)]
+                    model.clickInGrid(target, mode: mode)
+                }
+            case 6:
+                _ = model.moveInGrid(rng.int(in: 0..<2) == 0 ? .next : .previous)
+            case 7:
+                model.apply(.setRating(rng.int(in: 0..<6)), toAll: model.cullTargets)
+                model.normalizeForGridEntry()
+            case 8:
+                let nextSort: SortKey = rng.int(in: 0..<2) == 0 ? .captureTime : .filename
+                model.updateFilter { $0.sortKey = nextSort }
+            default:
+                model.selectNone()
+            }
+
+            let gridURLs = model.gridEntries.map(\.photo.url)
+            let gridSet = Set(gridURLs)
+            #expect(model.selection.urls.isSubset(of: gridSet),
+                    "seed=\(seed) step=\(step) op=\(op): selection contains hidden frame")
+            if !model.selection.isEmpty {
+                let expectedTargets = gridURLs.filter { model.selection.contains($0) }
+                #expect(model.cullTargets == expectedTargets,
+                        "seed=\(seed) step=\(step) op=\(op): cullTargets mismatch")
+            }
+            if op == 6, let current = model.currentURL {
+                #expect(gridSet.contains(current),
+                        "seed=\(seed) step=\(step): moveInGrid landed on hidden frame")
+            }
+        }
+    }
 }

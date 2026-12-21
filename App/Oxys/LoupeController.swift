@@ -1163,7 +1163,6 @@ final class LoupeController {
     /// The menu items and the keys both come here. The key-to-frame interval starts now and ends when the
     /// canvas has presented the frame; a move that changes nothing (at either end) ends it at once.
     func navigate(_ step: FolderModel.Step, folder: FolderModel) {
-        // From Grid (⇧ with a cull key) there is no canvas to present a frame, so no interval to time.
         guard isActive, canvas?.window != nil else {
             folder.move(step)
             return
@@ -1242,7 +1241,7 @@ final class LoupeController {
     /// Applies a cull key (Loupe acts on the active photo only; Grid passes its selection, G-5), confirms it with
     /// a pulse on the rating glyphs and a VoiceOver phrase, and with `⇧` moves to the next frame. The in-memory decision is
     /// the only effect until M-08 saves it.
-    func cull(_ action: CullAction, advance: Bool, folder: FolderModel, targets: [URL]? = nil) {
+    func cull(_ action: CullAction, advance: CullAdvanceTarget, folder: FolderModel, targets: [URL]? = nil) {
         let token = Perf.begin(.cullFeedback)
         let urls = targets ?? folder.currentURL.map { [$0] } ?? []
         guard let photo = folder.currentPhoto, let decision = folder.apply(action, toAll: urls) else {
@@ -1252,9 +1251,16 @@ final class LoupeController {
         if urls.count > 1 {
             confirm(phrase: "\(urls.count.formatted()) photos, \(decision.summary)", token: token)
         } else {
-            confirm(phrase: advance ? "\(photo.name), \(decision.summary)" : decision.summary, token: token)
+            confirm(phrase: advance != .none ? "\(photo.name), \(decision.summary)" : decision.summary, token: token)
         }
-        if advance { navigate(.next, folder: folder) }
+        switch advance {
+        case .none:
+            break
+        case .loupe:
+            navigate(.next, folder: folder)
+        case .grid:
+            folder.moveInGrid(.next)
+        }
     }
 
     /// ⌘Z and ⇧⌘Z. The restored decision is saved like any other; the photo it belongs to is shown, so the

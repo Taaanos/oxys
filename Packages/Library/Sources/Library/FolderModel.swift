@@ -957,7 +957,7 @@ public final class FolderModel {
         updateFilter { $0.sortKey = session.filter.sortKey; $0.ascending = session.filter.ascending }
         let byName = Dictionary(photos.map { ($0.name, $0.url) }, uniquingKeysWith: { first, _ in first })
         let urls = Set(session.selected.compactMap { byName[$0] })
-        let shown = Set(visible.map(\.url))
+        let shown = Set(gridPhotos.map(\.url))
         guard !hadFocus, selection.isEmpty else { return }
         selection = Selection(urls: urls.intersection(shown), anchor: session.selectionAnchor.flatMap { byName[$0] })
     }
@@ -1242,7 +1242,7 @@ public final class FolderModel {
         let matched = OpenTarget.matchPhotos(names, in: photos)
         guard !matched.isEmpty else { return false }
         if filter.isNarrowing {
-            let shown = Set(visible.map(\.url))
+            let shown = Set(gridPhotos.map(\.url))
             if !matched.allSatisfy({ shown.contains($0) }) {
                 updateFilter { $0.isOn = false }
             }
@@ -1256,14 +1256,15 @@ public final class FolderModel {
 
     public enum ClickMode: Sendable { case replace, toggle, range }
 
+    private var gridPhotos: [Photo] {
+        gridProjectionMatchesVisible ? visible : gridEntries.map(\.photo)
+    }
+
     /// The photos a cull key acts on in Grid: the selection in screen order, or the current photo alone when
     /// nothing is selected (G-5). Loupe and Compare always use the current photo.
     public var cullTargets: [URL] {
         guard !selection.isEmpty else { return currentURL.map { [$0] } ?? [] }
-        if !livePhotoPairs.isEmpty && (livePhotoExpansion.defaultMode == .expanded || !livePhotoExpansion.overrides.isEmpty) {
-            return gridEntries.map(\.photo.url).filter { selection.contains($0) }
-        }
-        return visible.filter { selection.contains($0.url) }.map(\.url)
+        return gridPhotos.filter { selection.contains($0.url) }.map(\.url)
     }
 
     /// Loupe Film Strip selection in screen order (B-38).
@@ -1282,10 +1283,10 @@ public final class FolderModel {
         )
     }
 
-    public func selectAll() { selection.selectAll(visible) }
+    public func selectAll() { selection.selectAll(gridPhotos) }
     public func selectNone() { selection.removeAll() }
-    public func invertSelection() { selection.invert(visible) }
-    public func select(matching criteria: SelectionCriteria) { selection.select(matching: criteria, in: visible) }
+    public func invertSelection() { selection.invert(gridPhotos) }
+    public func select(matching criteria: SelectionCriteria) { selection.select(matching: criteria, in: gridPhotos) }
 
     public func clearLoupeSelection() { loupeSelection.removeAll() }
     public func selectAllInLoupe() { loupeSelection.selectAll(visible) }
@@ -1366,13 +1367,13 @@ public final class FolderModel {
         // about decisions, not about the photographer changing the filter).
         let labels = next.sortKey.usesFolderLabels ? folderLabels : [:]
         let shown = next.apply(to: photos, folderLabels: labels)
-        selection.retain(shown)
-        loupeSelection.retain(shown)
         if let currentURL, !shown.contains(where: { $0.url == currentURL }) {
             self.currentURL = nearestShown(to: currentURL, in: shown)
         } else if currentURL == nil {
             currentURL = shown.first?.url
         }
+        loupeSelection.retain(shown)
+        selection.retain(gridProjectionMatchesVisible ? shown : gridEntries.map(\.photo))
     }
 
     /// ⌘L.

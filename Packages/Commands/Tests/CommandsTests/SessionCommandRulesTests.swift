@@ -183,3 +183,20 @@ import Testing
     #expect(SessionCommandRules.shouldAdvanceAfterCull(autoAdvanceSetting: true, isShiftAdvancing: false))
     #expect(!SessionCommandRules.shouldAdvanceAfterCull(autoAdvanceSetting: true, isShiftAdvancing: true))
 }
+
+@Test func cullAdvanceTargetMapsModeAndShiftToggle() {
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .grid, autoAdvanceSetting: false, isShiftAdvancing: false) == .none)
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .grid, autoAdvanceSetting: false, isShiftAdvancing: true) == .grid)
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .grid, autoAdvanceSetting: true, isShiftAdvancing: false) == .grid)
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .grid, autoAdvanceSetting: true, isShiftAdvancing: true) == .none)
+
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .loupe, autoAdvanceSetting: false, isShiftAdvancing: false) == .none)
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .loupe, autoAdvanceSetting: false, isShiftAdvancing: true) == .loupe)
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .loupe, autoAdvanceSetting: true, isShiftAdvancing: false) == .loupe)
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .loupe, autoAdvanceSetting: true, isShiftAdvancing: true) == .none)
+
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .compare, autoAdvanceSetting: false, isShiftAdvancing: false) == .none)
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .compare, autoAdvanceSetting: false, isShiftAdvancing: true) == .none)
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .compare, autoAdvanceSetting: true, isShiftAdvancing: false) == .none)
+    #expect(SessionCommandRules.cullAdvanceTarget(in: .compare, autoAdvanceSetting: true, isShiftAdvancing: true) == .none)
+}

@@ -1,8 +1,11 @@
 #if OXYS_DEV_HOOKS
 import AppKit
 import Commands
+import CoreGraphics
 import Foundation
+import ImageIO
 import Library
+import UniformTypeIdentifiers
 
 /// V-14: checks the keymap path inside the running app, with key events built in code and sent through
 /// `NSApp.sendEvent`, the way the system delivers them. It needs no Accessibility permission, so a script can run it.
@@ -488,6 +491,85 @@ enum KeysSelfTest {
         await press(.escape, in: main)
         check("bare Esc closes Command Bar after BUG-04 check", !session.showCheatSheet)
         folder.selectNone()
+
+        // 15. BUG-05: Collapsed-stack Grid bulk selection and ⇧-cull advance respect visible Grid cells.
+        let savedRule = folder.stackRule
+        let savedExpansion = folder.burstExpansion
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("oxys-bug05-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: tempRoot)
+            folder.stackRule = savedRule
+            folder.burstExpansion = savedExpansion
+            session.open(url)
+        }
+        if (try? FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)) != nil {
+            func writeStampJPEG(_ name: String, subsec: String, time: String) -> URL? {
+                let target = tempRoot.appendingPathComponent(name)
+                let cs = CGColorSpaceCreateDeviceRGB()
+                guard let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                                          space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                      let image = ctx.makeImage(),
+                      let dest = CGImageDestinationCreateWithURL(target as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+                else { return nil }
+                let exif: [CFString: Any] = [
+                    kCGImagePropertyExifDateTimeOriginal: time,
+                    kCGImagePropertyExifSubsecTimeOriginal: subsec,
+                ]
+                CGImageDestinationAddImage(dest, image, [kCGImagePropertyExifDictionary: exif] as CFDictionary)
+                return CGImageDestinationFinalize(dest) ? target : nil
+            }
+            let created = [
+                writeStampJPEG("00_lead.jpg", subsec: "000", time: "2026:10:01 12:00:00"),
+                writeStampJPEG("01_b0.jpg", subsec: "100", time: "2026:10:01 12:00:10"),
+                writeStampJPEG("02_b1.jpg", subsec: "400", time: "2026:10:01 12:00:10"),
+                writeStampJPEG("03_b2.jpg", subsec: "700", time: "2026:10:01 12:00:10"),
+            ].compactMap { $0 }
+            if created.count == 4 {
+                folder.stackRule = .gap(value: 1, unit: .seconds)
+                folder.burstExpansion = BurstExpansionState(defaultMode: .collapsed)
+                commands.mode = .grid
+                folder.open(tempRoot)
+                let loaded = await until(10) {
+                    folder.content == .photos && !folder.isReadingCaptureTimes && !folder.isReadingSidecars && folder.photos.count == 4
+                }
+                if loaded,
+                   let lead = folder.photos.first(where: { $0.name == "00_lead.jpg" })?.url,
+                   let b1 = folder.photos.first(where: { $0.name == "02_b1.jpg" })?.url {
+                    folder.apply(.setRating(5), to: b1)
+                    folder.selectNone()
+                    main.makeFirstResponder(nil)
+                    await wait()
+
+                    await press(.a, [.command], in: main)
+                    check("⌘A in Grid selects only visible collapsed stack cells",
+                          folder.selection.urls == Set([lead, b1]),
+                          "selected=\(folder.selection.urls.map(\.lastPathComponent))")
+
+                    folder.clickInGrid(lead, mode: .replace)
+                    await press(.i, [.shift, .command], in: main)
+                    check("⇧⌘I in Grid inverts only over visible collapsed stack cells",
+                          folder.selection.urls == Set([b1]),
+                          "selected=\(folder.selection.urls.map(\.lastPathComponent))")
+
+                    await press(.a, [.command, .option], in: main)
+                    await press(.digit0, in: main)
+                    await press(.escape, in: main)
+                    check("Select By unrated in Grid excludes hidden stack frames",
+                          folder.selection.urls == Set([lead]),
+                          "selected=\(folder.selection.urls.map(\.lastPathComponent))")
+
+                    folder.selectNone()
+                    folder.setCurrent(lead)
+                    await press(.digit3, [.shift], in: main)
+                    check("⇧3 in Grid advances past hidden frames to starred cover",
+                          folder.currentURL == b1,
+                          "current=\(String(describing: folder.currentURL?.lastPathComponent))")
+                } else {
+                    check("BUG-05 temporary burst folder loads", false, "loaded=\(loaded) count=\(folder.photos.count)")
+                }
+            }
+        }
     }
 
     /// What a user does in Settings → Keys, through the pane's own model: the monitor hands the keys to the recorder.

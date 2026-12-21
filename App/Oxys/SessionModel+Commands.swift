@@ -555,14 +555,19 @@ extension SessionModel {
         ]
         for (id, action) in cullActions {
             commands.register(CommandID(rawValue: id)) { [unowned self] phase in
-                let advance = SessionCommandRules.shouldAdvanceAfterCull(
-                    autoAdvanceSetting: autoAdvance,
-                    isShiftAdvancing: phase == .performAdvancing
-                )
                 if commands.mode == .compare {
+                    let advance = SessionCommandRules.shouldAdvanceAfterCull(
+                        autoAdvanceSetting: autoAdvance,
+                        isShiftAdvancing: phase == .performAdvancing
+                    )
                     compare.cull(action, advance: advance)
                     return
                 }
+                let advanceTarget = SessionCommandRules.cullAdvanceTarget(
+                    in: commands.mode,
+                    autoAdvanceSetting: autoAdvance,
+                    isShiftAdvancing: phase == .performAdvancing
+                )
                 if commands.mode == .grid {
                     let targets = folder.cullTargets
                     let collapsed = folder.collapsedBurstIDs(for: targets)
@@ -573,11 +578,11 @@ extension SessionModel {
                         announce(phrase)
                         return
                     }
-                    loupe.cull(action, advance: advance, folder: folder, targets: targets)
+                    loupe.cull(action, advance: advanceTarget, folder: folder, targets: targets)
                     grid.syncAfterDecisionChange()
                     return
                 }
-                loupe.cull(action, advance: advance, folder: folder, targets: nil)
+                loupe.cull(action, advance: advanceTarget, folder: folder, targets: nil)
             }
         }
         commands.register(
