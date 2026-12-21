@@ -66,7 +66,10 @@ public enum ModalKeyRules: Sendable {
     ) -> CheatSheetKeyAction {
         if mappedCommand == "help.cheatsheet" {
             let hasShortcutModifier = !input.modifiers.isDisjoint(with: [.command, .control, .option])
-            return (hasShortcutModifier || isSearchEmpty) ? .close : .passThrough
+            if hasShortcutModifier || isSearchEmpty {
+                return .close
+            }
+            return isEditingText ? .passThrough : .consume
         }
         switch input.keyCode {
         case PhysicalKey.escape.rawValue:

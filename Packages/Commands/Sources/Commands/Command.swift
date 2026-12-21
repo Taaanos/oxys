@@ -54,11 +54,13 @@ public struct CommandContext: Sendable, Equatable {
     public var mode: ViewMode
     public var hasPhotos: Bool
     public var hasWindow: Bool
+    public var hasModal: Bool
 
-    public init(mode: ViewMode, hasPhotos: Bool, hasWindow: Bool = true) {
+    public init(mode: ViewMode, hasPhotos: Bool, hasWindow: Bool = true, hasModal: Bool = false) {
         self.mode = mode
         self.hasPhotos = hasPhotos
         self.hasWindow = hasWindow
+        self.hasModal = hasModal
     }
 }
 
@@ -126,7 +128,8 @@ public struct Command: Sendable, Identifiable, Equatable {
     }
 
     public func isEnabled(in context: CommandContext) -> Bool {
-        (!requiresWindow || context.hasWindow)
+        !context.hasModal
+            && (!requiresWindow || context.hasWindow)
             && (modes.isEmpty || modes.contains(context.mode))
             && (!requires.contains(.photos) || context.hasPhotos)
     }

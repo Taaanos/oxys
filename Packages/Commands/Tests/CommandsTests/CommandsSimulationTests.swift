@@ -465,13 +465,18 @@ private func hex(_ seed: UInt64) -> String { "0x" + String(seed, radix: 16, uppe
             let ctx = CommandContext(
                 mode: rng.pick(ViewMode.allCases),
                 hasPhotos: rng.bool(),
-                hasWindow: rng.bool()
+                hasWindow: rng.bool(),
+                hasModal: rng.bool()
             )
             let actual = cmd.isEnabled(in: ctx)
+            if ctx.hasModal {
+                #expect(!actual, "seed=\(hex(seed)) trial=\(trial) cmd=\(cmd.id.rawValue): enabled with modal open")
+            }
             if cmd.requiresWindow && !ctx.hasWindow {
                 #expect(!actual, "seed=\(hex(seed)) trial=\(trial) cmd=\(cmd.id.rawValue): enabled without window")
             }
-            let expected = (!cmd.requiresWindow || ctx.hasWindow)
+            let expected = !ctx.hasModal
+                && (!cmd.requiresWindow || ctx.hasWindow)
                 && (cmd.modes.isEmpty || cmd.modes.contains(ctx.mode))
                 && (!cmd.requires.contains(.photos) || ctx.hasPhotos)
             #expect(actual == expected,

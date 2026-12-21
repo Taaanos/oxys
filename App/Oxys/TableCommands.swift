@@ -21,14 +21,14 @@ struct TableCommands: Commands {
         CommandGroup(after: .appInfo) { TableItems(center: center, menu: .app) }
         CommandGroup(replacing: .newItem) {
             TableItems(center: center, menu: .file)
-            OpenRecentMenu(store: store, session: session)
+            OpenRecentMenu(store: store, session: session, disabled: center.isModalActive)
         }
         CommandGroup(replacing: .undoRedo) { TableItems(center: center, menu: .edit) }
         CommandGroup(after: .toolbar) { TableItems(center: center, menu: .view) }
         if center.table.hasItems(in: .photo) {
             CommandMenu("Photo") {
                 TableItems(center: center, menu: .photo)
-                EditInMenu(store: store, session: session)
+                EditInMenu(store: store, session: session, disabled: center.isModalActive)
             }
         }
         if center.table.hasItems(in: .filter) {
@@ -36,7 +36,7 @@ struct TableCommands: Commands {
         }
         CommandGroup(after: .windowArrangement) {
             TableItems(center: center, menu: .window)
-            RemoveFolderMenu(session: session)
+            RemoveFolderMenu(session: session, disabled: center.isModalActive)
         }
         CommandGroup(after: .help) { TableItems(center: center, menu: .help) }
     }
@@ -101,6 +101,7 @@ private struct MenuTitle: View {
 private struct OpenRecentMenu: View {
     let store: AppStore
     let session: SessionModel?
+    let disabled: Bool
 
     var body: some View {
         Menu("Open Recent") {
@@ -111,6 +112,7 @@ private struct OpenRecentMenu: View {
             Button("Clear Menu") { store.clearRecents() }
                 .disabled(store.recentFolders.isEmpty)
         }
+        .disabled(disabled)
     }
 }
 
@@ -118,6 +120,7 @@ private struct OpenRecentMenu: View {
 private struct EditInMenu: View {
     let store: AppStore
     let session: SessionModel?
+    let disabled: Bool
 
     var body: some View {
         Menu("Edit In") {
@@ -126,12 +129,14 @@ private struct EditInMenu: View {
                     .disabled((session?.fileActionTargets.isEmpty ?? true) || !store.editors.isInstalled(editor))
             }
         }
+        .disabled(disabled)
     }
 }
 
 /// "Remove Folder from View" (B-27): disabled until two or more folders are open in the active view.
 private struct RemoveFolderMenu: View {
     let session: SessionModel?
+    let disabled: Bool
 
     var body: some View {
         let folders = session?.folder.folders ?? []
@@ -143,6 +148,6 @@ private struct RemoveFolderMenu: View {
                 }
             }
         }
-        .disabled(folders.count < 2)
+        .disabled(disabled || folders.count < 2)
     }
 }

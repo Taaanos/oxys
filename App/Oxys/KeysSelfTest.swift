@@ -300,6 +300,59 @@ enum KeysSelfTest {
             folder.setSimilarityGroups(nil)
             _ = folder.apply(.setRating(0), toAll: [photoA.url, photoB.url])
         }
+
+        // 11. BUG-01: ⌘ shortcuts and unfocused ? do not leak through open modals or strand KeyRouter.held.
+        commands.mode = .grid
+        folder.selectNone()
+        if let firstPhoto = folder.photos.first {
+            folder.setCurrent(firstPhoto.url)
+        }
+        main.makeFirstResponder(nil)
+        await wait()
+        await press(.digit3, in: main)
+        check("setup rates photo to 3 stars before modal checks", decision()?.rating == 3, "\(String(describing: decision()))")
+
+        let filterWasOn = folder.filter.isOn
+        session.openEditorChooser()
+        await wait()
+        if let undoCmd = CommandTable.standard["edit.undo"],
+           let trashCmd = CommandTable.standard["file.moveToTrash"] {
+            check("Editor Chooser disables edit.undo and file.moveToTrash",
+                  session.showEditorChooser && !commands.isEnabled(undoCmd) && !commands.isEnabled(trashCmd))
+        }
+        await press(.z, [.command], in: main)
+        await press(.a, [.command], in: main)
+        await press(.l, [.command], in: main)
+        await press(.k, [.command], in: main)
+        check("⌘Z, ⌘A, ⌘L, ⌘K do not leak behind Editor Chooser",
+              session.showEditorChooser && decision()?.rating == 3 && folder.selection.isEmpty && folder.filter.isOn == filterWasOn,
+              "chooser=\(session.showEditorChooser) rating=\(String(describing: decision()?.rating)) selected=\(folder.selection.count) filter=\(folder.filter.isOn) (was \(filterWasOn))")
+        await press(.escape, in: main)
+        check("Esc closes Editor Chooser", !session.showEditorChooser)
+        await press(.z, [.command], in: main)
+        check("⌘Z works again after closing Editor Chooser", decision()?.rating == 0, "\(String(describing: decision()))")
+
+        await press(.a, [.command, .option], in: main)
+        check("⌥⌘A opens Select By", session.showSelectBy)
+        await press(.a, [.command], in: main)
+        await press(.k, [.command], in: main)
+        check("⌘A and ⌘K do not leak behind Select By",
+              session.showSelectBy && folder.selection.isEmpty)
+        await press(.a, [.command, .option], in: main)
+        check("⌥⌘A closes Select By", !session.showSelectBy)
+
+        await press(.k, [.command], in: main)
+        check("⌘K opens Command Bar with underlying commands enabled",
+              session.showCheatSheet && session.cheatSections.flatMap(\.entries).contains(where: \.isEnabled))
+        session.cheatSearch = "rate"
+        main.makeFirstResponder(nil)
+        await wait()
+        await press(.slash, [.shift], in: main)
+        check("unfocused ? with non-empty search keeps Command Bar open", session.showCheatSheet)
+        await press(.z, [.command], in: main)
+        check("⌘Z does not leak behind Command Bar", session.showCheatSheet && decision()?.rating == 0)
+        await press(.escape, in: main)
+        check("Esc closes Command Bar", !session.showCheatSheet)
     }
 
     /// What a user does in Settings → Keys, through the pane's own model: the monitor hands the keys to the recorder.

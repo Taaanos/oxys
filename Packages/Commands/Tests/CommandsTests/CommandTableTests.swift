@@ -673,6 +673,15 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(table["file.addFolder"]?.defaultKeys.isEmpty == true)
 }
 
+@Test func activeModalDisablesAllTableCommands() {
+    let table = CommandTable.standard
+    for mode in ViewMode.allCases {
+        let context = CommandContext(mode: mode, hasPhotos: true, hasWindow: true, hasModal: true)
+        let enabled = table.commands.filter { $0.isEnabled(in: context) }.map(\.id)
+        #expect(enabled.isEmpty, "mode=\(mode) enabled=\(enabled)")
+    }
+}
+
 @Test func mediaTypeFilterCommandsLiveInFilterSubmenuAndCheatGroup() {
     let table = CommandTable.standard
     let mediaIDs: [CommandID] = ["filter.media.all", "filter.media.photos", "filter.media.videos"]

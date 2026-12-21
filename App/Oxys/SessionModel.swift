@@ -69,7 +69,15 @@ final class SessionModel: Identifiable {
     private(set) var memoryLifecycle = SessionMemoryLifecycle()
     private(set) var modeTransition: ModeTransition
 
-    private(set) var modalOverlay: ModalOverlay = .none
+    private(set) var modalOverlay: ModalOverlay = .none {
+        didSet {
+            if oldValue == .none, modalOverlay != .none {
+                // Cancel held keys so key-ups swallowed by the modal cannot strand KeyRouter.held.
+                commands.cancelHeldKeys()
+                (attachedWindow ?? NSApp.keyWindow)?.makeFirstResponder(nil)
+            }
+        }
+    }
     private(set) var subfolderSelector: SubfolderSelectorRequest?
     var showCheatSheet: Bool { if case .cheatSheet = modalOverlay { true } else { false } }
     var cheatSearch: String {
@@ -631,7 +639,7 @@ final class SessionModel: Identifiable {
             keymap: commands.keymap,
             mode: commands.mode,
             title: { commands.title(for: $0) },
-            isEnabled: { commands.isEnabled($0) },
+            isEnabled: { commands.isEnabled($0, ignoringModal: true) },
             isOn: { commands.isOn($0) }
         )
     }
@@ -752,7 +760,7 @@ final class SessionModel: Identifiable {
     }
 
     func runCheatCommand(_ id: CommandID) {
-        guard let command = commands.table[id], commands.isEnabled(command) else { return }
+        guard let command = commands.table[id], commands.isEnabled(command, ignoringModal: true) else { return }
         closeCheatSheet()
         commands.perform(id, phase: .perform)
     }

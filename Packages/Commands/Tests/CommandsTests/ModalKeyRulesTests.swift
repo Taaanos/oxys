@@ -27,9 +27,23 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
     #expect(ModalKeyRules.cheatSheetAction(
         for: key(.slash, .shift),
         mappedCommand: "help.cheatsheet",
+        isSearchEmpty: true,
+        isEditingText: false
+    ) == .close)
+
+    #expect(ModalKeyRules.cheatSheetAction(
+        for: key(.slash, .shift),
+        mappedCommand: "help.cheatsheet",
         isSearchEmpty: false,
         isEditingText: true
     ) == .passThrough)
+
+    #expect(ModalKeyRules.cheatSheetAction(
+        for: key(.slash, .shift),
+        mappedCommand: "help.cheatsheet",
+        isSearchEmpty: false,
+        isEditingText: false
+    ) == .consume)
 
     #expect(ModalKeyRules.cheatSheetAction(for: key(.escape), mappedCommand: nil, isSearchEmpty: false, isEditingText: true) == .close)
     #expect(ModalKeyRules.cheatSheetAction(for: key(.downArrow), mappedCommand: nil, isSearchEmpty: false, isEditingText: true) == .stepSelection(1))

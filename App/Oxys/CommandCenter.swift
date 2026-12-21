@@ -99,10 +99,17 @@ final class CommandCenter {
 
     // MARK: menu bar
 
-    var context: CommandContext { CommandContext(mode: mode, hasPhotos: folder?.content == .photos, hasWindow: mainWindowOpen) }
+    var isModalActive: Bool { modalActive() }
 
-    func isEnabled(_ command: Command) -> Bool {
-        handlers[command.id] != nil && command.isEnabled(in: context) && (availability[command.id]?() ?? true)
+    var context: CommandContext {
+        CommandContext(mode: mode, hasPhotos: folder?.content == .photos, hasWindow: mainWindowOpen, hasModal: isModalActive)
+    }
+
+    func isEnabled(_ command: Command, ignoringModal: Bool = false) -> Bool {
+        let effectiveContext = ignoringModal
+            ? CommandContext(mode: mode, hasPhotos: folder?.content == .photos, hasWindow: mainWindowOpen, hasModal: false)
+            : context
+        return handlers[command.id] != nil && command.isEnabled(in: effectiveContext) && (availability[command.id]?() ?? true)
     }
 
     func title(for command: Command) -> String { titles[command.id]?() ?? command.title }
@@ -110,7 +117,7 @@ final class CommandCenter {
     func isOn(_ command: Command) -> Bool { states[command.id]?() ?? false }
 
     func perform(_ id: CommandID, phase: CommandPhase = .perform) {
-        guard let command = table[id], isEnabled(command) else { return }
+        guard let command = table[id], isEnabled(command, ignoringModal: phase == .releaseHold) else { return }
         handlers[id]?(phase)
     }
 
@@ -228,17 +235,15 @@ final class CommandCenter {
         }
         if event.type == .keyDown { keyActivity() }
         if modalActive() {
-            if event.type == .keyDown, let tv = window.firstResponder as? NSTextView, tv.isEditable || tv.isFieldEditor,
-               let action = Self.textEditingAction(for: input) {
-                NSApp.sendAction(action, to: nil, from: nil)
-                return true
-            }
+            let isEditing = (window.firstResponder as? NSTextView).map { $0.isEditable || $0.isFieldEditor } ?? false
             if event.type == .keyDown {
-                if modalKey(input) { return true }
-            } else {
-                let isEditing = (window.firstResponder as? NSTextView).map { $0.isEditable || $0.isFieldEditor } ?? false
-                if !isEditing { return true }
+                if isEditing, let action = Self.textEditingAction(for: input) {
+                    NSApp.sendAction(action, to: nil, from: nil)
+                    return true
+                }
+                return modalKey(input)
             }
+            return !isEditing
         }
         // With Full Keyboard Access on, `⇥` and `⇧⇥` are how the keyboard moves between controls (the filter bar,
         // the toolbar, the banner's buttons), so they go to the system. "Focus Mode" stays in the View menu; Compare's `⌥⇥` still reaches the app.
