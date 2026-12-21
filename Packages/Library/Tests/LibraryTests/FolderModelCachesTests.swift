@@ -256,4 +256,99 @@ import Testing
         #expect(labels5[descB.url] == "day2")
         #expect(labelCache.buildCount == 5)
     }
+
+    @MainActor
+    private func waitForPhotos(_ source: FolderSource, timeout: Duration = .seconds(3)) async -> Bool {
+        let clock = ContinuousClock()
+        let end = clock.now + timeout
+        while !(source.state == .photos && !source.photos.isEmpty), clock.now < end {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return source.state == .photos && !source.photos.isEmpty
+    }
+
+    @MainActor
+    @Test func folderLabelCacheRegisterScannedAliasesIgnoresMismatchedSources() async throws {
+        let root = try TempFolder()
+        defer { root.remove() }
+        let fileA = try root.add("2026/a7c/raw/IMG_0001.ARW")
+        let fileB = try root.add("2026/zv1/raw/IMG_0001.ARW")
+        let dirA = fileA.deletingLastPathComponent()
+        let dirB = fileB.deletingLastPathComponent()
+
+        let sourceA = FolderSource(url: dirA)
+        let sourceB = FolderSource(url: dirB)
+        defer {
+            sourceA.stopWatcher()
+            sourceB.stopWatcher()
+        }
+
+        sourceB.openIfNeeded()
+        #expect(await waitForPhotos(sourceB))
+        let rawDirB = try #require(sourceB.photos.first).url.deletingLastPathComponent()
+
+        var cache = FolderLabelCache()
+        let before = cache.labels(for: [sourceA]) { $0() }
+        #expect(cache.buildCount == 1)
+        #expect(before[rawDirB] == nil)
+
+        cache.registerScannedFolderAliases(for: [sourceB])
+        let after = cache.labels(for: [sourceA]) { $0() }
+        #expect(cache.buildCount == 1)
+        #expect(after[rawDirB] == nil)
+        #expect(after[rawDirB.standardizedFileURL] == nil)
+        #expect(after == before)
+
+        var emptyCache = FolderLabelCache()
+        emptyCache.registerScannedFolderAliases(for: [sourceB])
+        _ = emptyCache.labels(for: [sourceB]) { $0() }
+        #expect(emptyCache.buildCount == 1)
+    }
+
+    @MainActor
+    @Test func folderLabelCacheRegisterScannedAliasesChecksOrderAndCountBeforeRegistering() async throws {
+        let root = try TempFolder()
+        defer { root.remove() }
+        let fileA = try root.add("2026/a7c/raw/IMG_0001.ARW")
+        let fileB = try root.add("2026/zv1/raw/IMG_0001.ARW")
+        let dirA = fileA.deletingLastPathComponent()
+        let dirB = fileB.deletingLastPathComponent()
+
+        let canonicalA = URL(fileURLWithPath: "/canonical/2026/a7c/raw", isDirectory: true)
+        let canonicalB = URL(fileURLWithPath: "/canonical/2026/zv1/raw", isDirectory: true)
+        let sourceA = FolderSource(url: dirA, canonicalURL: canonicalA)
+        let sourceB = FolderSource(url: dirB, canonicalURL: canonicalB)
+        defer {
+            sourceA.stopWatcher()
+            sourceB.stopWatcher()
+        }
+
+        sourceA.openIfNeeded()
+        sourceB.openIfNeeded()
+        #expect(await waitForPhotos(sourceA))
+        #expect(await waitForPhotos(sourceB))
+        let rawDirA = try #require(sourceA.photos.first).url.deletingLastPathComponent()
+        let rawDirB = try #require(sourceB.photos.first).url.deletingLastPathComponent()
+
+        var cache = FolderLabelCache()
+        let seeded = cache.labels(for: [sourceA, sourceB]) { _ in
+            [sourceA.canonicalURL: "a7c", sourceB.canonicalURL: "zv1"]
+        }
+        #expect(cache.buildCount == 1)
+        #expect(seeded[rawDirA] == nil)
+        #expect(seeded[rawDirB] == nil)
+
+        cache.registerScannedFolderAliases(for: [sourceB, sourceA])
+        cache.registerScannedFolderAliases(for: [sourceA])
+        let afterMismatch = cache.labels(for: [sourceA, sourceB]) { _ in [:] }
+        #expect(cache.buildCount == 1)
+        #expect(afterMismatch[rawDirA] == nil)
+        #expect(afterMismatch[rawDirB] == nil)
+
+        cache.registerScannedFolderAliases(for: [sourceA, sourceB])
+        let afterMatch = cache.labels(for: [sourceA, sourceB]) { _ in [:] }
+        #expect(cache.buildCount == 1)
+        #expect(afterMatch[rawDirA] == "a7c")
+        #expect(afterMatch[rawDirB] == "zv1")
+    }
 }

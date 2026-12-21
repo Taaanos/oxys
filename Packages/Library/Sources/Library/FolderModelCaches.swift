@@ -10,7 +10,7 @@ struct FolderLabelCache: Sendable {
     }
 
     private struct Entry: Sendable {
-        var ids: [ObjectIdentifier]
+        let ids: [ObjectIdentifier]
         var labels: [URL: String]
     }
 
@@ -134,7 +134,7 @@ struct FolderLabelCache: Sendable {
 
     @MainActor
     mutating func registerScannedFolderAliases(for sources: [FolderSource]) {
-        guard var entry = cached else { return }
+        guard var entry = cached, Self.matches(entry.ids, sources: sources) else { return }
         var updated = false
         for source in sources {
             guard let firstPhoto = source.photos.first else { continue }
