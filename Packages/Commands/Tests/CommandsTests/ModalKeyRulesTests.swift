@@ -94,6 +94,158 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
     #expect(ModalKeyRules.selectByAction(for: key(.z), mappedCommand: nil) == .consume)
 }
 
+@Test func cheatSheetRejectsModifiedNavigationAndCloseKeys() {
+    let navCodes: [UInt16] = [
+        PhysicalKey.escape.rawValue,
+        PhysicalKey.upArrow.rawValue,
+        PhysicalKey.downArrow.rawValue,
+        PhysicalKey.return.rawValue,
+        ModalKeyRules.keypadEnterKeyCode,
+    ]
+    for code in navCodes {
+        #expect(ModalKeyRules.cheatSheetAction(for: keyCode(code, .command), mappedCommand: nil, isSearchEmpty: false, isEditingText: true) == .passThrough)
+        #expect(ModalKeyRules.cheatSheetAction(for: keyCode(code, .command), mappedCommand: nil, isSearchEmpty: false, isEditingText: false) == .passThrough)
+        for mods: KeyModifiers in [.option, .control, .shift, [.option, .shift]] {
+            #expect(ModalKeyRules.cheatSheetAction(for: keyCode(code, mods), mappedCommand: nil, isSearchEmpty: false, isEditingText: true) == .passThrough)
+            #expect(ModalKeyRules.cheatSheetAction(for: keyCode(code, mods), mappedCommand: nil, isSearchEmpty: false, isEditingText: false) == .consume)
+        }
+    }
+}
+
+@Test func choiceListSupportsKeypadDigitsAndRejectsModifiers() {
+    let allEnabled = Array(repeating: true, count: 9)
+    let keypadDigits: [PhysicalKey] = [
+        .keypad1, .keypad2, .keypad3, .keypad4, .keypad5, .keypad6, .keypad7, .keypad8, .keypad9,
+    ]
+    for (index, keypad) in keypadDigits.enumerated() {
+        #expect(ModalKeyRules.choiceListAction(for: key(keypad), currentIndex: 0, enabledFlags: allEnabled) == .confirm(index))
+        var disabled = allEnabled
+        disabled[index] = false
+        #expect(ModalKeyRules.choiceListAction(for: key(keypad), currentIndex: 0, enabledFlags: disabled) == .consume)
+    }
+    #expect(ModalKeyRules.choiceListAction(for: key(.keypad9), currentIndex: 0, enabledFlags: [true, true]) == .consume)
+
+    let blockedChords: [KeyInput] = [
+        key(.digit1, .option),
+        key(.digit1, .control),
+        key(.digit1, .shift),
+        key(.keypad1, .option),
+        key(.return, .shift),
+        keyCode(ModalKeyRules.keypadEnterKeyCode, .control),
+        key(.downArrow, .option),
+        key(.upArrow, .shift),
+        key(.escape, .control),
+    ]
+    for chord in blockedChords {
+        #expect(ModalKeyRules.choiceListAction(for: chord, currentIndex: 0, enabledFlags: allEnabled) == .consume)
+    }
+    for cmdChord in [key(.return, .command), key(.escape, .command), key(.digit1, .command)] {
+        #expect(ModalKeyRules.choiceListAction(for: cmdChord, currentIndex: 0, enabledFlags: allEnabled) == .passThrough)
+    }
+}
+
+@Test func selectByEnforcesCommandPrecedenceAndControlShiftOptionGuards() {
+    #expect(ModalKeyRules.selectByAction(for: key(.a, [.command, .option]), mappedCommand: "select.by") == .close)
+    #expect(ModalKeyRules.selectByAction(for: key(.return, .command), mappedCommand: nil) == .passThrough)
+    #expect(ModalKeyRules.selectByAction(for: keyCode(ModalKeyRules.keypadEnterKeyCode, .command), mappedCommand: nil) == .passThrough)
+    #expect(ModalKeyRules.selectByAction(for: key(.escape, .command), mappedCommand: nil) == .passThrough)
+
+    let consumedChords: [KeyInput] = [
+        key(.x, .control),
+        key(.digit1, .control),
+        key(.digit1, [.control, .shift]),
+        key(.digit1, [.control, .option]),
+        key(.digit6, .control),
+        key(.digit0, .control),
+        key(.minus, .control),
+        keyCode(ModalKeyRules.keypadMinusKeyCode, .control),
+        key(.x, .shift),
+        key(.x, .option),
+        key(.digit6, .shift),
+        key(.digit0, .option),
+        key(.minus, .shift),
+        key(.return, .shift),
+        key(.escape, .option),
+        key(.escape, .control),
+    ]
+    for chord in consumedChords {
+        #expect(ModalKeyRules.selectByAction(for: chord, mappedCommand: nil) == .consume)
+    }
+}
+
+@Test func seededSimulationEnforcesModalModifierGuardsAcrossAllBitmasks() {
+    let seeds: [UInt64] = [0x1234_5678, 0xDEAD_BEEF, 0xCAFE_BABE]
+    let codes: [UInt16] = [
+        PhysicalKey.escape.rawValue,
+        PhysicalKey.upArrow.rawValue,
+        PhysicalKey.downArrow.rawValue,
+        PhysicalKey.return.rawValue,
+        ModalKeyRules.keypadEnterKeyCode,
+        ModalKeyRules.keypadMinusKeyCode,
+        PhysicalKey.x.rawValue,
+        PhysicalKey.minus.rawValue,
+        PhysicalKey.digit0.rawValue,
+        PhysicalKey.keypad0.rawValue,
+        PhysicalKey.digit1.rawValue,
+        PhysicalKey.keypad1.rawValue,
+        PhysicalKey.digit5.rawValue,
+        PhysicalKey.keypad5.rawValue,
+        PhysicalKey.digit6.rawValue,
+        PhysicalKey.keypad6.rawValue,
+        PhysicalKey.digit9.rawValue,
+        PhysicalKey.keypad9.rawValue,
+    ]
+
+    for seed in seeds {
+        var rng = SeededGenerator(state: seed)
+        for step in 0..<600 {
+            let code = codes[Int(rng.next() % UInt64(codes.count))]
+            let mods = KeyModifiers(rawValue: UInt8(rng.next() % 16))
+            let input = keyCode(code, mods)
+            let isEditing = (rng.next() % 2) == 0
+            let isEmpty = (rng.next() % 2) == 0
+
+            let cheat = ModalKeyRules.cheatSheetAction(for: input, mappedCommand: nil, isSearchEmpty: isEmpty, isEditingText: isEditing)
+            if !mods.isEmpty {
+                switch cheat {
+                case .close, .stepSelection, .runSelected:
+                    #expect(Bool(false), "seed=\(seed) step=\(step) modified cheatSheet action=\(cheat) mods=\(mods.rawValue)")
+                case .passThrough:
+                    #expect(mods.contains(.command) || isEditing, "seed=\(seed) step=\(step) unexpected passThrough")
+                case .consume:
+                    #expect(!mods.contains(.command) && !isEditing, "seed=\(seed) step=\(step) unexpected consume")
+                }
+            }
+
+            let count = Int(rng.next() % 10)
+            let flags = (0..<count).map { _ in (rng.next() % 2) == 0 }
+            let current = count == 0 ? 0 : Int(rng.next() % UInt64(count))
+            let choice = ModalKeyRules.choiceListAction(for: input, currentIndex: current, enabledFlags: flags)
+            if mods.contains(.command) {
+                #expect(choice == .passThrough, "seed=\(seed) step=\(step) command did not pass through choiceList")
+            } else if !mods.isEmpty {
+                #expect(choice == .consume, "seed=\(seed) step=\(step) non-command modifier triggered choiceList action=\(choice)")
+            } else if case .confirm(let idx) = choice {
+                #expect(flags.indices.contains(idx) && flags[idx], "seed=\(seed) step=\(step) invalid confirm index=\(idx)")
+            }
+
+            let selectBy = ModalKeyRules.selectByAction(for: input, mappedCommand: nil)
+            if mods.contains(.command) {
+                #expect(selectBy == .passThrough, "seed=\(seed) step=\(step) command did not pass through selectBy")
+            } else if mods.contains(.control) {
+                #expect(selectBy == .consume, "seed=\(seed) step=\(step) control triggered selectBy action=\(selectBy)")
+            } else if !mods.isEmpty {
+                switch selectBy {
+                case .close, .toggleUnrated, .toggleRejected, .toggleLabel, .toggleUnlabeled:
+                    #expect(Bool(false), "seed=\(seed) step=\(step) modified selectBy triggered \(selectBy) mods=\(mods.rawValue)")
+                case .toggleStars, .consume, .passThrough:
+                    break
+                }
+            }
+        }
+    }
+}
+
 @Test func inspectorFocusActivationNavigationAndBoundaries() {
     let rows = ["camera", "lens", "iso"]
     var focus = InspectorFocus.inactive()

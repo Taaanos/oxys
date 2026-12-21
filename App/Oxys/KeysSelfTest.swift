@@ -446,6 +446,48 @@ enum KeysSelfTest {
             folder.updateFilter { $0 = savedFilter }
             session.setInspector(inspectorWasShown)
         }
+
+        // 14. BUG-04: Modified chords do not trigger modal close, navigation, or selection actions.
+        main.makeFirstResponder(nil)
+        await wait()
+        await press(.a, [.command, .option], in: main)
+        check("⌥⌘A opens Select By for BUG-04 check", session.showSelectBy)
+        await press(.return, [.command], in: main)
+        await press(.x, [.control], in: main)
+        await press(.escape, [.shift], in: main)
+        check("⌘Return, ⌃X, and ⇧Esc do not close or mutate Select By",
+              session.showSelectBy && session.selectByCriteria.rating == nil,
+              "show=\(session.showSelectBy) rating=\(String(describing: session.selectByCriteria.rating))")
+        await press(.x, in: main)
+        check("bare X toggles rejected in Select By", session.selectByCriteria.rating == .rejected)
+        await press(.escape, in: main)
+        check("bare Esc closes Select By after BUG-04 check", !session.showSelectBy)
+
+        session.openEditorChooser()
+        await wait()
+        await press(.digit1, [.option], in: main)
+        await press(.digit1, [.control], in: main)
+        await press(.digit1, [.shift], in: main)
+        await press(.keypad1, [.option], in: main)
+        await press(.return, [.shift], in: main)
+        await press(.escape, [.control], in: main)
+        check("modified digits, ⇧Return, and ⌃Esc do not confirm or close Editor Chooser", session.showEditorChooser)
+        await press(.escape, in: main)
+        check("bare Esc closes Editor Chooser after BUG-04 check", !session.showEditorChooser)
+
+        await press(.k, [.command], in: main)
+        await wait()
+        let selectedBeforeModNav = session.cheatSelectedID
+        await press(.downArrow, [.option], in: main)
+        await press(.upArrow, [.shift], in: main)
+        await press(.return, [.command], in: main)
+        await press(.escape, [.control], in: main)
+        check("⌥↓, ⇧↑, ⌘Return, and ⌃Esc do not navigate or close Command Bar",
+              session.showCheatSheet && session.cheatSelectedID == selectedBeforeModNav,
+              "show=\(session.showCheatSheet) before=\(String(describing: selectedBeforeModNav)) after=\(String(describing: session.cheatSelectedID))")
+        await press(.escape, in: main)
+        check("bare Esc closes Command Bar after BUG-04 check", !session.showCheatSheet)
+        folder.selectNone()
     }
 
     /// What a user does in Settings → Keys, through the pane's own model: the monitor hands the keys to the recorder.
