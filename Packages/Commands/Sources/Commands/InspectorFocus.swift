@@ -13,6 +13,15 @@ public enum InspectorFocus: Equatable, Sendable {
         public var consumed: Bool { self != .ignored }
     }
 
+    /// Returns whether inspector row focus is allowed for the given visibility and mode.
+    public static func allowsFocus(isVisible: Bool, mode: ViewMode) -> Bool {
+        guard isVisible else { return false }
+        return switch mode {
+        case .grid, .loupe: true
+        case .compare: false
+        }
+    }
+
     public var isActive: Bool {
         switch self {
         case .active: true
@@ -27,6 +36,12 @@ public enum InspectorFocus: Equatable, Sendable {
         }
     }
 
+    /// Returns the active row ID only when inspector focus is allowed in the current context.
+    public func activeRowID(isVisible: Bool, mode: ViewMode) -> String? {
+        guard Self.allowsFocus(isVisible: isVisible, mode: mode) else { return nil }
+        return activeRowID
+    }
+
     public var lastID: String? {
         switch self {
         case .inactive(let id): id
@@ -36,7 +51,16 @@ public enum InspectorFocus: Equatable, Sendable {
 
     /// Moves focus to `id`, the remembered `lastID` if still present, or the first row.
     @discardableResult
-    public mutating func activate(at id: String? = nil, rowIDs: [String]) -> String? {
+    public mutating func activate(
+        at id: String? = nil,
+        isVisible: Bool,
+        mode: ViewMode,
+        rowIDs: [String]
+    ) -> String? {
+        guard Self.allowsFocus(isVisible: isVisible, mode: mode) else {
+            deactivate()
+            return nil
+        }
         let remembered = lastID.flatMap { last in rowIDs.contains(last) ? last : nil }
         guard let target = id ?? remembered ?? rowIDs.first else {
             self = .inactive(lastID: lastID)
@@ -44,6 +68,13 @@ public enum InspectorFocus: Equatable, Sendable {
         }
         self = .active(rowID: target)
         return target
+    }
+
+    /// Clears active focus when entering or leaving a mode that disallows inspector focus.
+    public mutating func handleModeChange(from: ViewMode, to: ViewMode) {
+        if !Self.allowsFocus(isVisible: true, mode: from) || !Self.allowsFocus(isVisible: true, mode: to) {
+            deactivate()
+        }
     }
 
     /// Clears active keyboard focus while preserving `lastID` for the next activation.
@@ -65,7 +96,7 @@ public enum InspectorFocus: Equatable, Sendable {
         mode: ViewMode,
         rowIDs: [String]
     ) -> KeyOutcome {
-        guard isVisible, mode != .compare else { return .ignored }
+        guard Self.allowsFocus(isVisible: isVisible, mode: mode) else { return .ignored }
         if option, !shift,
            code == PhysicalKey.upArrow.rawValue || code == PhysicalKey.downArrow.rawValue {
             let step = code == PhysicalKey.downArrow.rawValue ? 1 : -1

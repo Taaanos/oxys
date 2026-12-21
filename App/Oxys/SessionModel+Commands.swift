@@ -427,7 +427,7 @@ extension SessionModel {
                 hasExif: loupe.exif != nil
             )
         }) { [unowned self] _ in
-            if let inspectorValue { copyToPasteboard(inspectorValue); HUD.shared.show("Copied") } else { loupe.copyExif() }
+            if InspectorFocus.allowsFocus(isVisible: inspectorVisible, mode: commands.mode), let inspectorValue { copyToPasteboard(inspectorValue); HUD.shared.show("Copied") } else { loupe.copyExif() }
         }
         commands.register("info.maps", isAvailable: { [unowned self] in loupe.exif?.gps != nil }) { [unowned self] _ in
             loupe.showInMaps()
@@ -599,7 +599,7 @@ extension SessionModel {
         }
         commands.inspectorKey = { [unowned self] code, shift, option in inspectorKey(code: code, shift: shift, option: option) }
         commands.contextualCopy = { [unowned self] in
-            if let inspectorValue {
+            if InspectorFocus.allowsFocus(isVisible: inspectorVisible, mode: commands.mode), let inspectorValue {
                 copyToPasteboard(inspectorValue)
                 HUD.shared.show("Copied")
                 announce("Copied")

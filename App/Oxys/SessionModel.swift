@@ -115,11 +115,11 @@ final class SessionModel: Identifiable {
     var filmStripVisible: Bool { focus.isVisible(.filmStrip, saved: showFilmStrip) && commands.mode == .loupe && folder.content == .photos }
 
     private(set) var inspectorFocus: InspectorFocus = .inactive()
-    var inspectorActive: Bool { inspectorFocus.isActive }
-    var inspectorFocusID: String? { inspectorFocus.activeRowID }
+    var inspectorActive: Bool { inspectorFocusID != nil }
+    var inspectorFocusID: String? { inspectorFocus.activeRowID(isVisible: inspectorVisible, mode: commands.mode) }
     var inspectorRows: [(id: String, label: String, value: String)] = []
     var inspectorValue: String? {
-        guard case .active(let id) = inspectorFocus else { return nil }
+        guard let id = inspectorFocusID else { return nil }
         return inspectorRows.first { $0.id == id }?.value
     }
 
@@ -627,7 +627,7 @@ final class SessionModel: Identifiable {
     func activateInspector(at id: String? = nil) {
         releaseKeyboardFromFilterBar()
         let rowIDs = inspectorRows.map(\.id)
-        guard let target = inspectorFocus.activate(at: id, rowIDs: rowIDs) else { return }
+        guard let target = inspectorFocus.activate(at: id, isVisible: inspectorVisible, mode: commands.mode, rowIDs: rowIDs) else { return }
         if id == nil, let row = inspectorRows.first(where: { $0.id == target }) {
             announce("\(row.label), \(row.value)")
         }
@@ -1324,7 +1324,7 @@ final class SessionModel: Identifiable {
     private func handleModeChange(from: ViewMode, to: ViewMode) {
         modeTransitionTask?.cancel()
         modeTransitionTask = nil
-        if to == .compare { deactivateInspector() }
+        inspectorFocus.handleModeChange(from: from, to: to)
         if from == .grid, to == .loupe, folder.content == .photos, let photo = folder.currentPhoto {
             loupe.seedFromGrid(thumbnail: grid.cachedThumbnail(for: photo), for: photo, in: folder)
         }

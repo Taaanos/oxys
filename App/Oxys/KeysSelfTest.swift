@@ -353,6 +353,45 @@ enum KeysSelfTest {
         check("⌘Z does not leak behind Command Bar", session.showCheatSheet && decision()?.rating == 0)
         await press(.escape, in: main)
         check("Esc closes Command Bar", !session.showCheatSheet)
+
+        // 12. BUG-02: Clicking an Inspector row in Compare does not trap focus, hijack ⌘C, or leak on exit.
+        if folder.photos.count >= 2 {
+            let inspectorWasShown = session.showInspector
+            session.setInspector(true)
+            commands.mode = .grid
+            folder.selectNone()
+            main.makeFirstResponder(nil)
+            let rowsReady = await until(5) { session.inspectorVisible && !session.inspectorRows.isEmpty }
+            if let firstRowID = session.inspectorRows.first?.id, rowsReady {
+                session.activateInspector(at: firstRowID)
+                check("Inspector row activates in Grid", session.inspectorActive && session.inspectorFocusID == firstRowID)
+
+                await press(.c, in: main)
+                check("Entering Compare clears active Inspector focus",
+                      commands.mode == .compare && !session.inspectorActive && session.inspectorValue == nil)
+
+                session.activateInspector(at: firstRowID)
+                check("Clicking Inspector row in Compare keeps focus inactive",
+                      !session.inspectorActive && session.inspectorFocusID == nil && session.inspectorValue == nil && !commands.contextualCopy())
+
+                let activeURL = session.compare.pair?.activeURL
+                NSPasteboard.general.clearContents()
+                await press(.c, [.command], in: main)
+                let copiedURLs = NSPasteboard.general.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+                check("⌘C in Compare copies original file instead of Inspector row",
+                      activeURL.map { copiedURLs.contains($0) } ?? false,
+                      "active=\(String(describing: activeURL)) copied=\(copiedURLs)")
+
+                await press(.escape, in: main)
+                check("Esc exits Compare to Grid without leaking Inspector focus",
+                      commands.mode == .grid && !session.inspectorActive
+                        && !session.inspectorKey(code: PhysicalKey.downArrow.rawValue, shift: false, option: false))
+            } else {
+                check("Inspector rows populate in Grid for BUG-02 check", false,
+                      "visible=\(session.inspectorVisible) count=\(session.inspectorRows.count)")
+            }
+            session.setInspector(inspectorWasShown)
+        }
     }
 
     /// What a user does in Settings → Keys, through the pane's own model: the monitor hands the keys to the recorder.

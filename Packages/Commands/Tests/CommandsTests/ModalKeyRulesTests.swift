@@ -98,16 +98,16 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
     let rows = ["camera", "lens", "iso"]
     var focus = InspectorFocus.inactive()
 
-    #expect(focus.activate(at: nil, rowIDs: []) == nil)
+    #expect(focus.activate(at: nil, isVisible: true, mode: .loupe, rowIDs: []) == nil)
     #expect(focus == .inactive(lastID: nil))
 
-    #expect(focus.activate(at: "lens", rowIDs: rows) == "lens")
+    #expect(focus.activate(at: "lens", isVisible: true, mode: .loupe, rowIDs: rows) == "lens")
     #expect(focus == .active(rowID: "lens"))
     focus.deactivate()
     #expect(focus == .inactive(lastID: "lens"))
-    #expect(focus.activate(at: nil, rowIDs: rows) == "lens")
+    #expect(focus.activate(at: nil, isVisible: true, mode: .loupe, rowIDs: rows) == "lens")
     focus.deactivate()
-    #expect(focus.activate(at: nil, rowIDs: ["camera", "iso"]) == "camera")
+    #expect(focus.activate(at: nil, isVisible: true, mode: .loupe, rowIDs: ["camera", "iso"]) == "camera")
 
     focus = .inactive()
     #expect(focus.handleKey(
@@ -220,6 +220,43 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
     #expect(focus == .inactive(lastID: "iso"))
 }
 
+@Test func inspectorFocusGuardsCompareAndHiddenVisibility() {
+    let rows = ["camera", "lens", "iso"]
+
+    #expect(InspectorFocus.allowsFocus(isVisible: true, mode: .grid))
+    #expect(InspectorFocus.allowsFocus(isVisible: true, mode: .loupe))
+    #expect(!InspectorFocus.allowsFocus(isVisible: true, mode: .compare))
+    #expect(!InspectorFocus.allowsFocus(isVisible: false, mode: .grid))
+    #expect(!InspectorFocus.allowsFocus(isVisible: false, mode: .loupe))
+    #expect(!InspectorFocus.allowsFocus(isVisible: false, mode: .compare))
+
+    var focus = InspectorFocus.inactive(lastID: "iso")
+    #expect(focus.activate(at: "lens", isVisible: true, mode: .compare, rowIDs: rows) == nil)
+    #expect(focus == .inactive(lastID: "iso"))
+    #expect(focus.activate(at: "lens", isVisible: false, mode: .loupe, rowIDs: rows) == nil)
+    #expect(focus == .inactive(lastID: "iso"))
+
+    focus = .active(rowID: "camera")
+    #expect(focus.activeRowID(isVisible: true, mode: .grid) == "camera")
+    #expect(focus.activeRowID(isVisible: true, mode: .loupe) == "camera")
+    #expect(focus.activeRowID(isVisible: true, mode: .compare) == nil)
+    #expect(focus.activeRowID(isVisible: false, mode: .loupe) == nil)
+    #expect(focus.activate(at: "lens", isVisible: true, mode: .compare, rowIDs: rows) == nil)
+    #expect(focus == .inactive(lastID: "camera"))
+
+    focus = .active(rowID: "lens")
+    focus.handleModeChange(from: .grid, to: .loupe)
+    #expect(focus == .active(rowID: "lens"))
+    focus.handleModeChange(from: .loupe, to: .grid)
+    #expect(focus == .active(rowID: "lens"))
+
+    for (from, to) in [(ViewMode.grid, ViewMode.compare), (.loupe, .compare), (.compare, .grid), (.compare, .loupe)] {
+        focus = .active(rowID: "lens")
+        focus.handleModeChange(from: from, to: to)
+        #expect(focus == .inactive(lastID: "lens"))
+    }
+}
+
 @Test func seededSimulationPreservesChoiceListAndInspectorInvariants() {
     let seeds: [UInt64] = [0xA11CE_001, 0xB0B_002, 0xC0FFEE_003]
     let keys: [PhysicalKey] = [.escape, .upArrow, .downArrow, .return, .digit1, .digit2, .digit3, .digit4, .digit9, .a]
@@ -228,6 +265,7 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
     for seed in seeds {
         var rng = SeededGenerator(state: seed)
         var focus = InspectorFocus.inactive()
+        var previousMode: ViewMode = .grid
 
         for step in 0..<500 {
             let count = Int(rng.next() % 6)
@@ -279,6 +317,30 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
                 #expect(rows.isEmpty, "seed=\(seed) step=\(step) consumedEmpty with non-empty rows")
             case .ignored:
                 break
+            }
+
+            let canFocus = InspectorFocus.allowsFocus(isVisible: isVisible, mode: mode)
+            if !canFocus {
+                #expect(focus.activeRowID(isVisible: isVisible, mode: mode) == nil, "seed=\(seed) step=\(step) leaked activeRowID")
+            }
+
+            if (rng.next() % 5) == 0 {
+                let targetID = rows.isEmpty ? nil : rows[Int(rng.next() % UInt64(rows.count))]
+                let activated = focus.activate(at: targetID, isVisible: isVisible, mode: mode, rowIDs: rows)
+                if !canFocus {
+                    #expect(activated == nil, "seed=\(seed) step=\(step) activated when disallowed")
+                    #expect(!focus.isActive, "seed=\(seed) step=\(step) focus remained active when disallowed")
+                }
+            }
+
+            if (rng.next() % 7) == 0 {
+                let lastBeforeMode = focus.lastID
+                focus.handleModeChange(from: previousMode, to: mode)
+                if previousMode == .compare || mode == .compare {
+                    #expect(!focus.isActive, "seed=\(seed) step=\(step) focus leaked across compare mode change")
+                    #expect(focus.lastID == lastBeforeMode, "seed=\(seed) step=\(step) lastID lost on mode change")
+                }
+                previousMode = mode
             }
         }
     }
