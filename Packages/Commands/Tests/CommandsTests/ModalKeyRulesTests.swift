@@ -476,8 +476,122 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
         isVisible: true,
         mode: .loupe,
         rowIDs: []
-    ) == .consumedEmpty)
+    ) == .ignored)
     #expect(focus == .inactive(lastID: "lens"))
+}
+
+@Test func inspectorFocusYieldsOptionArrowsToLoupePanWhenZoomedAndInactive() {
+    let rows = ["camera", "lens", "iso"]
+
+    var focus = InspectorFocus.inactive(lastID: "lens")
+    #expect(focus.handleKey(
+        code: PhysicalKey.downArrow.rawValue,
+        shift: false,
+        option: true,
+        isVisible: true,
+        mode: .loupe,
+        isCanvasZoomed: true,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus == .inactive(lastID: "lens"))
+    #expect(focus.handleKey(
+        code: PhysicalKey.upArrow.rawValue,
+        shift: false,
+        option: true,
+        isVisible: true,
+        mode: .loupe,
+        isCanvasZoomed: true,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus == .inactive(lastID: "lens"))
+
+    #expect(focus.handleKey(
+        code: PhysicalKey.downArrow.rawValue,
+        shift: false,
+        option: true,
+        isVisible: true,
+        mode: .loupe,
+        isCanvasZoomed: false,
+        rowIDs: rows
+    ) == .focused(rowID: "camera"))
+    focus = .inactive()
+    #expect(focus.handleKey(
+        code: PhysicalKey.upArrow.rawValue,
+        shift: false,
+        option: true,
+        isVisible: true,
+        mode: .loupe,
+        isCanvasZoomed: false,
+        rowIDs: rows
+    ) == .focused(rowID: "iso"))
+
+    focus = .active(rowID: "camera")
+    #expect(focus.handleKey(
+        code: PhysicalKey.downArrow.rawValue,
+        shift: false,
+        option: true,
+        isVisible: true,
+        mode: .loupe,
+        isCanvasZoomed: true,
+        rowIDs: rows
+    ) == .focused(rowID: "lens"))
+    #expect(focus.handleKey(
+        code: PhysicalKey.escape.rawValue,
+        shift: false,
+        option: false,
+        isVisible: true,
+        mode: .loupe,
+        isCanvasZoomed: true,
+        rowIDs: rows
+    ) == .deactivated)
+    #expect(focus == .inactive(lastID: "lens"))
+    #expect(focus.handleKey(
+        code: PhysicalKey.downArrow.rawValue,
+        shift: false,
+        option: true,
+        isVisible: true,
+        mode: .loupe,
+        isCanvasZoomed: true,
+        rowIDs: rows
+    ) == .ignored)
+    #expect(focus.handleKey(
+        code: PhysicalKey.upArrow.rawValue,
+        shift: false,
+        option: true,
+        isVisible: true,
+        mode: .loupe,
+        isCanvasZoomed: true,
+        rowIDs: rows
+    ) == .ignored)
+
+    focus = .inactive()
+    #expect(focus.handleKey(
+        code: PhysicalKey.downArrow.rawValue,
+        shift: false,
+        option: true,
+        isVisible: true,
+        mode: .grid,
+        isCanvasZoomed: true,
+        rowIDs: rows
+    ) == .focused(rowID: "camera"))
+
+    for mode in [ViewMode.grid, .loupe] {
+        for zoomed in [false, true] {
+            for key in [PhysicalKey.upArrow, .downArrow] {
+                focus = .inactive(lastID: "lens")
+                #expect(focus.handleKey(
+                    code: key.rawValue,
+                    shift: false,
+                    option: true,
+                    isVisible: true,
+                    mode: mode,
+                    isCanvasZoomed: zoomed,
+                    rowIDs: []
+                ) == .ignored)
+                #expect(focus == .inactive(lastID: "lens"))
+            }
+        }
+    }
 }
 
 @Test func seededSimulationPreservesChoiceListAndInspectorInvariants() {
@@ -516,6 +630,8 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
             let isVisible = (rng.next() % 3) != 0
             let option = (rng.next() % 2) == 0
             let shift = (rng.next() % 4) == 0
+            let isCanvasZoomed = (rng.next() % 2) == 0
+            let wasActiveForRows = focus.activeRowID(isVisible: isVisible, mode: mode, rowIDs: rows) != nil
             let previousLastID = focus.lastID
             let outcome = focus.handleKey(
                 code: selectedKey.rawValue,
@@ -523,8 +639,17 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
                 option: option,
                 isVisible: isVisible,
                 mode: mode,
+                isCanvasZoomed: isCanvasZoomed,
                 rowIDs: rows
             )
+
+            if rows.isEmpty {
+                #expect(outcome == .ignored, "seed=\(seed) step=\(step) consumed key with empty rows")
+            }
+            if mode == .loupe && isCanvasZoomed && !wasActiveForRows && option && !shift
+                && (selectedKey == .upArrow || selectedKey == .downArrow) {
+                #expect(outcome == .ignored, "seed=\(seed) step=\(step) blocked Loupe vertical pan while zoomed and inactive")
+            }
 
             switch outcome {
             case .focused(let rowID):
@@ -541,9 +666,6 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
                 }
                 #expect(!focus.isActive, "seed=\(seed) step=\(step) still active after deactivate")
                 #expect(focus.lastID == previousLastID, "seed=\(seed) step=\(step) lastID lost on deactivate")
-            case .consumedEmpty:
-                #expect(isVisible && mode != .compare && !shift && option, "seed=\(seed) step=\(step) invalid consumedEmpty state")
-                #expect(rows.isEmpty, "seed=\(seed) step=\(step) consumedEmpty with non-empty rows")
             case .ignored:
                 break
             }

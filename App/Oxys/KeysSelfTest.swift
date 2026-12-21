@@ -1,5 +1,6 @@
 #if OXYS_DEV_HOOKS
 import AppKit
+import Canvas
 import Commands
 import CoreGraphics
 import Foundation
@@ -492,7 +493,79 @@ enum KeysSelfTest {
         check("bare Esc closes Command Bar after BUG-04 check", !session.showCheatSheet)
         folder.selectNone()
 
-        // 15. BUG-05: Collapsed-stack Grid bulk selection and ⇧-cull advance respect visible Grid cells.
+        // 15. BUG-07: Zoomed Loupe yields ⌥↑/⌥↓ to vertical panning when Inspector is inactive, and info.copy announces "Copied".
+        if !folder.photos.isEmpty {
+            let inspectorWasShown = session.showInspector
+            session.setInspector(true)
+            commands.mode = .loupe
+            folder.selectNone()
+            main.makeFirstResponder(nil)
+            let ready = await until(5) {
+                session.inspectorVisible && !session.inspectorRows.isEmpty
+                    && session.loupe.isActive && session.loupe.shown != nil && session.loupe.zoomInfo != nil
+            }
+            if let firstRowID = session.inspectorRows.first?.id, ready {
+                commands.perform("zoom.fit")
+                _ = await until(5) { session.loupe.zoomInfo?.level.isFit == true }
+                session.deactivateInspector()
+
+                await press(.downArrow, [.option], in: main)
+                check("⌥↓ activates Inspector in Loupe at Fit", session.inspectorActive)
+                await press(.escape, in: main)
+                check("Esc deactivates Inspector in Loupe at Fit without leaving Loupe",
+                      !session.inspectorActive && commands.mode == .loupe)
+
+                for _ in 0..<4 {
+                    commands.perform("zoom.in")
+                    await wait(0.08)
+                }
+                let zoomed = await until(5) {
+                    session.loupe.zoomInfo?.level.isFit == false && session.loupe.canvas?.viewState.level.isFit == false
+                }
+                check("Loupe zooms past Fit for BUG-07 check", zoomed,
+                      "zoom=\(String(describing: session.loupe.zoomInfo)) active=\(session.loupe.isActive) view=\(String(describing: session.loupe.canvas?.viewState))")
+
+                if zoomed {
+                    await press(.downArrow, [.option], in: main)
+                    let afterDown = session.loupe.canvas?.viewState.center.y
+                    await press(.upArrow, [.option], in: main)
+                    let afterUp = session.loupe.canvas?.viewState.center.y
+                    await press(.downArrow, [.option], in: main)
+                    let afterDownAgain = session.loupe.canvas?.viewState.center.y
+                    let panned = if let afterDown, let afterUp, let afterDownAgain {
+                        afterUp < afterDown && afterDownAgain > afterUp
+                    } else {
+                        false
+                    }
+                    check("⌥↑/⌥↓ pan vertically in zoomed Loupe without activating Inspector",
+                          !session.inspectorActive && panned,
+                          "active=\(session.inspectorActive) down=\(String(describing: afterDown)) up=\(String(describing: afterUp)) downAgain=\(String(describing: afterDownAgain))")
+                }
+
+                session.activateInspector(at: firstRowID)
+                let expectedValue = session.inspectorValue
+                var announcements: [String] = []
+                session.onAnnounce = { announcements.append($0) }
+                NSPasteboard.general.clearContents()
+                commands.perform("info.copy")
+                session.onAnnounce = nil
+                check("info.copy copies active Inspector value and announces Copied",
+                      expectedValue != nil
+                        && NSPasteboard.general.string(forType: .string) == expectedValue
+                        && announcements.contains("Copied"),
+                      "expected=\(String(describing: expectedValue)) announcements=\(announcements)")
+
+                session.deactivateInspector()
+                commands.perform("zoom.fit")
+                _ = await until(5) { session.loupe.zoomInfo?.level.isFit == true }
+            } else {
+                check("Loupe and Inspector ready for BUG-07 check", false,
+                      "visible=\(session.inspectorVisible) count=\(session.inspectorRows.count) zoom=\(String(describing: session.loupe.zoomInfo))")
+            }
+            session.setInspector(inspectorWasShown)
+        }
+
+        // 16. BUG-05: Collapsed-stack Grid bulk selection and ⇧-cull advance respect visible Grid cells.
         let savedRule = folder.stackRule
         let savedExpansion = folder.burstExpansion
         let tempRoot = FileManager.default.temporaryDirectory

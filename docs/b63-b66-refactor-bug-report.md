@@ -14,8 +14,8 @@
 | Finding | Story | Status | Notes |
 |---|---|---|---|
 | Clipping VoiceOver regression | B-66 | Fixed (`cd16568`) | [LoupeController.swift](../App/Oxys/LoupeController.swift#L346-L363) now calls `applyClipping(token:)` before building the spoken phrase. |
-| Stale active `InspectorFocus` in Compare and with Shift | B-64 | Partially fixed (`cd16568`) | [InspectorFocus.swift](../Packages/Commands/Sources/Commands/InspectorFocus.swift#L68-L77) now checks `isVisible`, `mode != .compare`, and `!shift`. Click activation in Compare still bypasses guards (`BUG-02`). |
-| `FolderLabelCache` self-validation | B-65 | Partially fixed (`cd16568`) | [FolderModelCaches.swift](../Packages/Library/Sources/Library/FolderModelCaches.swift#L56-L85) validates `cached.ids` in `labels(for:)`. `registerScannedFolderAliases(for:)` still skips validation (`BUG-06`). |
+| Stale active `InspectorFocus` in Compare and with Shift | B-64 | Fixed (`0baedab`, `9f7b4af`) | [InspectorFocus.swift](../Packages/Commands/Sources/Commands/InspectorFocus.swift) guards `isVisible`, `mode != .compare`, and `!shift`, and syncs active focus against current rows (`BUG-02`, `BUG-03`). |
+| `FolderLabelCache` self-validation | B-65 | Fixed (`712d74f`) | [FolderModelCaches.swift](../Packages/Library/Sources/Library/FolderModelCaches.swift) validates `entry.ids` in both `labels(for:)` and `registerScannedFolderAliases(for:)` (`BUG-06`). |
 
 ---
 
@@ -23,13 +23,13 @@
 
 | ID | Severity | Area | Symptom | Status |
 |---|---|---|---|---|
-| **BUG-01** | High | Modal key routing | `⌘` shortcuts leak through open modals to canvas commands and strand `KeyRouter.held` | Open |
-| **BUG-02** | High | Inspector focus (Compare) | Clicking an Inspector row in Compare traps focus, hijacks `⌘C`, and leaks on exit | Open |
-| **BUG-03** | Medium | Inspector focus (Empty filter) | Empty filter leaves invisible active Inspector focus that eats the first `Esc` | Open |
-| **BUG-04** | Medium | `ModalKeyRules` | Modal rules skip modifier checks and omit keypad digits in choice lists | Open |
-| **BUG-05** | Medium | Grid collapsed stacks | Bulk selection selects hidden stack frames and Grid auto-advance steps over `visible` | Open |
-| **BUG-06** | Low | `FolderLabelCache` | `registerScannedFolderAliases(for:)` mutates cache without checking `entry.ids` | Open |
-| **BUG-07** | Low | Inspector / Loupe UX | `⌥↑` and `⌥↓` block Loupe vertical panning; `info.copy` omits VoiceOver announcement | Open |
+| **BUG-01** | High | Modal key routing | `⌘` shortcuts leak through open modals to canvas commands and strand `KeyRouter.held` | Fixed |
+| **BUG-02** | High | Inspector focus (Compare) | Clicking an Inspector row in Compare traps focus, hijacks `⌘C`, and leaks on exit | Fixed |
+| **BUG-03** | Medium | Inspector focus (Empty filter) | Empty filter leaves invisible active Inspector focus that eats the first `Esc` | Fixed |
+| **BUG-04** | Medium | `ModalKeyRules` | Modal rules skip modifier checks and omit keypad digits in choice lists | Fixed |
+| **BUG-05** | Medium | Grid collapsed stacks | Bulk selection selects hidden stack frames and Grid auto-advance steps over `visible` | Fixed |
+| **BUG-06** | Low | `FolderLabelCache` | `registerScannedFolderAliases(for:)` mutates cache without checking `entry.ids` | Fixed |
+| **BUG-07** | Low | Inspector / Loupe UX | `⌥↑` and `⌥↓` block Loupe vertical panning; `info.copy` omits VoiceOver announcement | Fixed |
 
 ---
 
@@ -146,16 +146,16 @@
 
 ## Recommended Fix Order (Vertical Slices)
 
-1. [ ] **Slice 1 — Modal key containment & `ModalKeyRules` hardening (`BUG-01`, `BUG-04`):**
+1. [x] **Slice 1 — Modal key containment & `ModalKeyRules` hardening (`BUG-01`, `BUG-04`):**
    - Return `false` in `CommandCenter.route(_:)` when `modalActive()` is `true` and `modalKey(input)` returns `false`.
    - Add explicit modifier guards, reorder `.command` ahead of `Esc`/`Return` in `selectByAction`, and support `.keypad1`–`.keypad9` in `choiceListAction`.
    - Add unit tests in `ModalKeyRulesTests`.
-2. [ ] **Slice 2 — Inspector focus lifecycle & empty/Compare guards (`BUG-02`, `BUG-03`, `BUG-07`):**
+2. [x] **Slice 2 — Inspector focus lifecycle & empty/Compare guards (`BUG-02`, `BUG-03`, `BUG-07`):**
    - Guard `activateInspector`, `inspectorValue`, and `contextualCopy` on `inspectorVisible && commands.mode != .compare`, and deactivate inspector focus when leaving Compare.
    - Add pure `InspectorFocus.sync(rowIDs:)` and deactivate when `inspectorRows` becomes empty.
    - Resolve `⌥↑`/`⌥↓` precedence in Loupe and add `announce("Copied")` to `info.copy`.
    - Add unit tests in `ModalKeyRulesTests`.
-3. [ ] **Slice 3 — Grid collapsed-stack selection/auto-advance & `FolderLabelCache` invariant (`BUG-05`, `BUG-06`):**
+3. [x] **Slice 3 — Grid collapsed-stack selection/auto-advance & `FolderLabelCache` invariant (`BUG-05`, `BUG-06`):**
    - Scope Grid `selectAll()`, `invertSelection()`, `select(matching:)`, and `cullTargets` to `gridEntries.map(\.photo)`.
    - Advance Grid culling via `grid.step(.next)` or `folder.moveInGrid(.next)`.
    - Guard `FolderLabelCache.registerScannedFolderAliases(for:)` with `Self.matches(entry.ids, sources: sources)`.

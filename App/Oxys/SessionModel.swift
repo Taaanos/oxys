@@ -1014,12 +1014,14 @@ final class SessionModel: Identifiable {
 
     func inspectorKey(code: UInt16, shift: Bool, option: Bool) -> Bool {
         let rows = currentInspectorRows
+        let isCanvasZoomed = commands.mode == .loupe && !loupe.presented.isVideo && loupe.zoomInfo?.level.isFit == false
         let outcome = inspectorFocus.handleKey(
             code: code,
             shift: shift,
             option: option,
             isVisible: inspectorVisible,
             mode: commands.mode,
+            isCanvasZoomed: isCanvasZoomed,
             rowIDs: rows.map(\.id)
         )
         switch outcome {
@@ -1027,7 +1029,7 @@ final class SessionModel: Identifiable {
             if let row = rows.first(where: { $0.id == rowID }) {
                 announce("\(row.label), \(row.value)")
             }
-        case .ignored, .deactivated, .consumedEmpty:
+        case .ignored, .deactivated:
             break
         }
         return outcome.consumed
@@ -1182,7 +1184,14 @@ final class SessionModel: Identifiable {
         return resolution.action
     }
 
+    #if OXYS_DEV_HOOKS
+    @ObservationIgnored var onAnnounce: ((String) -> Void)?
+    #endif
+
     func announce(_ phrase: String) {
+        #if OXYS_DEV_HOOKS
+        onAnnounce?(phrase)
+        #endif
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }

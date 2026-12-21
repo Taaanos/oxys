@@ -8,7 +8,6 @@ public enum InspectorFocus: Equatable, Sendable {
         case ignored
         case deactivated
         case focused(rowID: String)
-        case consumedEmpty
 
         public var consumed: Bool { self != .ignored }
     }
@@ -100,23 +99,23 @@ public enum InspectorFocus: Equatable, Sendable {
     }
 
     /// Handles `⌥↑`/`⌥↓` entry and active-state `↑`, `↓`, and `Esc` keys.
+    /// Yields `⌥↑`/`⌥↓` in Loupe when zoomed past Fit and focus is inactive so vertical panning wins.
     public mutating func handleKey(
         code: UInt16,
         shift: Bool,
         option: Bool,
         isVisible: Bool,
         mode: ViewMode,
+        isCanvasZoomed: Bool = false,
         rowIDs: [String]
     ) -> KeyOutcome {
         guard Self.allowsFocus(isVisible: isVisible, mode: mode) else { return .ignored }
         sync(rowIDs: rowIDs)
         if option, !shift,
            code == PhysicalKey.upArrow.rawValue || code == PhysicalKey.downArrow.rawValue {
+            if mode == .loupe, isCanvasZoomed, !isActive { return .ignored }
             let step = code == PhysicalKey.downArrow.rawValue ? 1 : -1
-            if let rowID = move(by: step, wraps: false, startingFresh: !isActive, rowIDs: rowIDs) {
-                return .focused(rowID: rowID)
-            }
-            return .consumedEmpty
+            return move(by: step, wraps: false, startingFresh: !isActive, rowIDs: rowIDs).map(KeyOutcome.focused) ?? .ignored
         }
         guard isActive, !option, !shift else { return .ignored }
         switch code {
@@ -124,15 +123,9 @@ public enum InspectorFocus: Equatable, Sendable {
             deactivate()
             return .deactivated
         case PhysicalKey.downArrow.rawValue:
-            if let rowID = move(by: 1, wraps: false, rowIDs: rowIDs) {
-                return .focused(rowID: rowID)
-            }
-            return .consumedEmpty
+            return move(by: 1, wraps: false, rowIDs: rowIDs).map(KeyOutcome.focused) ?? .ignored
         case PhysicalKey.upArrow.rawValue:
-            if let rowID = move(by: -1, wraps: false, rowIDs: rowIDs) {
-                return .focused(rowID: rowID)
-            }
-            return .consumedEmpty
+            return move(by: -1, wraps: false, rowIDs: rowIDs).map(KeyOutcome.focused) ?? .ignored
         default:
             return .ignored
         }

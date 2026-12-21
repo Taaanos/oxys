@@ -427,7 +427,7 @@ extension SessionModel {
                 hasExif: loupe.exif != nil
             )
         }) { [unowned self] _ in
-            if InspectorFocus.allowsFocus(isVisible: inspectorVisible, mode: commands.mode), let inspectorValue { copyToPasteboard(inspectorValue); HUD.shared.show("Copied") } else { loupe.copyExif() }
+            if !copyFocusedInspectorValue() { loupe.copyExif() }
         }
         commands.register("info.maps", isAvailable: { [unowned self] in loupe.exif?.gps != nil }) { [unowned self] _ in
             loupe.showInMaps()
@@ -604,12 +604,7 @@ extension SessionModel {
         }
         commands.inspectorKey = { [unowned self] code, shift, option in inspectorKey(code: code, shift: shift, option: option) }
         commands.contextualCopy = { [unowned self] in
-            if InspectorFocus.allowsFocus(isVisible: inspectorVisible, mode: commands.mode), let inspectorValue {
-                copyToPasteboard(inspectorValue)
-                HUD.shared.show("Copied")
-                announce("Copied")
-                return true
-            }
+            if copyFocusedInspectorValue() { return true }
             if commands.mode == .loupe && exifVisible && loupe.focusedExifField != nil {
                 loupe.copyExif()
                 return true
@@ -621,6 +616,15 @@ extension SessionModel {
             commands.perform("view.exitSimilar")
             return true
         }
+    }
+
+    private func copyFocusedInspectorValue() -> Bool {
+        guard InspectorFocus.allowsFocus(isVisible: inspectorVisible, mode: commands.mode),
+              let inspectorValue else { return false }
+        copyToPasteboard(inspectorValue)
+        HUD.shared.show("Copied")
+        announce("Copied")
+        return true
     }
 
     private func registerFilter() {
