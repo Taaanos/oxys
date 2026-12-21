@@ -115,12 +115,19 @@ final class SessionModel: Identifiable {
     var filmStripVisible: Bool { focus.isVisible(.filmStrip, saved: showFilmStrip) && commands.mode == .loupe && folder.content == .photos }
 
     private(set) var inspectorFocus: InspectorFocus = .inactive()
+    private var currentInspectorRows: [(id: String, label: String, value: String)] {
+        folder.currentPhoto == nil ? [] : inspectorRows
+    }
     var inspectorActive: Bool { inspectorFocusID != nil }
-    var inspectorFocusID: String? { inspectorFocus.activeRowID(isVisible: inspectorVisible, mode: commands.mode) }
-    var inspectorRows: [(id: String, label: String, value: String)] = []
+    var inspectorFocusID: String? {
+        inspectorFocus.activeRowID(isVisible: inspectorVisible, mode: commands.mode, rowIDs: currentInspectorRows.map(\.id))
+    }
+    var inspectorRows: [(id: String, label: String, value: String)] = [] {
+        didSet { inspectorFocus.sync(rowIDs: inspectorRows.map(\.id)) }
+    }
     var inspectorValue: String? {
         guard let id = inspectorFocusID else { return nil }
-        return inspectorRows.first { $0.id == id }?.value
+        return currentInspectorRows.first { $0.id == id }?.value
     }
 
     /// Whether Loupe auto-shows the compact stack mini-filmstrip when the full Film Strip is hidden.
@@ -626,9 +633,10 @@ final class SessionModel: Identifiable {
 
     func activateInspector(at id: String? = nil) {
         releaseKeyboardFromFilterBar()
-        let rowIDs = inspectorRows.map(\.id)
+        let rows = currentInspectorRows
+        let rowIDs = rows.map(\.id)
         guard let target = inspectorFocus.activate(at: id, isVisible: inspectorVisible, mode: commands.mode, rowIDs: rowIDs) else { return }
-        if id == nil, let row = inspectorRows.first(where: { $0.id == target }) {
+        if id == nil, let row = rows.first(where: { $0.id == target }) {
             announce("\(row.label), \(row.value)")
         }
     }
@@ -1005,7 +1013,7 @@ final class SessionModel: Identifiable {
     }
 
     func inspectorKey(code: UInt16, shift: Bool, option: Bool) -> Bool {
-        let rows = inspectorRows
+        let rows = currentInspectorRows
         let outcome = inspectorFocus.handleKey(
             code: code,
             shift: shift,

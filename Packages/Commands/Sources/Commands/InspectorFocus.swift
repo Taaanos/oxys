@@ -42,11 +42,23 @@ public enum InspectorFocus: Equatable, Sendable {
         return activeRowID
     }
 
+    /// Returns the active row ID only when inspector focus is allowed and the row is present.
+    public func activeRowID(isVisible: Bool, mode: ViewMode, rowIDs: [String]) -> String? {
+        guard let id = activeRowID(isVisible: isVisible, mode: mode), rowIDs.contains(id) else { return nil }
+        return id
+    }
+
     public var lastID: String? {
         switch self {
         case .inactive(let id): id
         case .active(let id): id
         }
+    }
+
+    /// Reconciles active focus against the updated row list, deactivating when the active row is absent.
+    public mutating func sync(rowIDs: [String]) {
+        guard case .active(let id) = self, !rowIDs.contains(id) else { return }
+        deactivate()
     }
 
     /// Moves focus to `id`, the remembered `lastID` if still present, or the first row.
@@ -62,8 +74,8 @@ public enum InspectorFocus: Equatable, Sendable {
             return nil
         }
         let remembered = lastID.flatMap { last in rowIDs.contains(last) ? last : nil }
-        guard let target = id ?? remembered ?? rowIDs.first else {
-            self = .inactive(lastID: lastID)
+        guard let target = id ?? remembered ?? rowIDs.first, rowIDs.contains(target) else {
+            deactivate()
             return nil
         }
         self = .active(rowID: target)
@@ -97,6 +109,7 @@ public enum InspectorFocus: Equatable, Sendable {
         rowIDs: [String]
     ) -> KeyOutcome {
         guard Self.allowsFocus(isVisible: isVisible, mode: mode) else { return .ignored }
+        sync(rowIDs: rowIDs)
         if option, !shift,
            code == PhysicalKey.upArrow.rawValue || code == PhysicalKey.downArrow.rawValue {
             let step = code == PhysicalKey.downArrow.rawValue ? 1 : -1

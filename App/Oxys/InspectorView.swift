@@ -34,9 +34,11 @@ struct InspectorView: View {
         let currentFolderRows = folderRows(label: photoFolderLabel, path: photoFolderPath)
         let currentLensRow = lensRow(for: photo)
         let currentVideoRows = videoRows(for: photo)
-        let currentExifRows = exifRows
+        let currentExifRows = (photo != nil && photo?.isVideo == false) ? exifRows : []
         let currentSidecarRows = sidecarRows(for: photo, folder: folder)
-        let allRows = currentFolderRows + (currentLensRow.map { [$0] } ?? []) + currentVideoRows + currentExifRows + currentSidecarRows
+        let allRows = photo == nil
+            ? []
+            : currentFolderRows + (currentLensRow.map { [$0] } ?? []) + currentVideoRows + currentExifRows + currentSidecarRows
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let photo {

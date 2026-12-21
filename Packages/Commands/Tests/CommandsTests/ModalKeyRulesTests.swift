@@ -257,6 +257,77 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
     }
 }
 
+@Test func inspectorFocusSyncReconcilesEmptyAndMissingRows() {
+    let rows = ["camera", "lens", "iso"]
+
+    var focus = InspectorFocus.active(rowID: "lens")
+    focus.sync(rowIDs: rows)
+    #expect(focus == .active(rowID: "lens"))
+
+    focus.sync(rowIDs: [])
+    #expect(focus == .inactive(lastID: "lens"))
+
+    focus = .active(rowID: "lens")
+    focus.sync(rowIDs: ["camera", "iso"])
+    #expect(focus == .inactive(lastID: "lens"))
+
+    focus = .inactive(lastID: "iso")
+    focus.sync(rowIDs: [])
+    #expect(focus == .inactive(lastID: "iso"))
+    focus.sync(rowIDs: rows)
+    #expect(focus == .inactive(lastID: "iso"))
+
+    focus = .active(rowID: "lens")
+    #expect(focus.activeRowID(isVisible: true, mode: .grid, rowIDs: rows) == "lens")
+    #expect(focus.activeRowID(isVisible: true, mode: .loupe, rowIDs: rows) == "lens")
+    #expect(focus.activeRowID(isVisible: true, mode: .grid, rowIDs: []) == nil)
+    #expect(focus.activeRowID(isVisible: true, mode: .loupe, rowIDs: ["camera", "iso"]) == nil)
+    #expect(focus.activeRowID(isVisible: true, mode: .compare, rowIDs: rows) == nil)
+    #expect(focus.activeRowID(isVisible: false, mode: .loupe, rowIDs: rows) == nil)
+
+    focus = .active(rowID: "lens")
+    #expect(focus.activate(at: "missing", isVisible: true, mode: .loupe, rowIDs: rows) == nil)
+    #expect(focus == .inactive(lastID: "lens"))
+    focus = .active(rowID: "lens")
+    #expect(focus.activate(at: "lens", isVisible: true, mode: .loupe, rowIDs: []) == nil)
+    #expect(focus == .inactive(lastID: "lens"))
+
+    for key in [PhysicalKey.escape, .upArrow, .downArrow] {
+        focus = .active(rowID: "lens")
+        #expect(focus.handleKey(
+            code: key.rawValue,
+            shift: false,
+            option: false,
+            isVisible: true,
+            mode: .loupe,
+            rowIDs: []
+        ) == .ignored)
+        #expect(focus == .inactive(lastID: "lens"))
+
+        focus = .active(rowID: "lens")
+        #expect(focus.handleKey(
+            code: key.rawValue,
+            shift: false,
+            option: false,
+            isVisible: true,
+            mode: .grid,
+            rowIDs: ["camera", "iso"]
+        ) == .ignored)
+        #expect(focus == .inactive(lastID: "lens"))
+    }
+
+    focus = .inactive(lastID: "lens")
+    #expect(focus.handleKey(
+        code: PhysicalKey.downArrow.rawValue,
+        shift: false,
+        option: true,
+        isVisible: true,
+        mode: .loupe,
+        rowIDs: []
+    ) == .consumedEmpty)
+    #expect(focus == .inactive(lastID: "lens"))
+}
+
 @Test func seededSimulationPreservesChoiceListAndInspectorInvariants() {
     let seeds: [UInt64] = [0xA11CE_001, 0xB0B_002, 0xC0FFEE_003]
     let keys: [PhysicalKey] = [.escape, .upArrow, .downArrow, .return, .digit1, .digit2, .digit3, .digit4, .digit9, .a]
@@ -310,10 +381,16 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
                 #expect(focus == .active(rowID: rowID), "seed=\(seed) step=\(step) focus mismatch")
             case .deactivated:
                 #expect(isVisible && mode != .compare && !shift, "seed=\(seed) step=\(step) invalid deactivate state")
+                #expect(!rows.isEmpty, "seed=\(seed) step=\(step) deactivated with empty rows")
+                if let previousLastID {
+                    #expect(rows.contains(previousLastID), "seed=\(seed) step=\(step) deactivated missing row=\(previousLastID)")
+                } else {
+                    #expect(Bool(false), "seed=\(seed) step=\(step) deactivated without previous active row")
+                }
                 #expect(!focus.isActive, "seed=\(seed) step=\(step) still active after deactivate")
                 #expect(focus.lastID == previousLastID, "seed=\(seed) step=\(step) lastID lost on deactivate")
             case .consumedEmpty:
-                #expect(isVisible && mode != .compare && !shift, "seed=\(seed) step=\(step) invalid consumedEmpty state")
+                #expect(isVisible && mode != .compare && !shift && option, "seed=\(seed) step=\(step) invalid consumedEmpty state")
                 #expect(rows.isEmpty, "seed=\(seed) step=\(step) consumedEmpty with non-empty rows")
             case .ignored:
                 break
@@ -323,6 +400,9 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
             if !canFocus {
                 #expect(focus.activeRowID(isVisible: isVisible, mode: mode) == nil, "seed=\(seed) step=\(step) leaked activeRowID")
             }
+            if !canFocus || rows.isEmpty || focus.activeRowID.map({ !rows.contains($0) }) == true {
+                #expect(focus.activeRowID(isVisible: isVisible, mode: mode, rowIDs: rows) == nil, "seed=\(seed) step=\(step) leaked activeRowID for rows")
+            }
 
             if (rng.next() % 5) == 0 {
                 let targetID = rows.isEmpty ? nil : rows[Int(rng.next() % UInt64(rows.count))]
@@ -331,6 +411,17 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
                     #expect(activated == nil, "seed=\(seed) step=\(step) activated when disallowed")
                     #expect(!focus.isActive, "seed=\(seed) step=\(step) focus remained active when disallowed")
                 }
+            }
+
+            if (rng.next() % 4) == 0 {
+                let lastBeforeSync = focus.lastID
+                focus.sync(rowIDs: rows)
+                if rows.isEmpty {
+                    #expect(!focus.isActive, "seed=\(seed) step=\(step) focus remained active after empty sync")
+                } else if let activeID = focus.activeRowID {
+                    #expect(rows.contains(activeID), "seed=\(seed) step=\(step) focus active on missing row after sync")
+                }
+                #expect(focus.lastID == lastBeforeSync, "seed=\(seed) step=\(step) lastID lost on sync")
             }
 
             if (rng.next() % 7) == 0 {

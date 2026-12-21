@@ -392,6 +392,60 @@ enum KeysSelfTest {
             }
             session.setInspector(inspectorWasShown)
         }
+
+        // 13. BUG-03: Empty filter clears active Inspector focus so the first Esc navigates out.
+        if !folder.photos.isEmpty {
+            let inspectorWasShown = session.showInspector
+            let savedFilter = folder.filter
+            session.setInspector(true)
+            commands.mode = .loupe
+            folder.selectNone()
+            main.makeFirstResponder(nil)
+            let rowsReady = await until(5) { session.inspectorVisible && !session.inspectorRows.isEmpty }
+            if let firstRowID = session.inspectorRows.first?.id, rowsReady {
+                session.activateInspector(at: firstRowID)
+                check("Inspector row activates in Loupe for BUG-03 check", session.inspectorActive && session.inspectorFocusID == firstRowID)
+
+                folder.updateFilter { $0.search = "__oxys_no_match_bug03__"; $0.isOn = true }
+                let rowsCleared = await until(5) { session.inspectorRows.isEmpty }
+                check("Empty filter clears Inspector rows", rowsCleared)
+                check("Empty filter deactivates Inspector focus in Loupe",
+                      !session.inspectorActive && session.inspectorFocusID == nil && !session.inspectorFocus.isActive)
+                check("Empty filter does not let bare arrows be consumed by Inspector",
+                      !session.inspectorKey(code: PhysicalKey.downArrow.rawValue, shift: false, option: false)
+                        && !session.inspectorKey(code: PhysicalKey.upArrow.rawValue, shift: false, option: false))
+
+                await press(.escape, in: main)
+                check("First Esc in Loupe with empty filter returns to Grid", commands.mode == .grid)
+
+                folder.updateFilter { $0 = savedFilter }
+                let gridRowsReady = await until(5) { session.inspectorVisible && !session.inspectorRows.isEmpty }
+                if let gridFirstRowID = session.inspectorRows.first?.id, gridRowsReady {
+                    session.activateInspector(at: gridFirstRowID)
+                    await press(.s, [.command, .option], in: main)
+                    let simReady = await until(30) { session.similarity.isActive && session.similarity.state.snapshot != nil }
+                    check("Similar Photos activates for BUG-03 Grid check", simReady)
+
+                    folder.setSimilarityGroups([])
+                    let simRowsCleared = await until(5) { session.inspectorRows.isEmpty }
+                    check("Empty Similar Photos clears Inspector rows and focus",
+                          simRowsCleared && !session.inspectorActive && !session.inspectorFocus.isActive)
+
+                    await press(.escape, in: main)
+                    check("First Esc in Grid with empty Similar Photos exits Similar Photos",
+                          !session.similarity.isActive && !session.folder.isSimilarityActive)
+                } else {
+                    check("Inspector rows repopulate in Grid for BUG-03 check", false,
+                          "visible=\(session.inspectorVisible) count=\(session.inspectorRows.count)")
+                }
+            } else {
+                check("Inspector rows populate in Loupe for BUG-03 check", false,
+                      "visible=\(session.inspectorVisible) count=\(session.inspectorRows.count)")
+            }
+            folder.setSimilarityGroups(nil)
+            folder.updateFilter { $0 = savedFilter }
+            session.setInspector(inspectorWasShown)
+        }
     }
 
     /// What a user does in Settings → Keys, through the pane's own model: the monitor hands the keys to the recorder.
