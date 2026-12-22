@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import ImageIO
 import Imaging
+import Metadata
 import Testing
 @testable import Library
 
@@ -181,4 +182,182 @@ private func names(_ folder: URL) -> [String] {
     let label = try #require(CGImageMetadataCopyStringValueWithPath(xmp, nil, "xmp:Label" as CFString))
     #expect(rating as String == "4")
     #expect(label as String == "Green")
+}
+
+private func buildSyntheticRAWWithOffsetTimes(
+    dateTime: String,
+    subSec: String,
+    offsetTime: String,
+    offsetTimeOriginal: String,
+    offsetTimeDigitized: String
+) -> Data {
+    var data = Data([0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00])
+    func appendU16(_ v: UInt16) {
+        data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)])
+    }
+    func appendU32(_ v: UInt32) {
+        data.append(contentsOf: [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)])
+    }
+
+    // IFD0 at offset 8 with 2 entries: Make (0x010F), ExifIFD (0x8769)
+    let ifd0Offset = 8
+    let makeBytes = Data("SONY\0".utf8)
+    let exifIFDOffset = ifd0Offset + 2 + 2 * 12 + 4
+    let exifTags: [(UInt16, String)] = [
+        (0x9003, dateTime),
+        (0x9004, dateTime),
+        (0x9010, offsetTime),
+        (0x9011, offsetTimeOriginal),
+        (0x9012, offsetTimeDigitized),
+        (0x9290, subSec),
+        (0x9291, subSec),
+        (0x9292, subSec),
+    ]
+    let valuesStart = exifIFDOffset + 2 + exifTags.count * 12 + 4
+    var values = Data()
+    let makeOffset = UInt32(valuesStart + values.count)
+    values.append(makeBytes)
+    if values.count % 2 == 1 { values.append(0) }
+
+    var exifEntries: [(tag: UInt16, count: UInt32, inlineOrOffset: Data)] = []
+    for (tag, text) in exifTags {
+        var bytes = Data(text.utf8)
+        bytes.append(0)
+        if bytes.count <= 4 {
+            var padded = bytes
+            padded.append(contentsOf: repeatElement(0, count: 4 - padded.count))
+            exifEntries.append((tag, UInt32(bytes.count), padded))
+        } else {
+            let offset = UInt32(valuesStart + values.count)
+            values.append(bytes)
+            if values.count % 2 == 1 { values.append(0) }
+            let offData = Data([UInt8(offset & 0xFF), UInt8((offset >> 8) & 0xFF), UInt8((offset >> 16) & 0xFF), UInt8((offset >> 24) & 0xFF)])
+            exifEntries.append((tag, UInt32(bytes.count), offData))
+        }
+    }
+
+    appendU16(2)
+    appendU16(0x010F); appendU16(2); appendU32(UInt32(makeBytes.count)); appendU32(makeOffset)
+    appendU16(0x8769); appendU16(4); appendU32(1); appendU32(UInt32(exifIFDOffset))
+    appendU32(0)
+
+    appendU16(UInt16(exifEntries.count))
+    for entry in exifEntries {
+        appendU16(entry.tag); appendU16(2); appendU32(entry.count)
+        data.append(entry.inlineOrOffset)
+    }
+    appendU32(0)
+    data.append(values)
+    return data
+}
+
+@Test func developedExportPreservesOffsetTimesWhenImageIOOmitsThem() throws {
+    let dir = try scratch()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+    let context = try #require(CGContext(
+        data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+        space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+    ))
+    context.setFillColor(CGColor(red: 0.4, green: 0.6, blue: 0.2, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+    let pixels = try #require(context.makeImage())
+
+    let rawData = buildSyntheticRAWWithOffsetTimes(
+        dateTime: "2026:09:01 11:44:54",
+        subSec: "218",
+        offsetTime: "+06:00",
+        offsetTimeOriginal: "+06:00",
+        offsetTimeDigitized: "+06:00"
+    )
+    // Simulate Apple RawCamera omitting OffsetTime* tags from CGImageSourceCopyPropertiesAtIndex.
+    let sourceProperties: [CFString: Any] = [
+        kCGImagePropertyTIFFDictionary: [
+            kCGImagePropertyTIFFMake: "SONY",
+            kCGImagePropertyTIFFDateTime: "2026:09:01 11:44:54",
+        ] as [CFString: Any],
+        kCGImagePropertyExifDictionary: [
+            kCGImagePropertyExifDateTimeOriginal: "2026:09:01 11:44:54",
+            kCGImagePropertyExifDateTimeDigitized: "2026:09:01 11:44:54",
+            kCGImagePropertyExifSubsecTime: "218",
+            kCGImagePropertyExifSubsecTimeOriginal: "218",
+            kCGImagePropertyExifSubsecTimeDigitized: "218",
+        ] as [CFString: Any],
+    ]
+
+    let sidecar = dir.appendingPathComponent("A.xmp")
+    try Data("""
+    <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+    <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/>\
+    </rdf:RDF></x:xmpmeta>
+    """.utf8).write(to: sidecar)
+
+    for (label, sc) in [("no-sidecar", nil as URL?), ("with-sidecar", sidecar)] {
+        let metadata = DevelopedExporter.prepareMetadata(
+            sourceData: rawData,
+            sourceProperties: sourceProperties,
+            width: pixels.width,
+            height: pixels.height,
+            sidecar: sc,
+            removePrivate: false
+        )
+        let jpegBytes = try DevelopedExporter.encodePrepared(pixels: pixels, as: .jpeg, quality: 0.9, metadata: metadata)
+        let jpegSrc = try #require(CGImageSourceCreateWithData(jpegBytes as CFData, nil))
+        let jpegExif = try #require((CGImageSourceCopyPropertiesAtIndex(jpegSrc, 0, nil) as? [CFString: Any])?[kCGImagePropertyExifDictionary] as? [CFString: Any])
+        #expect(jpegExif[kCGImagePropertyExifOffsetTime] as? String == "+06:00", "\(label) jpeg OffsetTime")
+        #expect(jpegExif[kCGImagePropertyExifOffsetTimeOriginal] as? String == "+06:00", "\(label) jpeg OffsetTimeOriginal")
+        #expect(jpegExif[kCGImagePropertyExifOffsetTimeDigitized] as? String == "+06:00", "\(label) jpeg OffsetTimeDigitized")
+        #expect(jpegExif[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:09:01 11:44:54")
+        #expect(jpegExif[kCGImagePropertyExifDateTimeDigitized] as? String == "2026:09:01 11:44:54")
+        #expect(jpegExif[kCGImagePropertyExifSubsecTimeOriginal] as? String == "218")
+
+        if DevelopedRenderer.isSupported(.heic) {
+            let heicBytes = try DevelopedExporter.encodePrepared(pixels: pixels, as: .heic, quality: 0.8, metadata: metadata)
+            let heicSrc = try #require(CGImageSourceCreateWithData(heicBytes as CFData, nil))
+            let heicExif = try #require((CGImageSourceCopyPropertiesAtIndex(heicSrc, 0, nil) as? [CFString: Any])?[kCGImagePropertyExifDictionary] as? [CFString: Any])
+            #expect(heicExif[kCGImagePropertyExifOffsetTime] as? String == "+06:00", "\(label) heic OffsetTime")
+            #expect(heicExif[kCGImagePropertyExifOffsetTimeOriginal] as? String == "+06:00", "\(label) heic OffsetTimeOriginal")
+            #expect(heicExif[kCGImagePropertyExifOffsetTimeDigitized] as? String == "+06:00", "\(label) heic OffsetTimeDigitized")
+            #expect(heicExif[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:09:01 11:44:54")
+            #expect(heicExif[kCGImagePropertyExifDateTimeDigitized] as? String == "2026:09:01 11:44:54")
+            #expect(heicExif[kCGImagePropertyExifSubsecTimeOriginal] as? String == "218")
+        }
+    }
+}
+
+private let developedCorpusDir = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("TestData")
+
+@Suite struct DevelopedExporterCorpusTests {
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: developedCorpusDir.appendingPathComponent("DSC09025.ARW").path)))
+    func realRAWExportPreservesOffsetTimesAndSubSecInHEICAndJPEG() throws {
+        let raw = developedCorpusDir.appendingPathComponent("DSC09025.ARW")
+        let rawData = try Data(contentsOf: raw, options: .alwaysMapped)
+        let expectedOffsets = CaptureTime.readDirectOffsetTimes(in: rawData)
+        #expect(expectedOffsets.offsetTime != nil)
+        #expect(expectedOffsets.offsetTimeOriginal != nil)
+        #expect(expectedOffsets.offsetTimeDigitized != nil)
+
+        let out = try scratch()
+        defer { try? FileManager.default.removeItem(at: out) }
+        let renderer = DevelopedRenderer()
+
+        for format in [DevelopedFormat.heic, .jpeg] {
+            let exported = try DevelopedExporter.export(raw, into: out, as: format, renderer: renderer)
+            let src = try #require(CGImageSourceCreateWithURL(exported.output as CFURL, nil))
+            let props = try #require(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
+            let exif = try #require(props[kCGImagePropertyExifDictionary] as? [CFString: Any])
+            #expect(exif[kCGImagePropertyExifOffsetTime] as? String == expectedOffsets.offsetTime, "\(format.rawValue)")
+            #expect(exif[kCGImagePropertyExifOffsetTimeOriginal] as? String == expectedOffsets.offsetTimeOriginal, "\(format.rawValue)")
+            #expect(exif[kCGImagePropertyExifOffsetTimeDigitized] as? String == expectedOffsets.offsetTimeDigitized, "\(format.rawValue)")
+            #expect(exif[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:09:23 17:49:03", "\(format.rawValue)")
+            #expect(exif[kCGImagePropertyExifDateTimeDigitized] as? String == "2026:09:23 17:49:03", "\(format.rawValue)")
+            #expect(exif[kCGImagePropertyExifSubsecTime] as? String == "233", "\(format.rawValue)")
+            #expect(exif[kCGImagePropertyExifSubsecTimeOriginal] as? String == "233", "\(format.rawValue)")
+            #expect(exif[kCGImagePropertyExifSubsecTimeDigitized] as? String == "233", "\(format.rawValue)")
+        }
+    }
 }

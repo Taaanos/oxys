@@ -19,19 +19,31 @@ public enum ExportMetadata {
     ///
     /// `removePrivate` (V-22) leaves out the GPS dictionary, the Exif camera owner name, body and lens serial numbers
     /// and image unique ID, and the IPTC place and contact fields.
-    public static func properties(from source: [CFString: Any], width: Int, height: Int, removePrivate: Bool = false) -> [CFString: Any] {
+    public static func properties(
+        from source: [CFString: Any],
+        width: Int,
+        height: Int,
+        removePrivate: Bool = false,
+        offsetTime: String? = nil,
+        offsetTimeOriginal: String? = nil,
+        offsetTimeDigitized: String? = nil
+    ) -> [CFString: Any] {
         var out: [CFString: Any] = [kCGImagePropertyOrientation: 1]
-        if var exif = source[kCGImagePropertyExifDictionary] as? [CFString: Any] {
-            exif[kCGImagePropertyExifColorSpace] = nil
-            if removePrivate { for key in privateExifKeys { exif[key] = nil } }
-            exif[kCGImagePropertyExifPixelXDimension] = width
-            exif[kCGImagePropertyExifPixelYDimension] = height
-            out[kCGImagePropertyExifDictionary] = exif
-        } else {
-            out[kCGImagePropertyExifDictionary] = [
-                kCGImagePropertyExifPixelXDimension: width, kCGImagePropertyExifPixelYDimension: height,
-            ] as [CFString: Any]
+        var exif = (source[kCGImagePropertyExifDictionary] as? [CFString: Any]) ?? [:]
+        exif[kCGImagePropertyExifColorSpace] = nil
+        if removePrivate { for key in privateExifKeys { exif[key] = nil } }
+        exif[kCGImagePropertyExifPixelXDimension] = width
+        exif[kCGImagePropertyExifPixelYDimension] = height
+        if exif[kCGImagePropertyExifOffsetTime] == nil, let offsetTime {
+            exif[kCGImagePropertyExifOffsetTime] = offsetTime
         }
+        if exif[kCGImagePropertyExifOffsetTimeOriginal] == nil, let offsetTimeOriginal {
+            exif[kCGImagePropertyExifOffsetTimeOriginal] = offsetTimeOriginal
+        }
+        if exif[kCGImagePropertyExifOffsetTimeDigitized] == nil, let offsetTimeDigitized {
+            exif[kCGImagePropertyExifOffsetTimeDigitized] = offsetTimeDigitized
+        }
+        out[kCGImagePropertyExifDictionary] = exif
         if let tiff = source[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
             var kept: [CFString: Any] = [kCGImagePropertyTIFFOrientation: 1]
             for key in tiffKept { if let v = tiff[key] { kept[key] = v } }

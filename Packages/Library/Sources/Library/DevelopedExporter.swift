@@ -40,8 +40,17 @@ public enum DevelopedExporter {
         sidecar: URL?,
         removePrivate: Bool
     ) -> PreparedMetadata {
-        let properties = ExportMetadata.properties(from: sourceProperties, width: width, height: height,
-                                                   removePrivate: removePrivate)
+        // Apple's RawCamera plugin omits EXIF OffsetTime* tags (0x9010-0x9012) when ImageIO reads RAW files.
+        let offsets = CaptureTime.readDirectOffsetTimes(in: sourceData)
+        let properties = ExportMetadata.properties(
+            from: sourceProperties,
+            width: width,
+            height: height,
+            removePrivate: removePrivate,
+            offsetTime: offsets.offsetTime,
+            offsetTimeOriginal: offsets.offsetTimeOriginal,
+            offsetTimeDigitized: offsets.offsetTimeDigitized
+        )
         let transplant = ExifTransplant.segment(fromRAW: sourceData, previewWidth: width, previewHeight: height,
                                                 orientation: .up, removePrivate: removePrivate)
         let packet = sidecar.flatMap { try? Data(contentsOf: $0) } ?? transplant?.embeddedXMP

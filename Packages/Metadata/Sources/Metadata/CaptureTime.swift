@@ -5,6 +5,24 @@ import ImageIO
 
 /// Reads when a photo was taken without decoding any pixels (M-01). `ExifReader` (M-16) reads the same properties.
 public enum CaptureTime {
+    /// EXIF timezone offset tags (`0x9010`, `0x9011`, `0x9012`) read directly from container headers.
+    /// Apple's RawCamera plugin omits these tags when ImageIO reads RAW files.
+    public struct OffsetTimes: Sendable, Equatable {
+        public let offsetTime: String?
+        public let offsetTimeOriginal: String?
+        public let offsetTimeDigitized: String?
+
+        public init(offsetTime: String? = nil, offsetTimeOriginal: String? = nil, offsetTimeDigitized: String? = nil) {
+            self.offsetTime = offsetTime
+            self.offsetTimeOriginal = offsetTimeOriginal
+            self.offsetTimeDigitized = offsetTimeDigitized
+        }
+
+        public var isEmpty: Bool {
+            offsetTime == nil && offsetTimeOriginal == nil && offsetTimeDigitized == nil
+        }
+    }
+
     struct Fields: Sendable, Equatable {
         let dateTimeOriginal: String
         let subseconds: String?
@@ -54,6 +72,22 @@ public enum CaptureTime {
             subseconds: exif.string(0x9291),
             offset: exif.string(0x9011)
         )
+    }
+
+    /// Reads EXIF `OffsetTime` (`0x9010`), `OffsetTimeOriginal` (`0x9011`), and `OffsetTimeDigitized` (`0x9012`)
+    /// directly from container headers without calling ImageIO or RawCamera.
+    public static func readDirectOffsetTimes(in data: Data) -> OffsetTimes {
+        guard let exif = exifDirectory(in: data) else { return OffsetTimes() }
+        return OffsetTimes(
+            offsetTime: validatedOffset(exif.string(0x9010)),
+            offsetTimeOriginal: validatedOffset(exif.string(0x9011)),
+            offsetTimeDigitized: validatedOffset(exif.string(0x9012))
+        )
+    }
+
+    private static func validatedOffset(_ raw: String?) -> String? {
+        guard let raw, secondsFromGMT(raw) != nil else { return nil }
+        return raw
     }
 
     static func imageIOFields(from properties: [CFString: Any]) -> Fields? {

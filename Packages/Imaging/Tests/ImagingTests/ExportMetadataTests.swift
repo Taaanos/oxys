@@ -242,3 +242,69 @@ photoshop:City="Munich" photoshop:Country="Germany" crs:Exposure2012="+1.50"/>\
     #expect(read[kCGImagePropertyGPSDictionary] == nil)
 }
 
+@Test func propertiesInjectsMissingOffsetTimesPreservesExistingAndKeepsWhenRemovingPrivate() throws {
+    var source = rawProperties
+    var exif = try #require(source[kCGImagePropertyExifDictionary] as? [CFString: Any])
+    exif[kCGImagePropertyExifOffsetTime] = "+02:00"
+    source[kCGImagePropertyExifDictionary] = exif
+
+    let out = ExportMetadata.properties(
+        from: source,
+        width: 100,
+        height: 80,
+        removePrivate: true,
+        offsetTime: "+06:00",
+        offsetTimeOriginal: "+06:00",
+        offsetTimeDigitized: "+05:30"
+    )
+    let outExif = try #require(out[kCGImagePropertyExifDictionary] as? [CFString: Any])
+    #expect(outExif[kCGImagePropertyExifOffsetTime] as? String == "+02:00")
+    #expect(outExif[kCGImagePropertyExifOffsetTimeOriginal] as? String == "+06:00")
+    #expect(outExif[kCGImagePropertyExifOffsetTimeDigitized] as? String == "+05:30")
+}
+
+@Test func encodePreservesOffsetTimesInHEICAndJPEG() throws {
+    let timeExif: [CFString: Any] = [
+        kCGImagePropertyExifDateTimeOriginal: "2026:09:15 02:39:42",
+        kCGImagePropertyExifDateTimeDigitized: "2026:09:15 02:39:42",
+        kCGImagePropertyExifSubsecTime: "218",
+        kCGImagePropertyExifSubsecTimeOriginal: "218",
+        kCGImagePropertyExifSubsecTimeDigitized: "218",
+    ]
+    let source: [CFString: Any] = [kCGImagePropertyExifDictionary: timeExif]
+    let props = ExportMetadata.properties(
+        from: source,
+        width: 128,
+        height: 96,
+        offsetTime: "+06:00",
+        offsetTimeOriginal: "+06:00",
+        offsetTimeDigitized: "+06:00"
+    )
+
+    let jpegImage = flat(width: 128, height: 96, bits: 8, space: CGColorSpace.sRGB)
+    let jpegData = try DevelopedRenderer.encode(jpegImage, as: .jpeg, quality: 0.9, properties: props)
+    let jpegExif = try #require(properties(of: jpegData)[kCGImagePropertyExifDictionary] as? [CFString: Any])
+    #expect(jpegExif[kCGImagePropertyExifOffsetTime] as? String == "+06:00")
+    #expect(jpegExif[kCGImagePropertyExifOffsetTimeOriginal] as? String == "+06:00")
+    #expect(jpegExif[kCGImagePropertyExifOffsetTimeDigitized] as? String == "+06:00")
+
+    try #require(DevelopedRenderer.isSupported(.heic))
+    let heicImage = flat(width: 128, height: 96, bits: 16, space: CGColorSpace.displayP3)
+    let packet = Data("""
+    <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+    <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"/>\
+    </rdf:RDF></x:xmpmeta>
+    """.utf8)
+    let xmp = try #require(ExportMetadata.developedXMP(from: packet))
+
+    for metadata in [nil, xmp] as [CGImageMetadata?] {
+        let heicData = try DevelopedRenderer.encode(heicImage, as: .heic, quality: 0.8, properties: props, xmp: metadata)
+        let heicExif = try #require(properties(of: heicData)[kCGImagePropertyExifDictionary] as? [CFString: Any])
+        #expect(heicExif[kCGImagePropertyExifOffsetTime] as? String == "+06:00")
+        #expect(heicExif[kCGImagePropertyExifOffsetTimeOriginal] as? String == "+06:00")
+        #expect(heicExif[kCGImagePropertyExifOffsetTimeDigitized] as? String == "+06:00")
+        #expect(heicExif[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:09:15 02:39:42")
+        #expect(heicExif[kCGImagePropertyExifSubsecTimeOriginal] as? String == "218")
+    }
+}
+

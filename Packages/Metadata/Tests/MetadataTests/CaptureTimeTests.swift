@@ -414,6 +414,32 @@ import UniformTypeIdentifiers
         ))
     }
 
+    @Test func readDirectOffsetTimesReadsDistinctTagsAndFiltersUnsetPlaceholders() {
+        let distinct = Self.buildTIFFWithExif(
+            dateTimeOriginal: "2026:08:25 13:37:24",
+            subseconds: "525",
+            offset: "+06:00",
+            extraStrings: [(0x9010, "+02:00"), (0x9012, "-05:30")]
+        )
+        #expect(CaptureTime.readDirectOffsetTimes(in: distinct) == CaptureTime.OffsetTimes(
+            offsetTime: "+02:00",
+            offsetTimeOriginal: "+06:00",
+            offsetTimeDigitized: "-05:30"
+        ))
+
+        let unset = Self.buildTIFFWithExif(
+            dateTimeOriginal: "2026:08:25 13:37:24",
+            subseconds: nil,
+            offset: "   :  ",
+            extraStrings: [(0x9010, "   :  "), (0x9012, "+06:00")]
+        )
+        #expect(CaptureTime.readDirectOffsetTimes(in: unset) == CaptureTime.OffsetTimes(
+            offsetTime: nil,
+            offsetTimeOriginal: nil,
+            offsetTimeDigitized: "+06:00"
+        ))
+    }
+
     @Test func syntheticTIFFAgreesAcrossDirectImageIOAndExifReader() throws {
         let utc = try #require(TimeZone(secondsFromGMT: 0))
         let url = FileManager.default.temporaryDirectory
