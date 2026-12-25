@@ -190,6 +190,8 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-64 | Extract command wiring and pure overlay rules from `SessionModel.swift` | M-05, B-26, B-62 | done |
 | B-65 | Encapsulate derived caches and split extensions in `FolderModel.swift` | B-52, B-53, B-57, B-60 | done |
 | B-66 | Extract pure overlay state and labels from `LoupeController.swift` | V-06, V-07, M-18 | done |
+| **Phase 3** | **Direct sharing** | | |
+| B-67 | Direct AirDrop sharing with session cache | V-21, V-22, ADR-016, ADR-022 | done |
 
 
 

@@ -176,6 +176,35 @@ extension SessionModel {
         }) { [unowned self] _ in
             openEditorChooser()
         }
+        commands.register(
+            "file.airDrop",
+            isAvailable: { [unowned self] in
+                SessionCommandRules.allowsAirDrop(
+                    isAirDropRunning: airDrop.isRunning,
+                    hasFileTargets: !fileActionTargets.isEmpty,
+                    isServiceAvailable: AirDropShareJob.isServiceAvailable
+                )
+            },
+            title: { [unowned self] in
+                SessionCommandRules.airDropTitle(
+                    formatTitle: AirDropSettings.menuFormatTitle(for: AirDropSettings.resolvedFormat()),
+                    hasRawTarget: hasRawAirDropTarget
+                )
+            }
+        ) { [unowned self] _ in
+            airDropPhotos()
+        }
+        commands.register(
+            "file.airDropOriginals",
+            isAvailable: { [unowned self] in
+                SessionCommandRules.allowsAirDropOriginals(
+                    hasFileTargets: !fileActionTargets.isEmpty,
+                    isServiceAvailable: AirDropShareJob.isServiceAvailable
+                )
+            }
+        ) { [unowned self] _ in
+            airDropOriginals()
+        }
         commands.register("file.extract", isAvailable: { [unowned self] in
             SessionCommandRules.allowsExport(
                 isExportRunning: extract.isRunning,
@@ -189,10 +218,24 @@ extension SessionModel {
         }
         commands.register(
             "file.extractCancel",
-            isAvailable: { [unowned self] in extract.isShowing },
-            title: { [unowned self] in SessionCommandRules.exportCancelTitle(isRunning: extract.isRunning) }
+            isAvailable: { [unowned self] in airDrop.isShowing || extract.isShowing },
+            title: { [unowned self] in
+                SessionCommandRules.backgroundCancelTitle(
+                    isAirDropRunning: airDrop.isRunning,
+                    isAirDropShowing: airDrop.isShowing,
+                    isExportRunning: extract.isRunning
+                )
+            }
         ) { [unowned self] _ in
-            if extract.isRunning { extract.cancel() } else { extract.dismiss() }
+            if airDrop.isRunning {
+                airDrop.cancel()
+            } else if airDrop.isShowing {
+                airDrop.dismiss()
+            } else if extract.isRunning {
+                extract.cancel()
+            } else {
+                extract.dismiss()
+            }
         }
         commands.register("help.cheatsheet") { [unowned self] _ in toggleCheatSheet() }
         commands.register(

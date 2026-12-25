@@ -116,6 +116,22 @@ final class PhotoContextMenu: NSObject {
             menu.addItem(rejoinItem)
         }
 
+        let airDropItem = commandItem("file.airDrop")
+        // AppKit defaults NSMenuItem(keyEquivalent: "") to [.command], which prevents Option alternates from activating.
+        airDropItem.keyEquivalentModifierMask = []
+        if airDropItem.image == nil {
+            airDropItem.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
+        }
+        menu.addItem(airDropItem)
+
+        let airDropOriginalsItem = commandItem("file.airDropOriginals")
+        airDropOriginalsItem.isAlternate = true
+        airDropOriginalsItem.keyEquivalentModifierMask = [.option]
+        if airDropOriginalsItem.image == nil {
+            airDropOriginalsItem.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
+        }
+        menu.addItem(airDropOriginalsItem)
+
         if targets.isEmpty {
             sharePicker = nil
             let shareItem = NSMenuItem(title: "Share", action: nil, keyEquivalent: "")

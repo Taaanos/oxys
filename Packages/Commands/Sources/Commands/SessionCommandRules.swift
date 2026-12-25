@@ -83,6 +83,21 @@ public enum SessionCommandRules: Sendable {
         !isExportRunning && hasExportableTarget
     }
 
+    public static func allowsAirDrop(
+        isAirDropRunning: Bool,
+        hasFileTargets: Bool,
+        isServiceAvailable: Bool
+    ) -> Bool {
+        !isAirDropRunning && hasFileTargets && isServiceAvailable
+    }
+
+    public static func allowsAirDropOriginals(
+        hasFileTargets: Bool,
+        isServiceAvailable: Bool
+    ) -> Bool {
+        hasFileTargets && isServiceAvailable
+    }
+
     public static func allowsExternalEdit(hasFileTargets: Bool, hasDefaultEditor: Bool) -> Bool {
         hasFileTargets && hasDefaultEditor
     }
@@ -176,6 +191,26 @@ public enum SessionCommandRules: Sendable {
 
     public static func exportCancelTitle(isRunning: Bool) -> String {
         isRunning ? "Cancel Export" : "Close Export Summary"
+    }
+
+    public static func airDropTitle(formatTitle: String, hasRawTarget: Bool) -> String {
+        hasRawTarget ? "AirDrop \(formatTitle)…" : "AirDrop…"
+    }
+
+    public static func backgroundCancelTitle(
+        isAirDropRunning: Bool,
+        isAirDropShowing: Bool,
+        isExportRunning: Bool
+    ) -> String {
+        if isAirDropRunning {
+            "Cancel AirDrop"
+        } else if isAirDropShowing {
+            "Close AirDrop Notice"
+        } else if isExportRunning {
+            "Cancel Export"
+        } else {
+            "Close Export Summary"
+        }
     }
 
     public static func filmStripTitle(

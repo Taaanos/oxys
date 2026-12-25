@@ -133,8 +133,6 @@ struct ExtractPlate: View {
         .frame(width: 340, alignment: .leading)
         .glassPlate(in: .rect(cornerRadius: 10), transition: reduceMotion ? .identity : .materialize)
         }
-        .padding(.leading, 12)
-        .padding(.bottom, 44)
         .accessibilityElement(children: .contain)
     }
 }

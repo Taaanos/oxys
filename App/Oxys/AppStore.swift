@@ -117,6 +117,11 @@ final class AppStore {
             bundleID: Bundle.main.bundleIdentifier ?? "com.thanosam.Oxys"
         )
     )
+    let airDropCache = AirDropShareCache(
+        rootDirectory: AirDropShareCache.standardRootDirectory(
+            bundleID: Bundle.main.bundleIdentifier ?? "com.thanosam.Oxys"
+        )
+    )
     let keymapStore = KeymapStore()
     let commandSearch = CommandSearchEngine(embedding: SystemWordEmbedding())
     let keysModel: KeysModel
@@ -191,6 +196,11 @@ final class AppStore {
         startKeyMonitor()
         startLifecycleObservers()
         startSessionResume()
+
+        let staleAirDropCache = airDropCache
+        Task.detached(priority: .background) {
+            _ = staleAirDropCache.prunePreviousSessions()
+        }
     }
 
     func memoryTelemetrySnapshot() -> MemoryTelemetrySnapshot {

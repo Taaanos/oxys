@@ -44,6 +44,7 @@ final class SessionModel: Identifiable {
     let similarity: SimilarityController
     let commands: CommandCenter
     let extract = ExtractJob()
+    let airDrop: AirDropShareJob
 
     /// Focus mode (V-24, `⇥`): hides every panel but the RAW badge and the decision, on top of each panel's saved state.
     private(set) var focus = FocusMode()
@@ -181,6 +182,7 @@ final class SessionModel: Identifiable {
 
     init(store: AppStore) {
         self.store = store
+        self.airDrop = AirDropShareJob(cache: store.airDropCache)
         self.folder = FolderModel(registry: store.folderRegistry)
         self.loupe = LoupeController(cache: store.imageCache)
         let commands = CommandCenter(folder: folder, keymap: store.keymapStore.resolved)

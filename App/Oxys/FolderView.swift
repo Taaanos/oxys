@@ -141,12 +141,22 @@ struct FolderView: View {
             case .openChoice(let target, _): OpenChoiceView(model: model, target: target)
             }
         }
-        .overlay(alignment: .bottomLeading) { if model.extract.isShowing { ExtractPlate(job: model.extract) } }
+        .overlay(alignment: .bottomLeading) {
+            if model.airDrop.isShowing || model.extract.isShowing {
+                VStack(alignment: .leading, spacing: 8) {
+                    if model.airDrop.isShowing { AirDropPlate(job: model.airDrop) }
+                    if model.extract.isShowing { ExtractPlate(job: model.extract) }
+                }
+                .padding(.leading, 12)
+                .padding(.bottom, 44)
+            }
+        }
         // The panels materialize (D-03); with Reduce Motion they cut, both by their transition and by no animation.
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showCheatSheet)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showEditorChooser)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showSelectBy)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.showOpenChoice)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.airDrop.isShowing)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.extract.isShowing)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: folder.banner != nil)
         .toolbar(id: "oxys.main") { ToolbarItems(model: model) }

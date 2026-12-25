@@ -453,6 +453,12 @@ public struct CommandTable: Sendable {
         Command("file.editIn", "Edit In…", menu: .init(.photo, group: 4), requires: .photos,
                 keys: [Shortcut(.position(.e), [.command, .option])], aliases: ["lightroom", "photoshop", "capture", "app"]),
 
+        // AirDrop (ADR-022): develops or extracts RAWs into a session cache before opening AirDrop; Option alternate sends originals.
+        Command("file.airDrop", "AirDrop…", menu: .init(.photo, group: 4), requires: .photos,
+                symbol: "square.and.arrow.up", aliases: ["airdrop", "share", "send", "heic", "jpeg", "iphone", "ipad", "transfer"]),
+        Command("file.airDropOriginals", "AirDrop Originals…", menu: .init(.photo, group: 4), requires: .photos,
+                symbol: "square.and.arrow.up", aliases: ["airdrop", "share", "send", "raw", "original", "originals", "ipad", "transfer"]),
+
         // Export (V-13, V-21): `⇧⌘E` picks a folder and a format (the embedded JPEG, or the RAW developed to JPEG or HEIC)
         // and runs in the background; `⌘.` cancels it or closes its summary.
         Command("file.extract", "Export…", menu: .init(.photo, group: 4), requires: .photos,

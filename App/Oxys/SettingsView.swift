@@ -17,7 +17,7 @@ struct SettingsView: View {
             KeysPane(store: store).tabItem { Label("Keys", systemImage: "keyboard") }
             RawPane(center: store.fallbackCommands).tabItem { Label("RAW", systemImage: "camera.aperture") }
             AnalysisPane(center: store.fallbackCommands).tabItem { Label("Analysis", systemImage: "scope") }
-            MemoryPane(featurePrintCache: store.featurePrintCache).tabItem { Label("Memory", systemImage: "memorychip") }
+            MemoryPane(featurePrintCache: store.featurePrintCache, airDropCache: store.airDropCache).tabItem { Label("Memory", systemImage: "memorychip") }
             EditorsPane(store: store.editors, center: store.fallbackCommands).tabItem { Label("Editors", systemImage: "square.and.pencil") }
         }
         .frame(width: 540)
@@ -56,6 +56,8 @@ private struct GeneralPane: View {
     @AppStorage(LivePhotoSettings.defaultExpansionModeKey) private var livePhotoGridMode = LivePhotoExpansionState.DefaultMode.collapsed.rawValue
     @AppStorage(LivePhotoSettings.autoplayInLoupeKey) private var livePhotoAutoplay = true
     @AppStorage(LivePhotoSettings.deletePreferenceKey) private var livePhotoDeletePreference = LivePhotoDeletePreference.ask.rawValue
+    @AppStorage(AirDropSettings.formatKey) private var airDropFormat = AirDropSettings.defaultFormat.rawValue
+    @AppStorage(AirDropSettings.removePrivateKey) private var removePrivate = false
 
     var body: some View {
         Form {
@@ -106,6 +108,18 @@ private struct GeneralPane: View {
                     footerNote("Set RawTherapee’s “XMP sidecar style” to match: Adobe for name.xmp, darktable for name.ext.xmp.")
                     footerNote("Sidecars that already exist aren’t renamed. New ones use this style, and a photo that only has the other style keeps using that file; the inspector shows which one.")
                 }
+            }
+            Section {
+                Picker("RAW format", selection: $airDropFormat) {
+                    ForEach(AirDropSettings.availableFormats, id: \.rawValue) { format in
+                        Text(AirDropSettings.settingsTitle(for: format)).tag(format.rawValue)
+                    }
+                }
+                Toggle("Remove location and serial numbers", isOn: $removePrivate)
+            } header: {
+                Text("AirDrop")
+            } footer: {
+                footerNote("RAW files (including RAW+JPEG pairs) develop to this format and stay cached for the session. Non-RAW photos and videos send unchanged. The privacy switch shares its setting with Export.")
             }
         }
         .formStyle(.grouped)
@@ -220,6 +234,7 @@ private struct AnalysisPane: View {
 /// Settings → Memory: the two cache limits. Each stores 0 for Automatic.
 private struct MemoryPane: View {
     let featurePrintCache: FeaturePrintCache
+    let airDropCache: AirDropShareCache
     @AppStorage("prefetchBudgetMB") private var budgetMB = 0
     @AppStorage("rawCacheCount") private var rawCount = 0
     /// What the slider shows while Automatic is on, and what returns when Custom is chosen.
@@ -229,6 +244,8 @@ private struct MemoryPane: View {
     @State private var thumbnailBytes: Int?
     /// Bytes in the feature-print cache; nil until the first measurement (B-62).
     @State private var featurePrintBytes: Int?
+    /// Bytes in the AirDrop session cache; nil until the first measurement (ADR-022).
+    @State private var airDropBytes: Int?
     @State private var cacheClearNote: String?
 
     private static let step = 256
@@ -372,6 +389,15 @@ private struct MemoryPane: View {
                             .disabled((featurePrintBytes ?? 0) == 0)
                     }
                 }
+                LabeledContent("AirDrop cache") {
+                    HStack {
+                        Text(airDropBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
+                            .monospacedDigit()
+                            .accessibilityLabel("AirDrop cache size")
+                        Button("Clear AirDrop Cache") { clearAirDropCache() }
+                            .disabled((airDropBytes ?? 0) == 0)
+                    }
+                }
                 if let cacheClearNote {
                     Text(cacheClearNote)
                         .font(.callout)
@@ -380,7 +406,7 @@ private struct MemoryPane: View {
             } header: {
                 Text("Disk Caches")
             } footer: {
-                footerNote("Thumbnails are cached (up to 2 GB) so Grid opens quickly. Feature prints are cached (up to 256 MB) so Similar Photos reopens quickly. Clearing removes only cached data, which is recreated as needed. Your photos, decisions, and recent folders aren’t affected.")
+                footerNote("Thumbnails are cached (up to 2 GB) so Grid opens quickly. Feature prints are cached (up to 256 MB) so Similar Photos reopens quickly. AirDrop files are cached for the session (up to 512 MB) so repeat shares send immediately. Clearing removes only cached data, which is recreated as needed. Your photos, decisions, and recent folders aren’t affected.")
             }
         }
         .formStyle(.grouped)
@@ -395,12 +421,15 @@ private struct MemoryPane: View {
 
     private func refreshDiskCacheBytes() {
         let fpCache = featurePrintCache
+        let shareCache = airDropCache
         Task.detached {
             let thumbs = FrameLoader.sharedThumbnails.totalBytes
             let prints = fpCache.totalBytes
+            let airDrop = shareCache.totalBytes
             await MainActor.run {
                 thumbnailBytes = thumbs
                 featurePrintBytes = prints
+                airDropBytes = airDrop
             }
         }
     }
@@ -431,6 +460,23 @@ private struct MemoryPane: View {
                 let phrase = freed > 0
                     ? "Cleared \(freed.formatted(.byteCount(style: .file))) from feature-print cache."
                     : "Feature-print cache cleared."
+                cacheClearNote = phrase
+                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                     userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            }
+        }
+    }
+
+    private func clearAirDropCache() {
+        let shareCache = airDropCache
+        Task.detached {
+            let freed = shareCache.clear()
+            let remaining = shareCache.totalBytes
+            await MainActor.run {
+                airDropBytes = remaining
+                let phrase = freed > 0
+                    ? "Cleared \(freed.formatted(.byteCount(style: .file))) from AirDrop cache."
+                    : "AirDrop cache cleared."
                 cacheClearNote = phrase
                 NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                      userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
