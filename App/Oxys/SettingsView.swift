@@ -14,10 +14,11 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             GeneralPane(center: store.fallbackCommands).tabItem { Label("General", systemImage: "gearshape") }
+            MediaPane(center: store.fallbackCommands).tabItem { Label("Media", systemImage: "photo.stack") }
             KeysPane(store: store).tabItem { Label("Keys", systemImage: "keyboard") }
-            RawPane(center: store.fallbackCommands).tabItem { Label("RAW", systemImage: "camera.aperture") }
             AnalysisPane(center: store.fallbackCommands).tabItem { Label("Analysis", systemImage: "scope") }
             MemoryPane(featurePrintCache: store.featurePrintCache, airDropCache: store.airDropCache).tabItem { Label("Memory", systemImage: "memorychip") }
+            SharingPane().tabItem { Label("Sharing", systemImage: "square.and.arrow.up") }
             EditorsPane(store: store.editors, center: store.fallbackCommands).tabItem { Label("Editors", systemImage: "square.and.pencil") }
         }
         .frame(width: 540)
@@ -50,14 +51,8 @@ private struct SettingsWindowTag: NSViewRepresentable {
 private struct GeneralPane: View {
     let center: CommandCenter
     @AppStorage("autoAdvance") private var autoAdvance = false
-    @AppStorage("pairRawJpeg") private var pairRawJpeg = true
     @AppStorage("reopenLastFolder") private var reopenLastFolder = true
     @AppStorage("sidecarNaming") private var naming = SidecarNaming.stem.rawValue
-    @AppStorage(LivePhotoSettings.defaultExpansionModeKey) private var livePhotoGridMode = LivePhotoExpansionState.DefaultMode.collapsed.rawValue
-    @AppStorage(LivePhotoSettings.autoplayInLoupeKey) private var livePhotoAutoplay = true
-    @AppStorage(LivePhotoSettings.deletePreferenceKey) private var livePhotoDeletePreference = LivePhotoDeletePreference.ask.rawValue
-    @AppStorage(AirDropSettings.formatKey) private var airDropFormat = AirDropSettings.defaultFormat.rawValue
-    @AppStorage(AirDropSettings.removePrivateKey) private var removePrivate = false
 
     var body: some View {
         Form {
@@ -70,14 +65,68 @@ private struct GeneralPane: View {
                     Text("Advance after rating, label, or reject")
                     Text("Hold ⇧ with a key to apply it and stay on the photo. To switch this on and off, use \(center.keyPhrase("cull.autoAdvance", menu: "Auto-Advance After Rating in the Photo menu")).")
                 }
-                Toggle(isOn: $pairRawJpeg) {
-                    Text("Show a RAW and its JPEG as one photo")
-                    Text("A rating goes to both files. Switching this changes the open folder at once.")
-                }
                 StackingControls(
                     label: "Stacking",
                     subtitle: "Groups photos by capture time. Use \(center.keyPhrase("cull.rejectBurstRest", menu: "Reject Rest of Stack in the Photo menu")) to reject unstarred frames in a stack."
                 )
+            }
+            Section {
+                Picker("Sidecar name", selection: $naming) {
+                    Text("name.xmp  (Lightroom, FastRawViewer)").tag(SidecarNaming.stem.rawValue)
+                    Text("name.ext.xmp  (darktable style)").tag(SidecarNaming.fullName.rawValue)
+                }
+                .pickerStyle(.radioGroup)
+            } header: {
+                Text("Sidecars")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    footerNote("Set RawTherapee’s “XMP sidecar style” to match: Adobe for name.xmp, darktable for name.ext.xmp.")
+                    footerNote("Sidecars that already exist aren’t renamed. New ones use this style, and a photo that only has the other style keeps using that file; the inspector shows which one.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+        .scrollDisabled(true)
+    }
+}
+
+private struct MediaPane: View {
+    let center: CommandCenter
+    @AppStorage("rawMode") private var rawMode = RawMode.default.rawValue
+    @AppStorage("rawAutoActual") private var rawAutoActual = true
+    @AppStorage("rawLensCorrection") private var lensCorrection = false
+    @AppStorage("pairRawJpeg") private var pairRawJpeg = true
+    @AppStorage(LivePhotoSettings.defaultExpansionModeKey) private var livePhotoGridMode = LivePhotoExpansionState.DefaultMode.collapsed.rawValue
+    @AppStorage(LivePhotoSettings.autoplayInLoupeKey) private var livePhotoAutoplay = true
+    @AppStorage(LivePhotoSettings.deletePreferenceKey) private var livePhotoDeletePreference = LivePhotoDeletePreference.ask.rawValue
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("RAW development", selection: $rawMode) {
+                    ForEach(RawMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                }
+                Toggle(isOn: $rawAutoActual) {
+                    Text("Automatic RAW at 1:1")
+                    Text("In On Demand mode, 1:1 decodes the RAW when the preview has fewer pixels than the sensor.")
+                }
+                .disabled(rawMode == RawMode.never.rawValue)
+                Toggle(isOn: $lensCorrection) {
+                    Text("Lens correction for RAW")
+                    Text("Applies only to cameras that the system decoder supports. Other cameras aren’t changed. Use \(center.keyPhrase("zoom.lensCorrection", menu: "Lens Correction in the View menu")).")
+                }
+                .disabled(rawMode == RawMode.never.rawValue)
+            } header: {
+                Text("RAW Development")
+            } footer: {
+                footerNote("Never shows previews only. On Demand decodes when you use \(center.keyPhrase("zoom.raw", menu: "Develop RAW in the View menu")). Always decodes every RAW. To switch to Always until you quit, use \(center.keyPhrase("zoom.rawAlways", menu: "Always Develop RAW in the View menu")).")
+            }
+            Section("RAW+JPEG") {
+                Toggle(isOn: $pairRawJpeg) {
+                    Text("Show a RAW and its JPEG as one photo")
+                    Text("A rating goes to both files. Switching this changes the open folder at once.")
+                }
             }
             Section("Live Photos") {
                 Picker("In Grid", selection: $livePhotoGridMode) {
@@ -95,20 +144,19 @@ private struct GeneralPane: View {
                     }
                 }
             }
-            Section {
-                Picker("Sidecar name", selection: $naming) {
-                    Text("name.xmp  (Lightroom, FastRawViewer)").tag(SidecarNaming.stem.rawValue)
-                    Text("name.ext.xmp  (darktable style)").tag(SidecarNaming.fullName.rawValue)
-                }
-                .pickerStyle(.radioGroup)
-            } header: {
-                Text("Sidecars")
-            } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    footerNote("Set RawTherapee’s “XMP sidecar style” to match: Adobe for name.xmp, darktable for name.ext.xmp.")
-                    footerNote("Sidecars that already exist aren’t renamed. New ones use this style, and a photo that only has the other style keeps using that file; the inspector shows which one.")
-                }
-            }
+        }
+        .formStyle(.grouped)
+        .fixedSize(horizontal: false, vertical: true)
+        .scrollDisabled(true)
+    }
+}
+
+private struct SharingPane: View {
+    @AppStorage(AirDropSettings.formatKey) private var airDropFormat = AirDropSettings.defaultFormat.rawValue
+    @AppStorage(AirDropSettings.removePrivateKey) private var removePrivate = false
+
+    var body: some View {
+        Form {
             Section {
                 Picker("RAW format", selection: $airDropFormat) {
                     ForEach(AirDropSettings.availableFormats, id: \.rawValue) { format in
@@ -120,40 +168,6 @@ private struct GeneralPane: View {
                 Text("AirDrop")
             } footer: {
                 footerNote("RAW files (including RAW+JPEG pairs) develop to this format and stay cached for the session. Non-RAW photos and videos send unchanged. The privacy switch shares its setting with Export.")
-            }
-        }
-        .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
-        .scrollDisabled(true)
-    }
-}
-
-private struct RawPane: View {
-    let center: CommandCenter
-    @AppStorage("rawMode") private var rawMode = RawMode.default.rawValue
-    @AppStorage("rawAutoActual") private var rawAutoActual = true
-    @AppStorage("rawLensCorrection") private var lensCorrection = false
-
-    var body: some View {
-        Form {
-            Section {
-                Picker("RAW development", selection: $rawMode) {
-                    ForEach(RawMode.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                }
-            } footer: {
-                footerNote("Never shows previews only. On Demand decodes when you use \(center.keyPhrase("zoom.raw", menu: "Develop RAW in the View menu")). Always decodes every RAW. To switch to Always until you quit, use \(center.keyPhrase("zoom.rawAlways", menu: "Always Develop RAW in the View menu")).")
-            }
-            Section {
-                Toggle(isOn: $rawAutoActual) {
-                    Text("Automatic RAW at 1:1")
-                    Text("In On Demand mode, 1:1 decodes the RAW when the preview has fewer pixels than the sensor.")
-                }
-                .disabled(rawMode == RawMode.never.rawValue)
-                Toggle(isOn: $lensCorrection) {
-                    Text("Lens correction for RAW")
-                    Text("Applies only to cameras that the system decoder supports. Other cameras aren’t changed. Use \(center.keyPhrase("zoom.lensCorrection", menu: "Lens Correction in the View menu")).")
-                }
-                .disabled(rawMode == RawMode.never.rawValue)
             }
         }
         .formStyle(.grouped)

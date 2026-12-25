@@ -192,6 +192,8 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-66 | Extract pure overlay state and labels from `LoupeController.swift` | V-06, V-07, M-18 | done |
 | **Phase 3** | **Direct sharing** | | |
 | B-67 | Direct AirDrop sharing with session cache | V-21, V-22, ADR-016, ADR-022 | done |
+| **Phase 3** | **Settings** | | |
+| B-68 | Sidebar Settings window and complete user preferences | M-22, V-37, B-35, B-61, B-67 | todo |
 
 
 
