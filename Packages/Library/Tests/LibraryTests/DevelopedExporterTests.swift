@@ -360,4 +360,90 @@ private let developedCorpusDir = URL(fileURLWithPath: #filePath)
             #expect(exif[kCGImagePropertyExifSubsecTimeDigitized] as? String == "233", "\(format.rawValue)")
         }
     }
+
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: developedCorpusDir.appendingPathComponent("Fujifilm - X-M1 - 12bit 12bit uncompressed (3_2).RAF").path)))
+    func realRAFExportPreservesExifAndTIFFInJPEG() throws {
+        let raw = developedCorpusDir.appendingPathComponent("Fujifilm - X-M1 - 12bit 12bit uncompressed (3_2).RAF")
+        let out = try scratch()
+        defer { try? FileManager.default.removeItem(at: out) }
+        let renderer = DevelopedRenderer()
+
+        let exported = try DevelopedExporter.export(raw, into: out, as: .jpeg, renderer: renderer)
+        let src = try #require(CGImageSourceCreateWithURL(exported.output as CFURL, nil))
+        let props = try #require(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
+        let tiff = try #require(props[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
+        let exif = try #require(props[kCGImagePropertyExifDictionary] as? [CFString: Any])
+
+        #expect(tiff[kCGImagePropertyTIFFMake] as? String == "FUJIFILM")
+        #expect(tiff[kCGImagePropertyTIFFModel] as? String == "X-M1")
+        #expect(props[kCGImagePropertyOrientation] as? Int == 1)
+        #expect(exif[kCGImagePropertyExifFNumber] as? Double == 4)
+        #expect(exif[kCGImagePropertyExifExposureTime] != nil)
+        #expect(exif[kCGImagePropertyExifISOSpeedRatings] as? [Int] == [200])
+        #expect(exif[kCGImagePropertyExifFocalLength] as? Double == 25.4)
+        #expect(exif[kCGImagePropertyExifLensModel] as? String == "XF18-135mmF3.5-5.6R LM OIS WR")
+        #expect(exif[kCGImagePropertyExifDateTimeOriginal] != nil)
+        #expect(exif[kCGImagePropertyExifPixelXDimension] as? Int == props[kCGImagePropertyPixelWidth] as? Int)
+        #expect(exif[kCGImagePropertyExifPixelYDimension] as? Int == props[kCGImagePropertyPixelHeight] as? Int)
+    }
+}
+
+@Test func developedJPEGKeepsImageIOExifWhenTransplantIsUnavailable() throws {
+    let dir = try scratch()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(CGContext(
+        data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+        space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+    ))
+    context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+    let pixels = try #require(context.makeImage())
+
+    let sourceProperties: [CFString: Any] = [
+        kCGImagePropertyTIFFDictionary: [
+            kCGImagePropertyTIFFMake: "FUJIFILM",
+            kCGImagePropertyTIFFModel: "X-M1",
+        ] as [CFString: Any],
+        kCGImagePropertyExifDictionary: [
+            kCGImagePropertyExifFNumber: 4.0,
+            kCGImagePropertyExifDateTimeOriginal: "2026:09:01 11:44:54",
+            kCGImagePropertyExifOffsetTime: "+02:00",
+            kCGImagePropertyExifOffsetTimeOriginal: "+02:00",
+            kCGImagePropertyExifOffsetTimeDigitized: "+02:00",
+        ] as [CFString: Any],
+    ]
+
+    let sidecar = dir.appendingPathComponent("A.xmp")
+    try Data("""
+    <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+    <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="3"/>\
+    </rdf:RDF></x:xmpmeta>
+    """.utf8).write(to: sidecar)
+
+    let metadata = DevelopedExporter.prepareMetadata(
+        sourceData: Data("FUJIFILMCCD-RAW ".utf8),
+        sourceProperties: sourceProperties,
+        width: pixels.width,
+        height: pixels.height,
+        sidecar: sidecar,
+        removePrivate: false
+    )
+    #expect(metadata.transplant == nil)
+
+    let encoded = try DevelopedExporter.encodePrepared(pixels: pixels, as: .jpeg, quality: 0.9, metadata: metadata)
+    let src = try #require(CGImageSourceCreateWithData(encoded as CFData, nil))
+    let props = try #require(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
+    let tiff = try #require(props[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
+    let exif = try #require(props[kCGImagePropertyExifDictionary] as? [CFString: Any])
+
+    #expect(props[kCGImagePropertyOrientation] as? Int == 1)
+    #expect(tiff[kCGImagePropertyTIFFMake] as? String == "FUJIFILM")
+    #expect(tiff[kCGImagePropertyTIFFModel] as? String == "X-M1")
+    #expect(exif[kCGImagePropertyExifFNumber] as? Double == 4.0)
+    #expect(exif[kCGImagePropertyExifDateTimeOriginal] as? String == "2026:09:01 11:44:54")
+    #expect(exif[kCGImagePropertyExifOffsetTime] as? String == "+02:00")
+    #expect(exif[kCGImagePropertyExifOffsetTimeOriginal] as? String == "+02:00")
+    #expect(exif[kCGImagePropertyExifOffsetTimeDigitized] as? String == "+02:00")
 }

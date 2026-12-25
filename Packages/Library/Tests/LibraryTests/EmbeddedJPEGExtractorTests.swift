@@ -302,3 +302,41 @@ private func scratch() throws -> URL {
     #expect(!text.contains("xmp:Rating=\"0\""))
 }
 
+private func fakeRAF(preview: Data) -> Data {
+    var raf = Data("FUJIFILMCCD-RAW ".utf8) + Data(repeating: 0, count: 0x54 - 16)
+    let offset = 0x100
+    for v in [offset, preview.count] {
+        raf += Data([UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+    }
+    raf += Data(repeating: 0, count: offset - raf.count) + preview
+    return raf
+}
+
+@Test func rafExtractWithSidecarKeepsPreviewsOwnExifAndRemovePrivateStillStripsUnparseableExif() throws {
+    let dir = try scratch(); defer { try? FileManager.default.removeItem(at: dir) }
+    let out = try scratch(); defer { try? FileManager.default.removeItem(at: out) }
+
+    let preview = jpeg(width: 160, height: 120, exifOrientation: 6)
+    let raf = dir.appendingPathComponent("A.RAF")
+    let sidecar = dir.appendingPathComponent("A.xmp")
+    try fakeRAF(preview: preview).write(to: raf)
+    let packet = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmp:Rating=\"4\"/></rdf:RDF></x:xmpmeta>"
+    try Data(packet.utf8).write(to: sidecar)
+
+    let extracted = try EmbeddedJPEGExtractor.extract(raf, into: out, sidecar: sidecar)
+    let extractedData = try Data(contentsOf: extracted.output)
+    let extractedHeader = try #require(JPEGHeader.parse(ByteReader(data: extractedData), at: 0))
+    #expect(extractedHeader.hasExif)
+    #expect(extractedHeader.exifOrientation == .right)
+    #expect(try #require(JPEGSegments.list(extractedData)).filter(\.isXMP).count == 1)
+
+    let badExif = Data([0xFF, 0xE1, 0x00, 0x0C]) + Data("Exif\0\0BAD!".utf8)
+    let badPreview = Data(jpeg(width: 160, height: 120).prefix(2) + badExif + jpeg(width: 160, height: 120).dropFirst(2))
+    let badRAF = dir.appendingPathComponent("B.RAF")
+    try fakeRAF(preview: badPreview).write(to: badRAF)
+
+    let cleaned = try EmbeddedJPEGExtractor.extract(badRAF, into: out, exactBytes: true, removePrivate: true)
+    let cleanedData = try Data(contentsOf: cleaned.output)
+    #expect(try #require(JPEGSegments.list(cleanedData)).allSatisfy { !$0.isExif })
+}
+

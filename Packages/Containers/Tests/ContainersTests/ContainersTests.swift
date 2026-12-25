@@ -417,3 +417,25 @@ private func onSmallStack(_ work: @escaping @Sendable () -> Void) {
     #expect(keptWhenNil.range(of: Data("old".utf8)) != nil)
 }
 
+@Test func rewritingKeepsExifWhenNilUnlessDroppingExifIsTrue() throws {
+    let jpeg = makeJPEG(width: 160, height: 120, orientation: 6, icc: false)
+    let xmp = try #require(JPEGSegments.xmpSegment(Data("<x:xmpmeta/>".utf8)))
+    let icc = try #require(JPEGSegments.iccSegment(Data(repeating: 3, count: 64)))
+
+    let kept = try #require(JPEGSegments.rewriting(jpeg, exif: nil, xmp: xmp, icc: icc, replacingXMP: true))
+    let keptHeader = try #require(JPEGHeader.parse(ByteReader(data: kept), at: 0))
+    #expect(keptHeader.hasExif)
+    #expect(keptHeader.exifOrientation == .right)
+    #expect(keptHeader.hasICCProfile)
+    #expect(try #require(JPEGSegments.list(kept)).filter(\.isExif).count == 1)
+    #expect(try #require(JPEGSegments.list(kept)).filter(\.isXMP).count == 1)
+    #expect(kept.suffix(14) == jpeg.suffix(14))
+
+    let dropped = try #require(JPEGSegments.rewriting(jpeg, exif: nil, xmp: xmp, icc: icc, droppingExif: true, replacingXMP: true))
+    let droppedHeader = try #require(JPEGHeader.parse(ByteReader(data: dropped), at: 0))
+    #expect(!droppedHeader.hasExif)
+    #expect(try #require(JPEGSegments.list(dropped)).allSatisfy { !$0.isExif })
+    #expect(try #require(JPEGSegments.list(dropped)).filter(\.isXMP).count == 1)
+    #expect(dropped.suffix(14) == jpeg.suffix(14))
+}
+

@@ -66,7 +66,14 @@ public enum EmbeddedJPEGExtractor {
                 }
             }
             if exif != nil || xmp != nil || removePrivate,
-               let rewritten = JPEGSegments.rewriting(bytes, exif: exif, xmp: xmp, droppingXMPAndIPTC: removePrivate, replacingXMP: sidecar != nil) {
+               let rewritten = JPEGSegments.rewriting(
+                   bytes,
+                   exif: exif,
+                   xmp: xmp,
+                   droppingExif: removePrivate,
+                   droppingXMPAndIPTC: removePrivate,
+                   replacingXMP: sidecar != nil
+               ) {
                 bytes = rewritten
                 exifAdded = exif != nil
                 xmpAdded = xmp != nil && (removePrivate || sidecar != nil || !(JPEGSegments.list(PreviewLocator.bytes(of: best, in: data))?.contains { $0.isXMP } ?? false))

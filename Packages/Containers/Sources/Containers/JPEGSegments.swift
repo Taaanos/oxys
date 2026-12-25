@@ -71,23 +71,27 @@ public enum JPEGSegments {
         return out
     }
 
-    /// `jpeg` without its Exif segments and with `exif`, `xmp` and `icc` (whole segments, marker included) after the
-    /// JFIF APP0, if there is one. By default, an `xmp` or `icc` is added only when the JPEG has none of its own. Nil
-    /// if `jpeg` is not a JPEG.
+    /// Returns `jpeg` with `exif`, `xmp`, and `icc` (whole segments, marker included) placed after the JFIF APP0 if present.
+    /// Existing Exif segments stay when `exif` is `nil` and `droppingExif` is `false`.
+    /// Set `exif` or `droppingExif: true` to drop existing Exif segments.
+    /// By default, an `xmp` or `icc` segment is added only when the JPEG has none of its own.
+    /// Returns `nil` if `jpeg` is not a JPEG.
     ///
-    /// `droppingXMPAndIPTC` (V-22) also takes out the JPEG's own XMP and its Photoshop/IPTC segment (APP13), which can
-    /// hold a place name or contact details; `xmp`, if given, is then added. `replacingXMP` drops the JPEG's own XMP
-    /// when `xmp` is non-nil, while keeping IPTC and other segments intact.
+    /// `droppingXMPAndIPTC` (V-22) removes the JPEG's own XMP and Photoshop/IPTC segment (APP13), which can hold a place
+    /// name or contact details; `xmp`, if given, is then added.
+    /// `replacingXMP` drops the JPEG's own XMP when `xmp` is non-nil, while keeping IPTC and other segments intact.
     public static func rewriting(
         _ jpeg: Data,
         exif: Data?,
         xmp: Data?,
         icc: Data? = nil,
+        droppingExif: Bool = false,
         droppingXMPAndIPTC: Bool = false,
         replacingXMP: Bool = false
     ) -> Data? {
         guard let segments = list(jpeg) else { return nil }
         let base = jpeg.startIndex
+        let dropExistingExif = droppingExif || exif != nil
         let dropExistingXMP = droppingXMPAndIPTC || (replacingXMP && xmp != nil)
         let hasXMP = !dropExistingXMP && segments.contains { $0.kind == .xmp }
         let hasICC = segments.contains { $0.kind == .icc }
@@ -111,7 +115,7 @@ public enum JPEGSegments {
             }
             insert()
             let drop: Bool = switch s.kind {
-            case .exif: true
+            case .exif: dropExistingExif
             case .xmp: dropExistingXMP
             case .photoshopIPTC: droppingXMPAndIPTC
             case .jfif, .icc, .other: false
