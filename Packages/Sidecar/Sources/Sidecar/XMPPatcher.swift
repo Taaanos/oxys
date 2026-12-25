@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a write changes. Rating is always written; the label is written, removed or left as it is.
+/// What a write changes. Rating is always written; the label and selection sets are written, removed or left as they are.
 public struct SidecarEdit: Sendable, Hashable {
     public enum LabelChange: Sendable, Hashable {
         /// Leave `xmp:Label` exactly as it is (an unknown label such as Lightroom's "Select", M-07/Q2).
@@ -9,12 +9,22 @@ public struct SidecarEdit: Sendable, Hashable {
         case remove
     }
 
+    public enum SelectionSetsChange: Sendable, Hashable {
+        /// Leave `dc:subject`, `lr:hierarchicalSubject`, and `digiKam:TagsList` completely untouched.
+        case keep
+        /// Replace only `Selection|<name>` entries (and corresponding flat words in `dc:subject`),
+        /// preserving all non-Selection keywords.
+        case replace(Set<String>)
+    }
+
     public var rating: Int
     public var label: LabelChange
+    public var selectionSets: SelectionSetsChange
 
-    public init(rating: Int, label: LabelChange) {
+    public init(rating: Int, label: LabelChange, selectionSets: SelectionSetsChange = .keep) {
         self.rating = min(max(rating, -1), 5)
         self.label = label
+        self.selectionSets = selectionSets
     }
 }
 
@@ -23,13 +33,18 @@ public struct XMPPatchError: Error, Sendable, Hashable, CustomStringConvertible 
     public var description: String { message }
 }
 
-/// Changes `xmp:Rating`, `xmp:Label` and `xmp:MetadataDate` inside an XMP packet and keeps every other byte.
+/// Changes `xmp:Rating`, `xmp:Label`, `xmp:MetadataDate`, and (when requested) `Selection|*` entries in
+/// `dc:subject`, `lr:hierarchicalSubject`, and existing `digiKam:TagsList` inside an XMP packet and keeps every other byte.
 ///
 /// A toolkit would re-serialize the whole packet. This scans the bytes once, records where each start tag,
 /// attribute value and element body sits, and then replaces, removes or inserts only those spans.
 public enum XMPPatcher {
     static let xmpNamespace = "http://ns.adobe.com/xap/1.0/"
+    static let dcNamespace = "http://purl.org/dc/elements/1.1/"
+    static let lrNamespace = "http://ns.adobe.com/lightroom/1.0/"
+    static let digikamNamespace = "http://www.digikam.org/ns/1.0/"
     static let rdfNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    static let selectionRoot = "Selection"
 
     /// A minimal packet for a photo's first decision: one `rdf:Description` declaring the XMP namespace.
     public static let template = Data("""
@@ -46,7 +61,8 @@ public enum XMPPatcher {
     /// `existing` is the file's current bytes, or nil to start from the template. Throws when the bytes are not
     /// an XMP packet this can patch safely; the caller then leaves the file alone.
     public static func patch(_ existing: Data?, edit: SidecarEdit, date: Date) throws -> Data {
-        let bytes = [UInt8](existing ?? template)
+        let sourceData = existing ?? template
+        let bytes = [UInt8](sourceData)
         let doc = try Scanner(bytes).scan()
         var wanted: [(name: String, value: String?)] = [("Rating", String(edit.rating))]
         switch edit.label {
@@ -57,7 +73,7 @@ public enum XMPPatcher {
         wanted.append(("MetadataDate", metadataDate(date)))
 
         var edits: [Edit] = []
-        var missing: [(name: String, value: String)] = []
+        var missingAttributes: [(name: String, value: String)] = []
         for (name, value) in wanted {
             var found = false
             for element in doc.elements where element.isRDFDescription {
@@ -72,15 +88,131 @@ public enum XMPPatcher {
                 if let value { edits.append(element.setText(escape(value))) }
                 else { edits.append(Edit(range: element.removalSpan(in: bytes), text: "")) }
             }
-            if !found, let value { missing.append((name, value)) }
+            if !found, let value { missingAttributes.append((name, value)) }
         }
-        if !missing.isEmpty { edits.append(try doc.insertion(for: missing, bytes: bytes)) }
+
+        var missingChildren: [MissingBag] = []
+        if case .replace(let targetNames) = edit.selectionSets {
+            let existingBags = BagReader.read(sourceData)
+            let (newSubjects, newHierarchical, newTagsList) = mergeSelectionSets(
+                existingSubjects: existingBags.subjects,
+                existingHierarchical: existingBags.hierarchical,
+                existingTagsList: existingBags.tagsList,
+                targetNames: targetNames
+            )
+            let rdfPrefix = doc.rdfPrefix()
+
+            let bagSpecs: [(namespace: String, defaultPrefix: String, localName: String, items: [String], addIfMissing: Bool)] = [
+                (dcNamespace, "dc", "subject", newSubjects, true),
+                (lrNamespace, "lr", "hierarchicalSubject", newHierarchical, true),
+                (digikamNamespace, "digiKam", "TagsList", newTagsList, false),
+            ]
+            for spec in bagSpecs {
+                let matches = doc.elements.filter { doc.isChild($0, namespace: spec.namespace, localName: spec.localName) }
+                if !matches.isEmpty {
+                    for (index, element) in matches.enumerated() {
+                        if index == 0, !spec.items.isEmpty {
+                            edits.append(element.setText(formatBag(spec.items, rdfPrefix: rdfPrefix)))
+                        } else {
+                            edits.append(Edit(range: element.removalSpan(in: bytes), text: ""))
+                        }
+                    }
+                } else if spec.addIfMissing, !spec.items.isEmpty {
+                    missingChildren.append(MissingBag(
+                        namespace: spec.namespace,
+                        defaultPrefix: spec.defaultPrefix,
+                        localName: spec.localName,
+                        body: formatBag(spec.items, rdfPrefix: rdfPrefix)
+                    ))
+                }
+            }
+        }
+
+        if !missingAttributes.isEmpty || !missingChildren.isEmpty {
+            edits.append(contentsOf: try doc.insertions(attributes: missingAttributes, children: missingChildren))
+        }
 
         var out = bytes
         for edit in edits.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
             out.replaceSubrange(edit.range, with: Array(edit.text.utf8))
         }
         return Data(out)
+    }
+
+    struct MissingBag {
+        var namespace: String
+        var defaultPrefix: String
+        var localName: String
+        var body: String
+    }
+
+    private static func formatBag(_ items: [String], rdfPrefix: String) -> String {
+        let lines = items.map { "     <\(rdfPrefix)li>\(escape($0))</\(rdfPrefix)li>" }.joined(separator: "\n")
+        return "\n    <\(rdfPrefix)Bag>\n\(lines)\n    </\(rdfPrefix)Bag>\n   "
+    }
+
+    private static func mergeSelectionSets(
+        existingSubjects: [String],
+        existingHierarchical: [String],
+        existingTagsList: [String],
+        targetNames: Set<String>
+    ) -> (subjects: [String], hierarchical: [String], tagsList: [String]) {
+        let prefixPipe = "\(selectionRoot)|"
+        let prefixSlash = "\(selectionRoot)/"
+
+        var oldSelectionNames = Set<String>()
+        var foreignHierarchical: [String] = []
+        for entry in existingHierarchical {
+            if entry.hasPrefix(prefixPipe) {
+                let name = String(entry.dropFirst(prefixPipe.count))
+                if !name.isEmpty { oldSelectionNames.insert(name) }
+            } else {
+                foreignHierarchical.append(entry)
+            }
+        }
+
+        var foreignComponents = Set<String>()
+        for entry in foreignHierarchical {
+            for part in entry.split(separator: "|") {
+                foreignComponents.insert(String(part))
+            }
+        }
+
+        let sortedTargets = targetNames.sorted()
+        let newHierarchical = foreignHierarchical + sortedTargets.map { "\(prefixPipe)\($0)" }
+
+        let removedNames = oldSelectionNames.subtracting(targetNames)
+        var removableWords = removedNames
+        if sortedTargets.isEmpty {
+            removableWords.insert(selectionRoot)
+        }
+        removableWords.subtract(foreignComponents)
+
+        var newSubjects: [String] = []
+        for word in existingSubjects {
+            if removableWords.contains(word) { continue }
+            if word.hasPrefix(prefixSlash) {
+                let legacyName = String(word.dropFirst(prefixSlash.count))
+                if !targetNames.contains(legacyName) && (removedNames.contains(legacyName) || existingHierarchical.isEmpty) {
+                    continue
+                }
+            }
+            if !newSubjects.contains(word) { newSubjects.append(word) }
+        }
+        if !sortedTargets.isEmpty {
+            if !newSubjects.contains(selectionRoot) { newSubjects.append(selectionRoot) }
+            for name in sortedTargets where !newSubjects.contains(name) {
+                newSubjects.append(name)
+            }
+        }
+
+        var newTagsList: [String] = existingTagsList.filter { !$0.hasPrefix(prefixSlash) }
+        for name in sortedTargets {
+            let entry = "\(prefixSlash)\(name)"
+            if !newTagsList.contains(entry) { newTagsList.append(entry) }
+        }
+
+        return (newSubjects, newHierarchical, newTagsList)
     }
 
     /// `2026-10-01T20:30:00+02:00`, the form Lightroom writes.
@@ -92,8 +224,11 @@ public enum XMPPatcher {
     }
 
     private static func escape(_ value: String) -> String {
-        value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&apos;")
+        value.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
     }
 
     struct Edit {
@@ -172,28 +307,177 @@ public enum XMPPatcher {
             return uri == xmpNamespace ? local : nil
         }
 
-        /// Adds the missing properties as attributes of the first `rdf:Description` that has the XMP namespace
-        /// in scope, declaring it when none has, or as a new `rdf:Description` when the packet has none.
-        func insertion(for missing: [(name: String, value: String)], bytes: [UInt8]) throws -> Edit {
-            func attributes(_ prefix: String) -> String {
-                missing.map { " \(prefix):\($0.name)=\"\(escape($0.value))\"" }.joined()
+        func isChild(_ element: Element, namespace: String, localName: String) -> Bool {
+            guard let parent = element.parent, elements[parent].isRDFDescription else { return false }
+            let (uri, local) = resolve(element.name, in: element, isAttribute: false)
+            return uri == namespace && local == localName
+        }
+
+        func rdfPrefix() -> String {
+            guard let rdf = elements.first(where: { resolve($0.name, in: $0, isAttribute: false) == (rdfNamespace, "RDF") }) else {
+                return "rdf:"
             }
-            for element in elements where element.isRDFDescription {
-                if let prefix = element.scope.filter({ !$0.key.isEmpty && $0.value == xmpNamespace }).keys.min() {
-                    return Edit(range: element.insertAt..<element.insertAt, text: attributes(prefix))
+            return rdf.name.split(separator: ":").dropLast().first.map { $0 + ":" } ?? ""
+        }
+
+        private func uniquePrefix(default preferred: String, for uri: String, in scope: [String: String]) -> (prefix: String, needsDeclaration: Bool) {
+            if let existing = scope.filter({ !$0.key.isEmpty && $0.value == uri }).keys.min() {
+                return (existing, false)
+            }
+            var prefix = preferred
+            var n = 1
+            while let bound = scope[prefix], bound != uri {
+                n += 1
+                prefix = "\(preferred)\(n)"
+            }
+            return (prefix, true)
+        }
+
+        /// Adds missing XMP attributes and bag child elements to the first `rdf:Description` that has the XMP
+        /// namespace in scope (or the first `rdf:Description`, or a new one). Combines attribute and child edits
+        /// into a single `Edit` when expanding a self-closing `rdf:Description` so ranges never overlap.
+        func insertions(attributes missingAttributes: [(name: String, value: String)], children missingChildren: [MissingBag]) throws -> [Edit] {
+            let target = elements.first(where: { $0.isRDFDescription && $0.scope.contains(where: { !$0.key.isEmpty && $0.value == xmpNamespace }) })
+                ?? elements.first(where: { $0.isRDFDescription })
+
+            guard let target else {
+                guard let rdf = elements.first(where: { resolve($0.name, in: $0, isAttribute: false) == (rdfNamespace, "RDF") }),
+                      case .paired(let close) = rdf.closing else {
+                    throw XMPPatchError(message: "no rdf:RDF element to add a description to")
                 }
+                let prefix = rdfPrefix()
+                var declarations = ""
+                var attrText = ""
+                if !missingAttributes.isEmpty {
+                    declarations += " xmlns:xmp=\"\(xmpNamespace)\""
+                    attrText = missingAttributes.map { " xmp:\($0.name)=\"\(escape($0.value))\"" }.joined()
+                }
+                var declared = Set<String>()
+                var childText = ""
+                for child in missingChildren {
+                    if declared.insert(child.namespace).inserted {
+                        declarations += " xmlns:\(child.defaultPrefix)=\"\(child.namespace)\""
+                    }
+                    childText += "\n   <\(child.defaultPrefix):\(child.localName)>\(child.body)</\(child.defaultPrefix):\(child.localName)>"
+                }
+                let text: String
+                if childText.isEmpty {
+                    text = "<\(prefix)Description \(prefix)about=\"\"\(declarations)\(attrText)/>\n"
+                } else {
+                    text = "<\(prefix)Description \(prefix)about=\"\"\(declarations)\(attrText)>\(childText)\n  </\(prefix)Description>\n"
+                }
+                return [Edit(range: close.lowerBound..<close.lowerBound, text: text)]
             }
-            if let element = elements.first(where: { $0.isRDFDescription }) {
-                var prefix = "xmp", n = 1
-                while let bound = element.scope[prefix], bound != xmpNamespace { n += 1; prefix = "xmp\(n)" }
-                let declare = " xmlns:\(prefix)=\"\(xmpNamespace)\""
-                return Edit(range: element.insertAt..<element.insertAt, text: declare + attributes(prefix))
+
+            var scope = target.scope
+            var attrText = ""
+            if !missingAttributes.isEmpty {
+                let (xmpPrefix, needsDecl) = uniquePrefix(default: "xmp", for: xmpNamespace, in: scope)
+                if needsDecl {
+                    attrText += " xmlns:\(xmpPrefix)=\"\(xmpNamespace)\""
+                    scope[xmpPrefix] = xmpNamespace
+                }
+                attrText += missingAttributes.map { " \(xmpPrefix):\($0.name)=\"\(escape($0.value))\"" }.joined()
             }
-            guard let rdf = elements.first(where: { resolve($0.name, in: $0, isAttribute: false) == (rdfNamespace, "RDF") }),
-                  case .paired(let close) = rdf.closing else { throw XMPPatchError(message: "no rdf:RDF element to add a description to") }
-            let rdfPrefix = rdf.name.split(separator: ":").dropLast().first.map { $0 + ":" } ?? ""
-            let text = "<\(rdfPrefix)Description \(rdfPrefix)about=\"\" xmlns:xmp=\"\(xmpNamespace)\"\(attributes("xmp"))/>\n"
-            return Edit(range: close.lowerBound..<close.lowerBound, text: text)
+
+            var childText = ""
+            for child in missingChildren {
+                let (prefix, needsDecl) = uniquePrefix(default: child.defaultPrefix, for: child.namespace, in: scope)
+                if needsDecl {
+                    attrText += " xmlns:\(prefix)=\"\(child.namespace)\""
+                    scope[prefix] = child.namespace
+                }
+                childText += "\n   <\(prefix):\(child.localName)>\(child.body)</\(prefix):\(child.localName)>"
+            }
+
+            if childText.isEmpty {
+                return attrText.isEmpty ? [] : [Edit(range: target.insertAt..<target.insertAt, text: attrText)]
+            }
+
+            switch target.closing {
+            case .selfClosing:
+                return [Edit(range: target.insertAt..<target.open.upperBound, text: "\(attrText)>\(childText)\n  </\(target.name)>")]
+            case .paired(let close):
+                var result: [Edit] = []
+                if !attrText.isEmpty {
+                    result.append(Edit(range: target.insertAt..<target.insertAt, text: attrText))
+                }
+                result.append(Edit(range: close.lowerBound..<close.lowerBound, text: "\(childText)\n  "))
+                return result
+            }
+        }
+    }
+
+    private final class BagReader: NSObject, XMLParserDelegate {
+        private enum BagField { case subject, hierarchical, tagsList }
+
+        var subjects: [String] = []
+        var hierarchical: [String] = []
+        var tagsList: [String] = []
+
+        private var scopes: [[String: String]] = []
+        private var activeBag: (depth: Int, field: BagField)?
+        private var capturingItem: (depth: Int, field: BagField, text: String)?
+
+        static func read(_ data: Data) -> (subjects: [String], hierarchical: [String], tagsList: [String]) {
+            let reader = BagReader()
+            let parser = XMLParser(data: data)
+            parser.shouldProcessNamespaces = false
+            parser.shouldResolveExternalEntities = false
+            parser.delegate = reader
+            _ = parser.parse()
+            return (reader.subjects, reader.hierarchical, reader.tagsList)
+        }
+
+        private func resolve(_ qualified: String) -> (uri: String?, local: String) {
+            let parts = qualified.split(separator: ":", maxSplits: 1).map(String.init)
+            let (prefix, local) = parts.count == 2 ? (parts[0], parts[1]) : ("", qualified)
+            for scope in scopes.reversed() {
+                if let uri = scope[prefix] { return (uri, local) }
+            }
+            return (nil, local)
+        }
+
+        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                    qualifiedName: String?, attributes: [String: String]) {
+            var scope: [String: String] = [:]
+            for (key, value) in attributes {
+                if key == "xmlns" { scope[""] = value }
+                else if key.hasPrefix("xmlns:") { scope[String(key.dropFirst(6))] = value }
+            }
+            scopes.append(scope)
+            let (uri, local) = resolve(elementName)
+            if uri == XMPPatcher.rdfNamespace, local == "li", let bag = activeBag {
+                capturingItem = (scopes.count, bag.field, "")
+            } else if uri == XMPPatcher.dcNamespace, local == "subject" {
+                activeBag = (scopes.count, .subject)
+            } else if uri == XMPPatcher.lrNamespace, local == "hierarchicalSubject" {
+                activeBag = (scopes.count, .hierarchical)
+            } else if uri == XMPPatcher.digikamNamespace, local == "TagsList" {
+                activeBag = (scopes.count, .tagsList)
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            capturingItem?.text += string
+        }
+
+        func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?) {
+            if let item = capturingItem, item.depth == scopes.count {
+                let value = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    switch item.field {
+                    case .subject: if !subjects.contains(value) { subjects.append(value) }
+                    case .hierarchical: if !hierarchical.contains(value) { hierarchical.append(value) }
+                    case .tagsList: if !tagsList.contains(value) { tagsList.append(value) }
+                    }
+                }
+                capturingItem = nil
+            }
+            if let bag = activeBag, bag.depth == scopes.count {
+                activeBag = nil
+            }
+            scopes.removeLast()
         }
     }
 

@@ -79,6 +79,8 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
     public var labels: Set<ColorLabel> = []
     /// Also pass photos without a label. Alone it shows only the unlabeled photos.
     public var noLabel = false
+    /// Any photo belonging to at least one of these sets passes; empty means any photo.
+    public var sets: Set<SelectionSet> = []
     public var rejects: RejectFilter = .showAll
     /// Filename search (⌘F); a case- and diacritic-insensitive substring. ⌘L turns it off with the rest.
     public var search = ""
@@ -91,10 +93,10 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case isOn, stars, starAnchor, labels, noLabel, rejects, search, folders, mediaType, sortKey, ascending
+        case isOn, stars, starAnchor, labels, noLabel, sets, rejects, search, folders, mediaType, sortKey, ascending
     }
 
-    /// Sessions saved before `noLabel`, `folders`, or `mediaType` existed have no key for them.
+    /// Sessions saved before `noLabel`, `sets`, `folders`, or `mediaType` existed have no key for them.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         isOn = try c.decode(Bool.self, forKey: .isOn)
@@ -102,6 +104,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         starAnchor = try c.decodeIfPresent(Int.self, forKey: .starAnchor)
         labels = try c.decode(Set<ColorLabel>.self, forKey: .labels)
         noLabel = try c.decodeIfPresent(Bool.self, forKey: .noLabel) ?? false
+        sets = try c.decodeIfPresent(Set<SelectionSet>.self, forKey: .sets) ?? []
         rejects = try c.decode(RejectFilter.self, forKey: .rejects)
         search = try c.decode(String.self, forKey: .search)
         folders = try c.decodeIfPresent(Set<URL>.self, forKey: .folders) ?? []
@@ -115,6 +118,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         public let stars: Set<Int>
         public let labels: Set<ColorLabel>
         public let noLabel: Bool
+        public let sets: Set<SelectionSet>
         public let rejects: RejectFilter
         public let trimmedSearch: String
         public let folders: Set<URL>
@@ -124,6 +128,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
             stars: Set<Int> = [],
             labels: Set<ColorLabel> = [],
             noLabel: Bool = false,
+            sets: Set<SelectionSet> = [],
             rejects: RejectFilter = .showAll,
             trimmedSearch: String = "",
             folders: Set<URL> = [],
@@ -132,6 +137,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
             self.stars = stars
             self.labels = labels
             self.noLabel = noLabel
+            self.sets = sets
             self.rejects = rejects
             self.trimmedSearch = trimmedSearch
             self.folders = folders
@@ -141,7 +147,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
 
     /// True when some filter setting would hide photos.
     public var hasCriteria: Bool {
-        !stars.isEmpty || !labels.isEmpty || noLabel || rejects != .showAll || !trimmedSearch.isEmpty || !folders.isEmpty || mediaType != .all
+        !stars.isEmpty || !labels.isEmpty || noLabel || !sets.isEmpty || rejects != .showAll || !trimmedSearch.isEmpty || !folders.isEmpty || mediaType != .all
     }
 
     /// True when the list is being narrowed right now.
@@ -154,6 +160,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
             stars: stars,
             labels: labels,
             noLabel: noLabel,
+            sets: sets,
             rejects: rejects,
             trimmedSearch: trimmedSearch,
             folders: folders,
@@ -197,6 +204,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         setMinimumStars(0)
         labels = []
         noLabel = false
+        sets = []
         rejects = .showAll
         search = ""
         folders = []
@@ -229,6 +237,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
             let passes = d.label.map(labels.contains) ?? noLabel
             if !passes { return false }
         }
+        if !sets.isEmpty, d.sets.isDisjoint(with: sets) { return false }
         switch rejects {
         case .showAll: break
         case .hideRejected: if d.isReject { return false }
@@ -327,6 +336,10 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
         if !labels.isEmpty || noLabel {
             let names = ColorLabel.allCases.filter(labels.contains).map { $0.name.lowercased() } + (noLabel ? ["no label"] : [])
             parts.append(names.joined(separator: " or "))
+        }
+        if !sets.isEmpty {
+            let names = sets.sorted().map(\.name)
+            parts.append("in " + names.joined(separator: " or "))
         }
         switch rejects {
         case .showAll: break

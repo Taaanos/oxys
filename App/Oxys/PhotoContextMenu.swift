@@ -66,6 +66,31 @@ final class PhotoContextMenu: NSObject {
         labelRoot.submenu = labelMenu
         menu.addItem(labelRoot)
 
+        let setsMenu = NSMenu()
+        setsMenu.autoenablesItems = false
+        setsMenu.addItem(commandItem("cull.toggleSet"))
+        let availableSets = model.folder.availableSelectionSets(
+            activeTarget: model.activeSelectionSet,
+            knownSets: model.recentSelectionSets
+        )
+        if !availableSets.isEmpty {
+            setsMenu.addItem(.separator())
+            for set in availableSets {
+                let action = model.folder.selectionSetAction(for: targets, target: set)
+                let item = NSMenuItem(title: set.name, action: #selector(toggleNamedSet(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = set.name
+                if case .removeFromSet = action { item.state = .on }
+                setsMenu.addItem(item)
+            }
+        }
+        setsMenu.addItem(.separator())
+        setsMenu.addItem(commandItem("cull.chooseSet"))
+        let setsRoot = NSMenuItem(title: "Sets", action: nil, keyEquivalent: "")
+        setsRoot.image = NSImage(systemSymbolName: "bookmark", accessibilityDescription: nil)
+        setsRoot.submenu = setsMenu
+        menu.addItem(setsRoot)
+
         menu.addItem(.separator())
         menu.addItem(commandItem("file.reveal"))
         menu.addItem(commandItem("file.copyOriginals"))
@@ -158,5 +183,11 @@ final class PhotoContextMenu: NSObject {
         guard let editorID = sender.representedObject as? String,
               let editor = model.store.editors.editors.first(where: { $0.id == editorID }) else { return }
         model.edit(in: editor)
+    }
+
+    @objc private func toggleNamedSet(_ sender: NSMenuItem) {
+        guard let rawName = sender.representedObject as? String,
+              let set = SelectionSet(rawName) else { return }
+        model.toggleSelectionSet(set, targets: model.fileActionTargets)
     }
 }

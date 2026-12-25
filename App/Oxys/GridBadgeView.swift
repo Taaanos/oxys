@@ -67,12 +67,22 @@ final class GridBadgeView: NSView {
             guard let font = font(size: level.star) else { return NSAttributedString() }
             return NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: NSColor.systemYellow])
         }
+        func setCountText(_ level: Level) -> NSAttributedString? {
+            guard decision.sets.count > 1, let font = font(size: max(9, level.chip - 5), weight: .bold, monospaced: true) else { return nil }
+            return NSAttributedString(string: "\(decision.sets.count)", attributes: [.font: font, .foregroundColor: NSColor.white])
+        }
+        func setChipWidth(_ level: Level) -> CGFloat {
+            guard !decision.sets.isEmpty else { return 0 }
+            let extra = setCountText(level).map { $0.size().width + 3 } ?? 0
+            return level.chip + extra
+        }
         func width(_ level: Level, numeric: Bool) -> CGFloat {
             var items: [CGFloat] = []
             if decision.isReject { items.append(level.chip) }
             else if decision.stars > 0 { items.append(text(level, numeric: numeric).size().width) }
             if isPair { items.append(level.chip * 2) }
             if decision.label != nil { items.append(level.chip) }
+            if !decision.sets.isEmpty { items.append(setChipWidth(level)) }
             return items.reduce(0, +) + level.gap * CGFloat(max(items.count - 1, 0)) + 2 * level.padding
         }
         let fitting = levels.first { width($0, numeric: false) <= available }
@@ -120,6 +130,35 @@ final class GridBadgeView: NSView {
                 let dotRect = NSRect(x: x + (chip - dotSize) / 2, y: markY + (chip - dotSize) / 2, width: dotSize, height: dotSize)
                 label.nsColor.setFill()
                 NSBezierPath(ovalIn: dotRect).fill()
+            }
+            x += chip + level.gap
+        }
+        if !decision.sets.isEmpty {
+            let chipW = setChipWidth(level)
+            let rect = NSRect(x: x, y: markY, width: chipW, height: chip)
+            NSColor(srgbRed: 0.08, green: 0.48, blue: 0.56, alpha: 1).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+            let countText = setCountText(level)
+            let iconCenterX = countText == nil ? rect.midX : rect.minX + chip / 2
+            let iconW = chip * 0.46
+            let iconH = chip * 0.62
+            let left = iconCenterX - iconW / 2
+            let right = iconCenterX + iconW / 2
+            let top = rect.midY - iconH / 2
+            let bottom = rect.midY + iconH / 2
+            let notch = bottom - iconH * 0.28
+            let ribbon = NSBezierPath()
+            ribbon.move(to: NSPoint(x: left, y: top))
+            ribbon.line(to: NSPoint(x: right, y: top))
+            ribbon.line(to: NSPoint(x: right, y: bottom))
+            ribbon.line(to: NSPoint(x: iconCenterX, y: notch))
+            ribbon.line(to: NSPoint(x: left, y: bottom))
+            ribbon.close()
+            NSColor.white.setFill()
+            ribbon.fill()
+            if let countText {
+                let size = countText.size()
+                countText.draw(at: NSPoint(x: rect.maxX - size.width - 3, y: rect.midY - size.height / 2))
             }
         }
     }

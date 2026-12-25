@@ -131,6 +131,7 @@ struct InspectorView: View {
         rows.append(Row(id: "sidecar.rating", label: "Rating",
                         value: d.isReject ? "Rejected" : d.stars == 0 ? "None" : String(repeating: "★", count: d.stars) + String(repeating: "☆", count: 5 - d.stars) + " (\(d.stars))"))
         rows.append(Row(id: "sidecar.label", label: "Label", value: d.label.map { $0.name } ?? side.unknownLabel.map { "\($0) (Custom)" } ?? "None"))
+        rows.append(Row(id: "sidecar.sets", label: "Sets", value: d.sets.isEmpty ? "None" : d.sets.sorted().map(\.name).joined(separator: ", ")))
         rows.append(Row(id: "sidecar.saved", label: "Saved", value: side.unsaved ? "No, kept in memory" : "Yes", warning: side.unsaved))
         rows.append(Row(id: "sidecar.lastWrite", label: "Last write", value: lastWrite.map { $0.formatted(date: .abbreviated, time: .standard) } ?? "—"))
         if let problem = side.problem { rows.append(Row(id: "sidecar.problem", label: "Problem", value: "\(problem). The file won’t be overwritten.", warning: true)) }

@@ -54,6 +54,7 @@ struct FilterBar: View {
             if folderDisplayMode != .hidden {
                 foldersRow(filter, mode: folderDisplayMode)
             }
+            setsRow(filter)
         }
         .controlSize(.small)
         .padding(.horizontal, 12)
@@ -248,6 +249,40 @@ struct FilterBar: View {
                     .truncationMode(.middle)
 
                 Spacer(minLength: 0)
+            }
+        }
+    }
+
+    @ViewBuilder private func setsRow(_ filter: PhotoFilter) -> some View {
+        let counts = model.folder.selectionSetCounts()
+        let sets = Set(counts.keys).union(filter.sets).sorted()
+        if !sets.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    Text("Sets")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    folderPill(title: "All", isSelected: filter.sets.isEmpty, help: "Show photos in any set") {
+                        model.setFilter { $0.sets = [] }
+                    }
+                    .accessibilityLabel("All sets")
+                    ForEach(sets, id: \.self) { set in
+                        let count = counts[set] ?? 0
+                        let isSelected = filter.sets.contains(set)
+                        folderPill(
+                            title: "\(set.name) (\(count))",
+                            isSelected: isSelected,
+                            help: isSelected ? "Stop filtering by “\(set.name)”" : "Show photos in “\(set.name)”"
+                        ) {
+                            model.setFilter { next in
+                                if !next.sets.insert(set).inserted {
+                                    next.sets.remove(set)
+                                }
+                            }
+                        }
+                        .accessibilityLabel("\(set.name), \(count) photos")
+                    }
+                }
             }
         }
     }

@@ -42,6 +42,8 @@ public struct SidecarInfo: Sendable, Hashable {
     /// Set when another program changed the sidecar while a decision of ours was still waiting to be written,
     /// and ours replaced it (M-10/Q2). The inspector shows it; cleared by the next outside change.
     public var overwrittenOutsideChange: String?
+    /// True when the sidecar (or a write during this session) carried `Selection|*` keywords.
+    public var hasSelectionSets = false
     /// True while this photo's decision exists only in memory because its sidecar could not be written (M-11).
     public var unsaved = false
 
@@ -123,10 +125,12 @@ public struct SidecarInfo: Sendable, Hashable {
         case .malformed(let files, let reason):
             return (SidecarInfo(source: .malformed(file: files.primary, alsoPresent: files.alsoPresent, reason: reason)), nil)
         case .sidecar(let files, let props):
-            let info = SidecarInfo(source: .sidecar(file: files.primary, alsoPresent: files.alsoPresent))
+            var info = SidecarInfo(source: .sidecar(file: files.primary, alsoPresent: files.alsoPresent))
+            info.hasSelectionSets = !SelectionSet.extract(from: props).isEmpty
             return (info.withLabel(of: props), Decision(props))
         case .embedded(let props):
-            let info = SidecarInfo(source: .embedded)
+            var info = SidecarInfo(source: .embedded)
+            info.hasSelectionSets = !SelectionSet.extract(from: props).isEmpty
             return (info.withLabel(of: props), Decision(props))
         }
     }
@@ -174,6 +178,6 @@ extension Decision {
     init(_ props: XMPProperties) {
         let label = props.label.flatMap(ColorLabel.init(xmpName:))
             ?? props.colorClass.flatMap(ColorLabel.init(photoMechanicColorClass:))
-        self.init(rating: props.rating ?? 0, label: label)
+        self.init(rating: props.rating ?? 0, label: label, sets: SelectionSet.extract(from: props))
     }
 }

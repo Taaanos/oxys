@@ -593,6 +593,32 @@ extension SessionModel {
             }
         }
         commands.register(
+            "cull.toggleSet",
+            title: { [unowned self] in
+                let targets: [URL] = switch commands.mode {
+                case .grid: folder.cullTargets
+                case .loupe: folder.currentURL.map { [$0] } ?? []
+                case .compare: compare.pair.map { [$0.activeURL] } ?? []
+                }
+                let allInSet: Bool
+                if case .removeFromSet = folder.selectionSetAction(for: targets, target: activeSelectionSet) {
+                    allInSet = true
+                } else {
+                    allInSet = false
+                }
+                return SessionCommandRules.toggleTargetSetTitle(targetName: activeSelectionSet.name, allInSet: allInSet)
+            }
+        ) { [unowned self] phase in
+            let advance = SessionCommandRules.shouldAdvanceAfterCull(
+                autoAdvanceSetting: autoAdvance,
+                isShiftAdvancing: phase == .performAdvancing
+            )
+            toggleSelectionSet(activeSelectionSet, targets: nil, advance: advance)
+        }
+        commands.register("cull.chooseSet") { [unowned self] _ in
+            showSelectionSetPopover.toggle()
+        }
+        commands.register(
             "edit.undo",
             isAvailable: { [unowned self] in folder.undoName != nil },
             title: { [unowned self] in SessionCommandRules.undoTitle(actionName: folder.undoName) }
@@ -675,6 +701,20 @@ extension SessionModel {
         }
         commands.register("filter.label.none", isOn: { [unowned self] in folder.filter.noLabel }) { [unowned self] _ in
             setFilter { $0.noLabel.toggle() }
+        }
+        commands.register(
+            "filter.set.active",
+            isOn: { [unowned self] in folder.filter.sets.contains(activeSelectionSet) },
+            title: { [unowned self] in
+                SessionCommandRules.filterByTargetSetTitle(targetName: activeSelectionSet.name)
+            }
+        ) { [unowned self] _ in
+            let target = activeSelectionSet
+            setFilter { filter in
+                if !filter.sets.insert(target).inserted {
+                    filter.sets.remove(target)
+                }
+            }
         }
         for label in ColorLabel.allCases {
             commands.register(CommandID(rawValue: "filter.label.\(label.rawValue)"),

@@ -104,6 +104,16 @@ struct FolderView: View {
                 }
                 .padding(.top, 12)
             }
+            if !model.toolbarVisible && model.showSelectionSetPopover {
+                GlassEffectContainer {
+                    SelectionSetPopover(model: model) {
+                        model.showSelectionSetPopover = false
+                        model.releaseKeyboardFromFilterBar()
+                    }
+                    .glassPlate(in: .rect(cornerRadius: 14), transition: reduceMotion ? .identity : .materialize)
+                }
+                .padding(.top, 12)
+            }
         }
         .overlay(alignment: .top) {
             if let banner = folder.banner {
@@ -225,6 +235,29 @@ private struct ToolbarItems: CustomizableToolbarContent {
                 get: { model.toolbarVisible && model.showStackingPopover },
                 set: { model.showStackingPopover = $0 }), arrowEdge: .bottom) {
                 StackingPopover { model.showStackingPopover = false }
+            }
+        }
+        ToolbarItem(id: "sets") {
+            let active = model.activeSelectionSet
+            let isFiltered = model.folder.filter.sets.contains(active)
+            Button {
+                model.commands.perform("cull.chooseSet")
+            } label: {
+                Label(active.name, systemImage: isFiltered ? "bookmark.fill" : "bookmark")
+            }
+            .help("Target set: \(active.name)\(model.commands.hint("cull.chooseSet"))")
+            .disabled(model.folder.content != .photos)
+            .popover(isPresented: Binding(
+                get: { model.toolbarVisible && model.showSelectionSetPopover },
+                set: {
+                    model.showSelectionSetPopover = $0
+                    if !$0 { model.releaseKeyboardFromFilterBar() }
+                }
+            ), arrowEdge: .bottom) {
+                SelectionSetPopover(model: model) {
+                    model.showSelectionSetPopover = false
+                    model.releaseKeyboardFromFilterBar()
+                }
             }
         }
         ToolbarItem(id: "similar") {

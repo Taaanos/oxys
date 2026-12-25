@@ -249,6 +249,14 @@ public enum SessionCommandRules: Sendable {
         count > 1 ? "Rejoin Live Photos" : "Rejoin Live Photo"
     }
 
+    public static func toggleTargetSetTitle(targetName: String, allInSet: Bool) -> String {
+        allInSet ? "Remove from “\(targetName)”" : "Add to “\(targetName)”"
+    }
+
+    public static func filterByTargetSetTitle(targetName: String) -> String {
+        "In “\(targetName)”"
+    }
+
     public static func undoTitle(actionName: String?) -> String {
         actionName.map { "Undo \($0)" } ?? "Undo"
     }

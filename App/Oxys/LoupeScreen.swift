@@ -361,6 +361,14 @@ struct DecisionGlyphs: View {
                 }
             }
             LabelSlot(label: decision.label, pulse: trigger)
+            if !decision.sets.isEmpty {
+                let sorted = decision.sets.sorted()
+                let text = sorted.count == 1 ? sorted[0].name : "\(sorted[0].name) +\(sorted.count - 1)"
+                PlateLabel(text: text, systemImage: "bookmark.fill", tint: Plate.setTint)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .padding(.leading, 8)
+            }
         }
         .font(.callout)
         .accessibilityElement(children: .ignore)

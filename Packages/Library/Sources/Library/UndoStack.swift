@@ -82,6 +82,9 @@ extension CullAction {
         case .setRating, .stepRating: "Set Rating"
         case .toggleLabel: after.label == nil ? "Clear Label" : "Set Label"
         case .toggleReject: after.isReject ? "Reject" : "Unreject"
+        case .toggleSet(let set): after.sets.contains(set) ? "Add to “\(set.name)”" : "Remove from “\(set.name)”"
+        case .addToSet(let set): "Add to “\(set.name)”"
+        case .removeFromSet(let set): "Remove from “\(set.name)”"
         }
     }
 }

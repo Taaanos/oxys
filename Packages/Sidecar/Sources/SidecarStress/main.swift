@@ -102,11 +102,21 @@ func runGate(seed: URL, count: Int) -> Int32 {
     // Every decision is flushed on its own, so each one is a real file write (the queue merges pending edits).
     let diskWrites = Mutex(0)
     let queue = SidecarWriteQueue(onOutcome: { if case .written = $0 { diskWrites.withLock { $0 += 1 } } })
+    let seedProps = (try? XMPReader.parse(seedData)) ?? XMPProperties()
+    func expectedProps(rating: Int, label: String?) -> XMPProperties {
+        XMPProperties(
+            rating: rating,
+            label: label,
+            colorClass: seedProps.colorClass,
+            subjects: seedProps.subjects,
+            hierarchicalSubjects: seedProps.hierarchicalSubjects
+        )
+    }
     var expected: [Int: XMPProperties?] = [:]          // nil value: unknown after a crash, until the next write
     var foreign: [Int: String] = [:]
     for photo in 0..<photos { foreign[photo] = foreignPart(seedData) }
     var wrong = 0, lostForeign = 0, unparsable = 0, writes = 0, outside = 0, crashes = 0
-    let valid: Set<XMPProperties> = Set((0..<5).map { XMPProperties(rating: $0 + 1, label: labels[$0]) })
+    let valid: Set<XMPProperties> = Set((0..<5).map { expectedProps(rating: $0 + 1, label: labels[$0]) })
 
     func check(_ photo: Int, _ context: String) {
         guard let data = try? Data(contentsOf: url(photo)), let props = try? XMPReader.parse(data) else {
@@ -129,9 +139,9 @@ func runGate(seed: URL, count: Int) -> Int32 {
             let edit = SidecarEdit(rating: Int.random(in: -1...5), label: Bool.random() ? .set(labels.randomElement()!) : .remove)
             queue.submit(edit, to: SidecarTarget(primary: url(photo)))
             queue.flush()
-            var want = XMPProperties(rating: edit.rating)
-            if case .set(let name) = edit.label { want.label = name }
-            expected[photo] = .some(want)
+            var label: String?
+            if case .set(let name) = edit.label { label = name }
+            expected[photo] = .some(expectedProps(rating: edit.rating, label: label))
             writes += 1
         }
         queue.flush()
@@ -146,13 +156,13 @@ func runGate(seed: URL, count: Int) -> Int32 {
             guard let data = try? outsideEdit(url(photo), exposure: exposure, rating: rating, label: label) else { continue }
             outside += 1
             foreign[photo] = foreignPart(data)
-            if let rating { var want = XMPProperties(rating: rating); want.label = label; expected[photo] = .some(want) }
+            if let rating { expected[photo] = .some(expectedProps(rating: rating, label: label)) }
         }
         // The next queue write must start from the outside program's file: write one decision to every sidecar.
         for photo in 0..<photos {
             queue.submit(SidecarEdit(rating: 2, label: .keep), to: SidecarTarget(primary: url(photo)))
             writes += 1
-            if case .some(.some(var want)) = expected[photo] { want.rating = 2; expected[photo] = .some(want) } else { expected[photo] = .some(XMPProperties(rating: 2)) }
+            if case .some(.some(var want)) = expected[photo] { want.rating = 2; expected[photo] = .some(want) } else { expected[photo] = .some(expectedProps(rating: 2, label: nil)) }
         }
         queue.flush()
         for photo in 0..<photos { check(photo, "round \(round) after outside edit") }

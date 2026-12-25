@@ -37,14 +37,28 @@ public struct UnsavedDecision: Sendable, Equatable, Codable {
     public var name: String
     public var rating: Int
     public var label: ColorLabel?
+    public var sets: [SelectionSet]
 
     public init(name: String, decision: Decision) {
         self.name = name
         rating = decision.rating
         label = decision.label
+        sets = decision.sets.sorted()
     }
 
-    public var decision: Decision { Decision(rating: rating, label: label) }
+    private enum CodingKeys: String, CodingKey {
+        case name, rating, label, sets
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        rating = try c.decode(Int.self, forKey: .rating)
+        label = try c.decodeIfPresent(ColorLabel.self, forKey: .label)
+        sets = try c.decodeIfPresent([SelectionSet].self, forKey: .sets) ?? []
+    }
+
+    public var decision: Decision { Decision(rating: rating, label: label, sets: Set(sets)) }
 }
 
 /// What reopening a folder brings back (V-15): the current photo, mode, filter, sort, selection and the decisions

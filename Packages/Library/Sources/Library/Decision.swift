@@ -50,23 +50,27 @@ public enum Rating: Sendable, Hashable {
     }
 }
 
-/// What the photographer decided about one photo: a rating (rejected, unrated, or 1–5 stars) and a label.
+/// What the photographer decided about one photo: a rating (rejected, unrated, or 1–5 stars), a label,
+/// and membership in named selection sets.
 public struct Decision: Sendable, Hashable {
     public static let none = Decision()
 
     public private(set) var ratingKind: Rating
     public var label: ColorLabel?
+    public var sets: Set<SelectionSet>
 
     public var rating: Int { ratingKind.rawValue }
 
-    public init(rating: Rating, label: ColorLabel? = nil) {
+    public init(rating: Rating, label: ColorLabel? = nil, sets: Set<SelectionSet> = []) {
         self.ratingKind = rating
         self.label = label
+        self.sets = sets
     }
 
-    public init(rating: Int = 0, label: ColorLabel? = nil) {
+    public init(rating: Int = 0, label: ColorLabel? = nil, sets: Set<SelectionSet> = []) {
         self.ratingKind = Rating(clamping: rating)
         self.label = label
+        self.sets = sets
     }
 
     public var isReject: Bool { ratingKind == .rejected }
@@ -78,16 +82,19 @@ public struct Decision: Sendable, Hashable {
     }
     public var isUndecided: Bool { self == .none }
 
-    /// The state as one phrase for VoiceOver and the badge: "3 stars, red label", "Rejected", "No rating".
+    /// The state as one phrase for VoiceOver and the badge: "3 stars, red label, in Partner", "Rejected", "No rating".
     public var summary: String {
         var parts: [String] = []
         switch ratingKind {
         case .rejected: parts.append("Rejected")
-        case .unrated: if label == nil { parts.append("No rating") }
+        case .unrated: if label == nil && sets.isEmpty { parts.append("No rating") }
         case .rated(.one): parts.append("1 star")
         case .rated(let stars): parts.append("\(stars.rawValue) stars")
         }
         if let label { parts.append("\(label.name.lowercased()) label") }
+        if !sets.isEmpty {
+            parts.append("in " + sets.sorted().map(\.name).joined(separator: ", "))
+        }
         return parts.joined(separator: ", ")
     }
 }
@@ -102,23 +109,35 @@ public enum CullAction: Sendable, Hashable {
     case toggleLabel(ColorLabel)
     /// `X` rejects; on a reject it goes back to 0, not to the old stars (Q1).
     case toggleReject
+    /// Toggles membership in a named selection set without touching rating or label.
+    case toggleSet(SelectionSet)
+    /// Adds the photo to a named selection set without touching rating or label.
+    case addToSet(SelectionSet)
+    /// Removes the photo from a named selection set without touching rating or label.
+    case removeFromSet(SelectionSet)
 
     public func applied(to decision: Decision) -> Decision {
         var d = decision
         switch self {
         case .setRating(let n):
-            d = Decision(rating: Rating(clamping: max(n, 0)), label: decision.label)
+            d = Decision(rating: Rating(clamping: max(n, 0)), label: decision.label, sets: decision.sets)
         case .stepRating(let delta):
             switch decision.ratingKind {
             case .rejected:
-                if delta > 0 { d = Decision(rating: .rated(.one), label: decision.label) }
+                if delta > 0 { d = Decision(rating: .rated(.one), label: decision.label, sets: decision.sets) }
             case .unrated, .rated:
-                d = Decision(rating: Rating(clamping: max(decision.stars + delta, 0)), label: decision.label)
+                d = Decision(rating: Rating(clamping: max(decision.stars + delta, 0)), label: decision.label, sets: decision.sets)
             }
         case .toggleLabel(let label):
             d.label = decision.label == label ? nil : label
         case .toggleReject:
-            d = Decision(rating: decision.isReject ? .unrated : .rejected, label: decision.label)
+            d = Decision(rating: decision.isReject ? .unrated : .rejected, label: decision.label, sets: decision.sets)
+        case .toggleSet(let set):
+            if !d.sets.insert(set).inserted { d.sets.remove(set) }
+        case .addToSet(let set):
+            d.sets.insert(set)
+        case .removeFromSet(let set):
+            d.sets.remove(set)
         }
         return d
     }

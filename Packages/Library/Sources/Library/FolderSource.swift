@@ -653,7 +653,10 @@ public final class FolderSource {
         case .unknown, .photoMechanicColorClass:
             .keep
         }
-        return SidecarEdit(rating: photo.decision.rating, label: label)
+        let selectionSets: SidecarEdit.SelectionSetsChange = (photo.sidecar.hasSelectionSets || !photo.decision.sets.isEmpty)
+            ? .replace(Set(photo.decision.sets.map(\.name)))
+            : .keep
+        return SidecarEdit(rating: photo.decision.rating, label: label, selectionSets: selectionSets)
     }
 
     /// Queues the photo's decision for its sidecar. Never blocks: the write happens off the main thread.
@@ -663,6 +666,9 @@ public final class FolderSource {
         guard photo.sidecar.problem == nil else {
             setUnsaved(true, at: index)
             return
+        }
+        if !photo.decision.sets.isEmpty {
+            photos[index].sidecar.hasSelectionSets = true
         }
         let primary = photo.sidecar.file ?? url.appendingPathComponent(sidecarNaming.fileName(for: photo.name))
         // Before the sidecar read reaches this photo an existing file under the other style is not known yet.

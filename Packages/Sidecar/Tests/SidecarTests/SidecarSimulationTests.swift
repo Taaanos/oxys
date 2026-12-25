@@ -98,6 +98,30 @@ private func inspectWithXMLDocument(_ data: Data) throws -> XMLOracleResult {
             let elemKey = "{\(uri ?? "")}\(local)"
             let elemPath = "\(path)/\(elemKey)"
 
+            let dcURI = "http://purl.org/dc/elements/1.1/"
+            let lrURI = "http://ns.adobe.com/lightroom/1.0/"
+            if parentIsRDFDescription, (uri == dcURI && local == "subject") || (uri == lrURI && local == "hierarchicalSubject") {
+                let isHierarchical = (uri == lrURI)
+                func collectLI(_ n: XMLNode) {
+                    if let childEl = n as? XMLElement, let cq = childEl.name {
+                        let (cp, cl) = splitQName(cq)
+                        if resolveURI(prefix: cp, on: childEl) == rdfURI, cl == "li" {
+                            let val = (childEl.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !val.isEmpty {
+                                if isHierarchical {
+                                    if !props.hierarchicalSubjects.contains(val) { props.hierarchicalSubjects.append(val) }
+                                } else {
+                                    if !props.subjects.contains(val) { props.subjects.append(val) }
+                                }
+                            }
+                            return
+                        }
+                    }
+                    for c in n.children ?? [] { collectLI(c) }
+                }
+                collectLI(el)
+            }
+
             var foreignAttrs: [String] = []
             for attr in el.attributes ?? [] {
                 guard let aq = attr.name else { continue }
@@ -319,7 +343,13 @@ private func randomEdit(rng: inout SeededRNG) -> SidecarEdit {
                 case .remove: expectedLabel = nil
                 case .set(let s): expectedLabel = s
                 }
-                let expectedProps = XMPProperties(rating: edit.rating, label: expectedLabel)
+                let expectedProps = XMPProperties(
+                    rating: edit.rating,
+                    label: expectedLabel,
+                    colorClass: initialOracle.properties.colorClass,
+                    subjects: initialOracle.properties.subjects,
+                    hierarchicalSubjects: initialOracle.properties.hierarchicalSubjects
+                )
 
                 #expect(parsed == expectedProps,
                         "seed=\(hex(seed)) doc=\(docIndex) step=\(step): XMPReader=\(parsed) expected=\(expectedProps)")

@@ -136,6 +136,18 @@ final class SessionModel: Identifiable {
     private(set) var showBurstStrip = BurstSettings.showBurstStrip
     /// Live stacking popover (`⌥B`), shared across Grid, Loupe, and Compare.
     var showStackingPopover = false
+    /// Active named selection set toggled by `B` (ADR-021).
+    var activeSelectionSet: SelectionSet = SelectionSetSettings.activeTarget {
+        didSet {
+            guard activeSelectionSet != oldValue else { return }
+            SelectionSetSettings.select(activeSelectionSet)
+            recentSelectionSets = SelectionSetSettings.recentSets
+        }
+    }
+    /// Recent selection set names persisted across sessions.
+    var recentSelectionSets: [SelectionSet] = SelectionSetSettings.recentSets
+    /// Target selection set popover (`⌘B`), shared across Grid, Loupe, and Compare.
+    var showSelectionSetPopover = false
     /// Optional folder section headers in Grid when sorted by Folder.
     private(set) var showFolderHeaders = UserDefaults.standard.object(forKey: "showFolderHeaders") as? Bool ?? true
 
@@ -779,6 +791,56 @@ final class SessionModel: Identifiable {
         let list = store.editors.editors
         let index = store.editors.defaultEditor.flatMap { d in list.firstIndex { $0.id == d.id } } ?? 0
         modalOverlay = .editorChooser(index: index)
+    }
+
+    func selectTargetSet(_ set: SelectionSet) {
+        activeSelectionSet = set
+        SelectionSetSettings.select(set)
+        recentSelectionSets = SelectionSetSettings.recentSets
+        let phrase = "Target set: \(set.name)"
+        HUD.shared.show(phrase)
+        announce(phrase)
+    }
+
+    func createAndSelectTargetSet(_ set: SelectionSet) {
+        SelectionSetSettings.add(set)
+        activeSelectionSet = set
+        recentSelectionSets = SelectionSetSettings.recentSets
+        let phrase = "Target set: \(set.name)"
+        HUD.shared.show(phrase)
+        announce(phrase)
+    }
+
+    func toggleSelectionSet(_ set: SelectionSet, targets: [URL]? = nil, advance: Bool = false) {
+        if commands.mode == .compare {
+            guard let activeURL = compare.pair?.activeURL else { return }
+            let action = folder.selectionSetAction(for: [activeURL], target: set)
+            compare.cull(action, advance: advance)
+            return
+        }
+        let advanceTarget = SessionCommandRules.cullAdvanceTarget(
+            in: commands.mode,
+            autoAdvanceSetting: false,
+            isShiftAdvancing: advance
+        )
+        if commands.mode == .grid {
+            let resolvedTargets = targets ?? folder.cullTargets
+            let collapsed = folder.collapsedBurstIDs(for: resolvedTargets)
+            if !collapsed.isEmpty {
+                folder.expandBursts(collapsed)
+                let phrase = collapsed.count == 1 ? "Expanded stack" : "Expanded \(collapsed.count) stacks"
+                HUD.shared.show(phrase)
+                announce(phrase)
+                return
+            }
+            let action = folder.selectionSetAction(for: resolvedTargets, target: set)
+            loupe.cull(action, advance: advanceTarget, folder: folder, targets: resolvedTargets)
+            grid.syncAfterDecisionChange()
+            return
+        }
+        let resolvedTargets = targets ?? folder.currentURL.map { [$0] } ?? []
+        let action = folder.selectionSetAction(for: resolvedTargets, target: set)
+        loupe.cull(action, advance: advanceTarget, folder: folder, targets: targets)
     }
 
     func handleModalKey(_ input: KeyInput) -> Bool {

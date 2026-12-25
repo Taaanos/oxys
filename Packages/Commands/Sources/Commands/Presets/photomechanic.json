@@ -92,6 +92,11 @@
         "position": "keypad5"
       }
     ],
+    "cull.toggleSet": [
+      {
+        "position": "t"
+      }
+    ],
     "file.reload": [
       {
         "position": "f5"

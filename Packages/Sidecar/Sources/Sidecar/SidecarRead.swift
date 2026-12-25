@@ -99,6 +99,38 @@ public enum SidecarReader {
            let value = CGImageMetadataTagCopyValue(tag) as? String, !value.isEmpty {
             props.label = value
         }
+        props.subjects = readStringArray(from: metadata, path: "dc:subject")
+        props.hierarchicalSubjects = readStringArray(from: metadata, path: "lr:hierarchicalSubject")
         return props == XMPProperties() ? nil : props
+    }
+
+    private static func readStringArray(from metadata: CGImageMetadata, path: String) -> [String] {
+        guard let tag = CGImageMetadataCopyTagWithPath(metadata, nil, path as CFString),
+              let value = CGImageMetadataTagCopyValue(tag) else { return [] }
+        var result: [String] = []
+        if let items = value as? [Any] {
+            for item in items {
+                let raw: String?
+                if let str = item as? String {
+                    raw = str
+                } else {
+                    let ref = item as CFTypeRef
+                    if CFGetTypeID(ref) == CGImageMetadataTagGetTypeID(),
+                       let childValue = CGImageMetadataTagCopyValue(unsafeDowncast(ref, to: CGImageMetadataTag.self)) as? String {
+                        raw = childValue
+                    } else {
+                        raw = nil
+                    }
+                }
+                if let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty,
+                   !result.contains(trimmed) {
+                    result.append(trimmed)
+                }
+            }
+        } else if let str = value as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { result.append(trimmed) }
+        }
+        return result
     }
 }
