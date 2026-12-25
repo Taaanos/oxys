@@ -35,6 +35,8 @@ final class CommandCenter {
     @ObservationIgnored var contextualCopy: () -> Bool = { false }
     /// Offered unmodified `Esc` in Grid after `select.cancel` is unavailable (e.g., exiting Similar Photos, ADR-013).
     @ObservationIgnored var gridEscapeFallback: () -> Bool = { false }
+    /// Offered unmodified `Esc` in Loupe to exit slideshow mode before returning to Grid (ADR-013).
+    @ObservationIgnored var loupeEscapeOverride: () -> Bool = { false }
     /// True when `Space` in Loupe should pass through to `LoupeView` for Space-drag panning (photos, not videos).
     @ObservationIgnored var shouldPassThroughSpace: () -> Bool = { false }
     /// Called for every key-down the window gets, held keys included (the film strip, V-20, waits for keys to stop).
@@ -279,6 +281,11 @@ final class CommandCenter {
            keymap.command(for: input, mode: mode) == "video.playPause",
            shouldPassThroughSpace() {
             return false
+        }
+        if event.type == .keyDown, !event.isARepeat, focus == .canvas, mode == .loupe,
+           input.keyCode == PhysicalKey.escape.rawValue, input.modifiers.isEmpty,
+           loupeEscapeOverride() {
+            return true
         }
         let result = router.handle(input, mode: mode, focus: focus)
         if event.type == .keyDown, !event.isARepeat, focus == .canvas, mode == .grid,

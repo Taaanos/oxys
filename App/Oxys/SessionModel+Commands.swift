@@ -237,6 +237,13 @@ extension SessionModel {
         }) { [unowned self] _ in
             toggleFocus()
         }
+        commands.register("view.slideshow", isOn: { [unowned self] in
+            slideshow.isActive
+        }, title: { [unowned self] in
+            SessionCommandRules.slideshowTitle(isActive: slideshow.isActive)
+        }) { [unowned self] _ in
+            toggleSlideshow()
+        }
         commands.register("view.fullscreen", title: { [unowned self] in
             SessionCommandRules.fullScreenTitle(
                 isFullScreen: (attachedWindow ?? NSApp.keyWindow)?.styleMask.contains(.fullScreen) == true
@@ -614,6 +621,11 @@ extension SessionModel {
         commands.gridEscapeFallback = { [unowned self] in
             guard similarity.isActive else { return false }
             commands.perform("view.exitSimilar")
+            return true
+        }
+        commands.loupeEscapeOverride = { [unowned self] in
+            guard slideshow.isActive else { return false }
+            exitSlideshow()
             return true
         }
     }

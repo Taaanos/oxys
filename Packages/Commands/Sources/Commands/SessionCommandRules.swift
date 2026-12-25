@@ -198,6 +198,10 @@ public enum SessionCommandRules: Sendable {
         isOn ? "Exit Focus Mode" : "Enter Focus Mode"
     }
 
+    public static func slideshowTitle(isActive: Bool) -> String {
+        isActive ? "Exit Slideshow" : "Start Slideshow"
+    }
+
     public static func fullScreenTitle(isFullScreen: Bool) -> String {
         isFullScreen ? "Exit Full Screen" : "Enter Full Screen"
     }

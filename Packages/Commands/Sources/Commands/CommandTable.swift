@@ -344,6 +344,8 @@ public struct CommandTable: Sendable {
                 keys: [Shortcut(.position(.t), [.shift, .command])]),
         Command("view.focus", "Enter Focus Mode", menu: .init(.view, group: 2),
                 keys: [Shortcut(.position(.tab))], aliases: ["zen", "distraction", "lights", "clean", "minimal", "panels"]),
+        Command("view.slideshow", "Start Slideshow", menu: .init(.view, group: 2), requires: .photos,
+                symbol: "play.rectangle", aliases: ["slideshow", "present", "presentation", "deck", "cuts"]),
         // The film strip (V-20): a row of thumbnails under the picture in Loupe, off at first launch, hidden by focus mode.
         Command("view.filmstrip", "Show Film Strip", menu: .init(.view, group: 2), modes: loupe, requires: .photos,
                 keys: [Shortcut(.position(.f), [.command, .option])], aliases: ["thumbnails", "tray", "bottom"]),

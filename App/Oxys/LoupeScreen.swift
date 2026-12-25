@@ -54,7 +54,7 @@ struct LoupeScreen: View {
                 ExifPanel(info: exif, focused: Bindable(loupe).focusedExifField)
             }
             if active, loupe.shown?.isLivePhoto == true, !loupe.presented.isVideo,
-               loupe.failure == nil, !model.exifVisible, !model.focus.isOn {
+               loupe.failure == nil, !model.exifVisible, !model.focus.isOn, !model.slideshow.isActive {
                 LoupeLivePhotoBadge(
                     isPlaying: loupe.livePhoto.state.isPlaying,
                     onBeginHold: { loupe.livePhoto.beginHoldReplay() },
@@ -71,46 +71,56 @@ struct LoupeScreen: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
             // The labels sit above the strip in one column, so they follow its height.
-            VStack(spacing: 0) {
-                PhotoLabels {
-                    if let clipping = loupe.clippingLabel { ClippingReadout(label: clipping) }
-                    if let peaking = loupe.peakingLabel { PeakingBadgeView(label: peaking) }
-                    if !model.infoVisible, loupe.showDecision, let photo = loupe.shown {
-                        RatingCorner(decision: folder.decision(for: photo.url) ?? Decision(), pulse: loupe.cullPulse)
-                    }
-                } right: {
-                    if let badge = loupe.truthBadge, !model.infoVisible, loupe.showTruthBadge { TruthBadgeView(badge: badge) }
-                    if model.autoAdvance { AutoAdvanceBadge() }
-                }
-                // Anchor for the `⌥H` popover: the corner where the readout sits.
-                .background(alignment: .bottomLeading) {
-                    Color.clear.frame(width: 1, height: 1)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                        .popover(isPresented: Bindable(loupe).showClippingPopover, arrowEdge: .trailing) {
-                            ClippingThresholdsPopover { loupe.showClippingPopover = false }
+            if !model.slideshow.isActive {
+                VStack(spacing: 0) {
+                    PhotoLabels {
+                        if let clipping = loupe.clippingLabel { ClippingReadout(label: clipping) }
+                        if let peaking = loupe.peakingLabel { PeakingBadgeView(label: peaking) }
+                        if !model.infoVisible, loupe.showDecision, let photo = loupe.shown {
+                            RatingCorner(decision: folder.decision(for: photo.url) ?? Decision(), pulse: loupe.cullPulse)
                         }
-                }
-                if active, loupe.presented.isVideo, !loupe.video.state.isUnsupported, !model.focus.isOn {
-                    VideoScrubBar(video: loupe.video)
-                }
-                if active, model.showBurstStrip, !model.filmStripVisible {
-                    let burstPhotos = folder.currentBurstPhotos
-                    if !burstPhotos.isEmpty {
-                        BurstMiniFilmstrip(photos: burstPhotos, currentURL: folder.currentURL, model: model)
+                    } right: {
+                        if let badge = loupe.truthBadge, !model.infoVisible, loupe.showTruthBadge { TruthBadgeView(badge: badge) }
+                        if model.autoAdvance { AutoAdvanceBadge() }
+                    }
+                    // Anchor for the `⌥H` popover: the corner where the readout sits.
+                    .background(alignment: .bottomLeading) {
+                        Color.clear.frame(width: 1, height: 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .popover(isPresented: Bindable(loupe).showClippingPopover, arrowEdge: .trailing) {
+                                ClippingThresholdsPopover { loupe.showClippingPopover = false }
+                            }
+                    }
+                    if active, loupe.presented.isVideo, !loupe.video.state.isUnsupported, !model.focus.isOn {
+                        VideoScrubBar(video: loupe.video)
+                    }
+                    if active, model.showBurstStrip, !model.filmStripVisible {
+                        let burstPhotos = folder.currentBurstPhotos
+                        if !burstPhotos.isEmpty {
+                            BurstMiniFilmstrip(photos: burstPhotos, currentURL: folder.currentURL, model: model)
+                        }
+                    }
+                    if model.infoVisible {
+                        let multi = folder.folders.count >= 2
+                        InfoStrip(photo: loupe.shown, decision: loupe.shown.flatMap { folder.decision(for: $0.url) }, zoom: loupe.zoomInfo,
+                                  videoDuration: loupe.presented.isVideo ? loupe.video.state.duration : nil,
+                                  truth: loupe.showTruthBadge ? loupe.truthBadge : nil,
+                                  position: loupe.shown.flatMap { folder.visiblePosition(for: $0.url) },
+                                  burst: loupe.shown.flatMap { folder.burstMember(for: $0.url) },
+                                  folderLabel: multi ? loupe.shown.map { folder.folderLabel(for: $0) } : nil,
+                                  folderPath: multi ? loupe.shown?.folderURL.path : nil,
+                                  showsDecision: loupe.showDecision, pulse: loupe.cullPulse)
                     }
                 }
-                if model.infoVisible {
-                    let multi = folder.folders.count >= 2
-                    InfoStrip(photo: loupe.shown, decision: loupe.shown.flatMap { folder.decision(for: $0.url) }, zoom: loupe.zoomInfo,
-                              videoDuration: loupe.presented.isVideo ? loupe.video.state.duration : nil,
-                              truth: loupe.showTruthBadge ? loupe.truthBadge : nil,
-                              position: loupe.shown.flatMap { folder.visiblePosition(for: $0.url) },
-                              burst: loupe.shown.flatMap { folder.burstMember(for: $0.url) },
-                              folderLabel: multi ? loupe.shown.map { folder.folderLabel(for: $0) } : nil,
-                              folderPath: multi ? loupe.shown?.folderURL.path : nil,
-                              showsDecision: loupe.showDecision, pulse: loupe.cullPulse)
-                }
+            }
+            if active, model.slideshow.isActive {
+                SlideshowClickOverlay(
+                    onClick: { click, side in model.handleSlideshowClick(click, side: side) },
+                    onSwipe: { delta in model.handleSlideshowSwipe(delta) },
+                    onPinchToExit: { model.exitSlideshow() }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(Color(white: LoupeView.canvasGray))

@@ -47,15 +47,17 @@ final class SessionModel: Identifiable {
 
     /// Focus mode (V-24, `⇥`): hides every panel but the RAW badge and the decision, on top of each panel's saved state.
     private(set) var focus = FocusMode()
+    /// Cut-only slideshow mode on top of Loupe: hides chrome and steps frames on left/right mouse clicks.
+    var slideshow = SlideshowMode()
     /// The toolbar's own saved state (`⌥⌘T`), remembered across launches.
     private(set) var showToolbar = UserDefaults.standard.object(forKey: "showToolbar") as? Bool ?? true
-    var toolbarVisible: Bool { focus.isVisible(.toolbar, saved: showToolbar) }
-    var inspectorVisible: Bool { focus.isVisible(.inspector, saved: showInspector) }
-    var filterBarVisible: Bool { focus.isVisible(.filterBar, saved: showFilterBar) }
+    var toolbarVisible: Bool { !slideshow.isActive && focus.isVisible(.toolbar, saved: showToolbar) }
+    var inspectorVisible: Bool { !slideshow.isActive && focus.isVisible(.inspector, saved: showInspector) }
+    var filterBarVisible: Bool { !slideshow.isActive && focus.isVisible(.filterBar, saved: showFilterBar) }
     /// The info strip and, at its deeper levels, the EXIF panel.
-    var infoVisible: Bool { focus.isVisible(.info, saved: loupe.showInfoStrip) }
+    var infoVisible: Bool { !slideshow.isActive && focus.isVisible(.info, saved: loupe.showInfoStrip) }
     var exifVisible: Bool { infoVisible && loupe.showExif }
-    var histogramVisible: Bool { focus.isVisible(.histogram, saved: loupe.showHistogram) }
+    var histogramVisible: Bool { !slideshow.isActive && focus.isVisible(.histogram, saved: loupe.showHistogram) }
 
     /// True while this window's native macOS tab bar is visible (prevents Focus Mode from overlapping tabs).
     private(set) var isTabBarVisible = false
@@ -112,7 +114,7 @@ final class SessionModel: Identifiable {
     private(set) var showInspector = UserDefaults.standard.bool(forKey: "showInspector")
     /// The film strip under the picture in Loupe (V-20, `⌥⌘F`), remembered across launches.
     private(set) var showFilmStrip = UserDefaults.standard.bool(forKey: "showFilmStrip")
-    var filmStripVisible: Bool { focus.isVisible(.filmStrip, saved: showFilmStrip) && commands.mode == .loupe && folder.content == .photos }
+    var filmStripVisible: Bool { !slideshow.isActive && focus.isVisible(.filmStrip, saved: showFilmStrip) && commands.mode == .loupe && folder.content == .photos }
 
     private(set) var inspectorFocus: InspectorFocus = .inactive()
     private var currentInspectorRows: [(id: String, label: String, value: String)] {
@@ -1341,6 +1343,7 @@ final class SessionModel: Identifiable {
     private func handleModeChange(from: ViewMode, to: ViewMode) {
         modeTransitionTask?.cancel()
         modeTransitionTask = nil
+        if to != .loupe { exitSlideshow() }
         inspectorFocus.handleModeChange(from: from, to: to)
         if from == .grid, to == .loupe, folder.content == .photos, let photo = folder.currentPhoto {
             loupe.seedFromGrid(thumbnail: grid.cachedThumbnail(for: photo), for: photo, in: folder)
