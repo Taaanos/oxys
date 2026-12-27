@@ -1,4 +1,5 @@
 import AppKit
+import Imaging
 import Library
 
 extension Photo {
@@ -39,7 +40,7 @@ final class GridCellView: NSView {
     /// (which always carries a composited bitmap and its corner radius).
     enum Surface {
         case tile(CGImage?)
-        case glass(CGImage, corner: CGFloat = 3)
+        case glass(CGImage, corner: CGFloat = CellAppearance.cornerRadius)
 
         var image: CGImage? {
             switch self {
@@ -52,7 +53,7 @@ final class GridCellView: NSView {
 
         var corner: CGFloat {
             switch self {
-            case .tile: 3
+            case .tile: CellAppearance.cornerRadius
             case .glass(_, let corner): corner
             }
         }
@@ -82,8 +83,8 @@ final class GridCellView: NSView {
 
     /// The tile behind a thumbnail, as a gray from 0 to 1.
     static let tileGray: Double = 0.2
-    /// How much of the accent color a selected cell is tinted with.
-    static let selectionTint: CGFloat = 0.28
+    /// How much of the accent color a selected cell frame is tinted with.
+    static let selectionTint: CGFloat = CGFloat(CellAppearance.selectionTint)
     /// Offset in points for the two stacked card edges behind a collapsed burst thumbnail.
     private static let stackInset: CGFloat = 7
 
@@ -91,8 +92,7 @@ final class GridCellView: NSView {
     private let stackMidLayer = CALayer()
     private let frontTileLayer = CALayer()
     private let imageLayer = CALayer()
-    private let tintLayer = CALayer()
-    private let checkLayer = CATextLayer()
+    private let checkBadge = SelectionCheckmarkView()
     private let badges = GridBadgeView()
     private let stackBadge = BurstStackBadgeView()
     private let livePhotoBadge = LivePhotoBadgeView()
@@ -102,6 +102,7 @@ final class GridCellView: NSView {
     private var livePhotoState: LivePhotoCellState?
     private var pointerTracker = GridPointerTracker()
     private var isCellSelected = false
+    private var isGlassSurface = false
     private var onPointerAction: ((GridPointerTracker.Action, NSEvent, NSView) -> Bool)?
     private var onContextMenu: ((URL) -> NSMenu?)?
     private var onToggleBurst: ((Int) -> Void)?
@@ -110,26 +111,26 @@ final class GridCellView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor(white: Self.tileGray, alpha: 1).cgColor
-        layer?.cornerRadius = 3
+        layer?.backgroundColor = nil
+        layer?.cornerRadius = CellAppearance.cornerRadius
         layer?.masksToBounds = true
 
         stackBackLayer.backgroundColor = NSColor(white: 0.14, alpha: 1).cgColor
         stackBackLayer.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
         stackBackLayer.borderWidth = 0.5
-        stackBackLayer.cornerRadius = 3
+        stackBackLayer.cornerRadius = CellAppearance.cornerRadius
         stackBackLayer.isHidden = true
         layer?.addSublayer(stackBackLayer)
 
         stackMidLayer.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
         stackMidLayer.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
         stackMidLayer.borderWidth = 0.5
-        stackMidLayer.cornerRadius = 3
+        stackMidLayer.cornerRadius = CellAppearance.cornerRadius
         stackMidLayer.isHidden = true
         layer?.addSublayer(stackMidLayer)
 
-        frontTileLayer.backgroundColor = NSColor(white: Self.tileGray, alpha: 1).cgColor
-        frontTileLayer.cornerRadius = 3
+        frontTileLayer.backgroundColor = CellAppearance.tileFill(gray: Self.tileGray, isSelected: false, appearance: nil).cgColor
+        frontTileLayer.cornerRadius = CellAppearance.cornerRadius
         frontTileLayer.masksToBounds = true
         layer?.addSublayer(frontTileLayer)
 
@@ -137,20 +138,6 @@ final class GridCellView: NSView {
         imageLayer.magnificationFilter = .trilinear
         imageLayer.minificationFilter = .trilinear
         frontTileLayer.addSublayer(imageLayer)
-
-        tintLayer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(Self.selectionTint).cgColor
-        tintLayer.isHidden = true
-        frontTileLayer.addSublayer(tintLayer)
-
-        // A checkmark as well as the tint, so selection never relies on color alone.
-        checkLayer.string = "✓"
-        checkLayer.fontSize = 13
-        checkLayer.alignmentMode = .center
-        checkLayer.foregroundColor = NSColor.white.cgColor
-        checkLayer.backgroundColor = NSColor.controlAccentColor.cgColor
-        checkLayer.cornerRadius = 9
-        checkLayer.isHidden = true
-        layer?.addSublayer(checkLayer)
 
         addSubview(badges)
         stackBadge.isHidden = true
@@ -162,6 +149,8 @@ final class GridCellView: NSView {
         addSubview(livePhotoBadge)
         videoBadge.isHidden = true
         addSubview(videoBadge)
+        checkBadge.isHidden = true
+        addSubview(checkBadge)
         setAccessibilityRole(.cell)
         setAccessibilityElement(true)
     }
@@ -172,6 +161,30 @@ final class GridCellView: NSView {
         guard burstState?.isCollapsed == true else { return bounds }
         let inset = Self.stackInset
         return NSRect(x: 0, y: 0, width: max(bounds.width - inset, 1), height: max(bounds.height - inset, 1))
+    }
+
+    private func applyTileFill() {
+        frontTileLayer.backgroundColor = isGlassSurface
+            ? nil
+            : CellAppearance.tileFill(gray: Self.tileGray, isSelected: isCellSelected, appearance: effectiveAppearance).cgColor
+    }
+
+    private func updateImageLayerFrame() {
+        if isGlassSurface {
+            imageLayer.frame = frontTileLayer.bounds
+        } else {
+            let inset = CellAppearance.imageInset
+            let b = frontTileLayer.bounds
+            imageLayer.frame = (b.width > inset * 2 && b.height > inset * 2) ? b.insetBy(dx: inset, dy: inset) : b
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        applyTileFill()
+        CATransaction.commit()
     }
 
     override func layout() {
@@ -187,13 +200,16 @@ final class GridCellView: NSView {
             stackMidLayer.frame = NSRect(x: mid, y: mid, width: front.width, height: front.height)
         }
         frontTileLayer.frame = front
-        imageLayer.frame = frontTileLayer.bounds
-        tintLayer.frame = frontTileLayer.bounds
-        checkLayer.frame = NSRect(x: front.maxX - 24, y: front.maxY - 24, width: 18, height: 18)
-        checkLayer.contentsScale = window?.backingScaleFactor ?? 2
+        updateImageLayerFrame()
         CATransaction.commit()
+        checkBadge.frame = NSRect(
+            x: front.maxX - CellAppearance.checkSize - CellAppearance.checkInset,
+            y: front.maxY - CellAppearance.checkSize - CellAppearance.checkInset,
+            width: CellAppearance.checkSize,
+            height: CellAppearance.checkSize
+        )
         badges.frame = NSRect(x: front.minX, y: front.minY + GridBadgeView.lift, width: front.width, height: GridBadgeView.height)
-        let pad: CGFloat = 5
+        let pad: CGFloat = CellAppearance.checkInset
         var topLeftX = front.minX + pad
         if !stackBadge.isHidden {
             let badgeSize = stackBadge.intrinsicContentSize
@@ -238,24 +254,24 @@ final class GridCellView: NSView {
         isCellSelected = content.isSelected
         let isGlass = content.surface.isGlass
         let isCollapsed = content.burst?.isCollapsed == true
+        isGlassSurface = isGlass
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = content.surface.image
         imageLayer.contentsScale = window?.backingScaleFactor ?? 2
         // A reject is dimmed; on the lens the bitmap carries the dimming with the marks.
         imageLayer.opacity = content.status.isReject && !isGlass ? 0.35 : 1
-        layer?.backgroundColor = (isGlass || isCollapsed) ? nil : NSColor(white: Self.tileGray, alpha: 1).cgColor
+        layer?.backgroundColor = nil
         layer?.cornerRadius = isCollapsed ? 0 : content.surface.corner
         stackBackLayer.isHidden = !isCollapsed
         stackMidLayer.isHidden = !isCollapsed
-        frontTileLayer.backgroundColor = isGlass ? nil : NSColor(white: Self.tileGray, alpha: 1).cgColor
+        applyTileFill()
+        updateImageLayerFrame()
         frontTileLayer.cornerRadius = content.surface.corner
         frontTileLayer.borderColor = isCollapsed ? NSColor.white.withAlphaComponent(0.3).cgColor : nil
         frontTileLayer.borderWidth = isCollapsed && !isGlass ? 0.5 : 0
-        // On the lens the tint is in the bitmap, under the glass.
-        tintLayer.isHidden = !content.isSelected || isGlass
-        checkLayer.isHidden = !content.isSelected
         CATransaction.commit()
+        checkBadge.isHidden = !content.isSelected
         switch content.burst {
         case .collapsed(_, let count, _):
             stackBadge.isHidden = false

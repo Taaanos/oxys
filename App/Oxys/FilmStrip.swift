@@ -459,12 +459,14 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         let duration = isVideo ? (photo.videoDuration ?? videoLoader.duration(for: key.frame)) : nil
         // A photo without a preview keeps "No preview" in the badge view, so its lens carries no marks.
         let onLightTable = lightTable?.contains(photo: photo) ?? false
+        let look = GlassCellLens.Look.bevel
         let lens = isCurrent ? glass.image(
             plain: image, imageKey: key, decision: failed ? .none : photo.decision, isPair: !failed && photo.isPair,
             isOnLightTable: !failed && onLightTable,
             isSelected: isSelected, points: FilmStripGeometry.cellSize, scale: Self.edgeScale,
-            tile: LoupeView.canvasGray, look: .bevel, signpost: .glassLens) : nil
-        let surface: GridCellView.Surface = lens.map { .glass($0) } ?? .tile(image)
+            tile: GridCellView.tileGray, look: look, appearance: attached?.scrollView.effectiveAppearance,
+            signpost: .glassLens) : nil
+        let surface: GridCellView.Surface = lens.map { .glass($0, corner: look.corner) } ?? .tile(image)
         let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair, isOnLightTable: onLightTable)
         let baseLabel = photo.cellLabel(burst: folder.burstMember(for: photo.url), videoDuration: duration, isOnLightTable: onLightTable)
         let content = GridCellView.Content(

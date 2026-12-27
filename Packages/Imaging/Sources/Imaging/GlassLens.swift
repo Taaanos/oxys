@@ -11,6 +11,37 @@ import Synchronization
 /// out once per size (the plan, about 10 ms at 960 px) and kept. After that a lens is a copy of the picture plus a
 /// sample for each pixel of the rim, spread over the cores. Nothing runs while nothing changes.
 public enum GlassLens {
+    /// An opaque color in sRGB used to fill the tile behind the photo inside the glass lens.
+    public struct FillColor: Sendable, Hashable {
+        public let red: Double
+        public let green: Double
+        public let blue: Double
+
+        public init(red: Double, green: Double, blue: Double) {
+            self.red = min(max(red, 0), 1)
+            self.green = min(max(green, 0), 1)
+            self.blue = min(max(blue, 0), 1)
+        }
+
+        public init(gray: Double) {
+            self.init(red: gray, green: gray, blue: gray)
+        }
+
+        public func blended(with overlay: FillColor, alpha: Double) -> FillColor {
+            let t = min(max(alpha, 0), 1)
+            let inv = 1 - t
+            return FillColor(
+                red: red * inv + overlay.red * t,
+                green: green * inv + overlay.green * t,
+                blue: blue * inv + overlay.blue * t
+            )
+        }
+
+        public var cgColor: CGColor {
+            CGColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+        }
+    }
+
     public struct Style: Sendable, Hashable {
         /// Width of the bending rim, as a share of the edge.
         public var rimWidth = 0.17
@@ -21,32 +52,49 @@ public enum GlassLens {
         /// Brightness added on the lit rim and taken off the shaded one (0 to 1).
         public var highlight = 0.40
         public var shade = 0.22
+        /// Brightness of the fine highlight line at the outer edge of the glass (0 to 1).
+        public var edgeLine = 0.12
         public init() {}
-        public init(rimWidth: Double, strength: Double, cornerRadius: Double) {
+        public init(rimWidth: Double, strength: Double, cornerRadius: Double, edgeLine: Double = 0.12) {
             self.rimWidth = rimWidth
             self.strength = strength
             self.cornerRadius = cornerRadius
+            self.edgeLine = edgeLine
         }
     }
 
-    /// `image` is fitted inside an `edge` × `edge` square over `background` (gray 0 to 1) and then bent; without an
+    /// `image` is fitted inside an `edge` × `edge` square over `background` (sRGB) and then bent; without an
     /// image the square is the background alone (a cell whose thumbnail has not loaded still shows its lens).
-    /// `overlay` draws into the square first (a bitmap context of `edge` × `edge` pixels, origin bottom left) and is
-    /// bent as well. Returns nil when the bitmap cannot be made. Pixels outside the rounded square are transparent.
-    public static func apply(to image: CGImage?, edge: Int, background: Double, style: Style = Style(),
-                             overlay: ((CGContext) -> Void)? = nil) -> CGImage? {
+    /// `imageInset` keeps a margin around the fitted image as a share of `edge`, and `imageAlpha` dims the image
+    /// without dimming `background`. `overlay` draws into the square first at full alpha (a bitmap context of
+    /// `edge` × `edge` pixels, origin bottom left) and is bent as well. Returns nil when the bitmap cannot be made.
+    /// Pixels outside the rounded square are transparent.
+    public static func apply(
+        to image: CGImage?,
+        edge: Int,
+        background: FillColor,
+        imageInset: Double = 0,
+        imageAlpha: Double = 1,
+        style: Style = Style(),
+        overlay: ((CGContext) -> Void)? = nil
+    ) -> CGImage? {
         guard edge >= 8, image.map({ $0.width > 0 && $0.height > 0 }) ?? true else { return nil }
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let info = CGImageAlphaInfo.premultipliedLast.rawValue
         guard let ctx = CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8, bytesPerRow: edge * 4,
                                   space: space, bitmapInfo: info) else { return nil }
-        ctx.setFillColor(CGColor(gray: background, alpha: 1))
+        ctx.setFillColor(background.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: edge, height: edge))
         if let image {
-            let scale = min(Double(edge) / Double(image.width), Double(edge) / Double(image.height))
+            let insetPx = min(max(imageInset, 0), 0.45) * Double(edge)
+            let box = Double(edge) - 2 * insetPx
+            let scale = min(box / Double(image.width), box / Double(image.height))
             let w = Double(image.width) * scale, h = Double(image.height) * scale
+            ctx.saveGState()
+            ctx.setAlpha(min(max(imageAlpha, 0), 1))
             ctx.interpolationQuality = .high
             ctx.draw(image, in: CGRect(x: (Double(edge) - w) / 2, y: (Double(edge) - h) / 2, width: w, height: h))
+            ctx.restoreGState()
         }
         // Marks drawn here sit under the glass: the rim bends them with the picture.
         overlay?(ctx)
@@ -72,6 +120,12 @@ public enum GlassLens {
             }
         }
         return out.makeImage()
+    }
+
+    public static func apply(to image: CGImage?, edge: Int, background: Double, style: Style = Style(),
+                             overlay: ((CGContext) -> Void)? = nil) -> CGImage? {
+        apply(to: image, edge: edge, background: FillColor(gray: background), imageInset: 0, imageAlpha: 1,
+              style: style, overlay: overlay)
     }
 
     // MARK: plan
@@ -163,7 +217,7 @@ public enum GlassLens {
                 // Rim profile: 1 at the edge, 0 at the inner end of the rim, with an ease so the bend starts gently.
                 let depth = -sd
                 let t = min(max(1 - depth / rim, 0), 1)
-                let line = max(1 - depth / 1.6, 0) * 0.22
+                let line = max(1 - depth / 1.6, 0) * style.edgeLine
                 guard alpha < 1 || t > 0 || line > 0 else { continue }
                 let bend = pull * t * t
                 // Sample from further in: the edge shows content from inside, like the bevel of thick glass.

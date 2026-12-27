@@ -757,7 +757,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             plain: plain, imageKey: shownKey, decision: failed ? .none : photo.decision, isPair: !failed && photo.isPair,
             isOnLightTable: !failed && onLightTable,
             isSelected: folder.selection.contains(photo.url), points: size, scale: attached?.scrollView.window?.backingScaleFactor ?? 2,
-            tile: GridCellView.tileGray, look: look, signpost: .glassLens) : nil
+            tile: GridCellView.tileGray, look: look, appearance: attached?.scrollView.effectiveAppearance, signpost: .glassLens) : nil
         let surface: GridCellView.Surface = lens.map { .glass($0, corner: look.corner) } ?? .tile(plain)
         let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair, isOnLightTable: onLightTable)
         return .init(url: photo.url, surface: surface, status: status,

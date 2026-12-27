@@ -582,6 +582,7 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
                 scale: glassScale,
                 tile: GridCellView.tileGray,
                 look: look,
+                appearance: attached?.scrollView.effectiveAppearance,
                 signpost: .glassLens
             )
             surface = lens.map { .glass($0, corner: look.corner) } ?? .tile(isMissing ? nil : plain)

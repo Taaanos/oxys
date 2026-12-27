@@ -115,3 +115,66 @@ private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (r: Int, g: Int, b: 
     let flat = pixel(lens, 480, 480).r
     for y in stride(from: 120, to: 840, by: 60) { #expect(pixel(lens, 10, y).r > flat) }
 }
+
+@Test func fillColorBlendsAndClampsInSRGB() {
+    let clamped = GlassLens.FillColor(red: -0.5, green: 0.4, blue: 1.8)
+    #expect(clamped.red == 0)
+    #expect(clamped.green == 0.4)
+    #expect(clamped.blue == 1)
+
+    let base = GlassLens.FillColor(gray: 0.2)
+    let accent = GlassLens.FillColor(red: 0.0, green: 0.5, blue: 1.0)
+    let blended = base.blended(with: accent, alpha: 0.25)
+    #expect(abs(blended.red - 0.15) < 0.0001)
+    #expect(abs(blended.green - 0.275) < 0.0001)
+    #expect(abs(blended.blue - 0.40) < 0.0001)
+
+    let over = base.blended(with: accent, alpha: 2.0)
+    #expect(over == accent)
+    let under = base.blended(with: accent, alpha: -1.0)
+    #expect(under == base)
+}
+
+@Test func insetKeepsImageInsideFrameAndPreservesColoredBackground() throws {
+    let bg = GlassLens.FillColor(red: 0.1, green: 0.3, blue: 0.8)
+    let style = GlassLens.Style(rimWidth: 0.02, strength: 0, cornerRadius: 0.02, edgeLine: 0)
+    let photo = solid(100, 100, gray: 0.5)
+    let expectedCenter = pixel(photo, 50, 50)
+    let lens = try #require(GlassLens.apply(
+        to: photo,
+        edge: 200,
+        background: bg,
+        imageInset: 0.1,
+        style: style
+    ))
+    // Center stays untinted gray from the photo.
+    let center = pixel(lens, 100, 100)
+    #expect(center == expectedCenter)
+    // Outer inset band (just inside the 2% rim, within the 10% inset) preserves the colored background.
+    let frame = pixel(lens, 10, 100)
+    #expect(frame.b > frame.r + 120)
+    #expect(frame.g > frame.r + 30)
+}
+
+@Test func imageAlphaDimsPhotoWithoutDimmingBackgroundFrame() throws {
+    let bg = GlassLens.FillColor(red: 0.1, green: 0.3, blue: 0.8)
+    let styleNoLine = GlassLens.Style(rimWidth: 0.02, strength: 0, cornerRadius: 0.02, edgeLine: 0)
+    let lens = try #require(GlassLens.apply(
+        to: solid(100, 100, gray: 1.0),
+        edge: 200,
+        background: bg,
+        imageInset: 0.1,
+        imageAlpha: 0.35,
+        style: styleNoLine
+    ))
+    let center = pixel(lens, 100, 100)
+    let frame = pixel(lens, 10, 100)
+    // Dimmed white photo blends down toward the background, while frame keeps full background color.
+    #expect(center.r < 140 && center.r > 90)
+    #expect(frame.b > 190 && frame.r < 40)
+
+    let styleWithLine = GlassLens.Style(rimWidth: 0.02, strength: 0, cornerRadius: 0.02, edgeLine: 0.4)
+    let noLineLens = try #require(GlassLens.apply(to: solid(200, 200, gray: 0.2), edge: 200, background: GlassLens.FillColor(gray: 0.2), style: styleNoLine))
+    let brightLineLens = try #require(GlassLens.apply(to: solid(200, 200, gray: 0.2), edge: 200, background: GlassLens.FillColor(gray: 0.2), style: styleWithLine))
+    #expect(pixel(brightLineLens, 100, 0).r > pixel(noLineLens, 100, 0).r + 20)
+}

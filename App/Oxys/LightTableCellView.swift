@@ -1,4 +1,5 @@
 import AppKit
+import Imaging
 import Library
 
 final class LightTableGridItem: NSCollectionViewItem {
@@ -23,8 +24,7 @@ final class LightTableCellView: NSView {
 
     private let tileLayer = CALayer()
     private let imageLayer = CALayer()
-    private let tintLayer = CALayer()
-    private let checkLayer = CATextLayer()
+    private let checkBadge = SelectionCheckmarkView()
     private let indexPill = SequenceIndexPillView()
     private let livePhotoBadge = LivePhotoBadgeView()
     private let videoBadge = VideoBadgeView()
@@ -35,38 +35,26 @@ final class LightTableCellView: NSView {
     private var primaryURL: URL?
     private var pointerTracker = GridPointerTracker()
     private var isCellSelected = false
+    private var isGlassSurface = false
     private var onPointerAction: ((GridPointerTracker.Action, NSEvent, NSView) -> Bool)?
     private var onContextMenu: ((LightTableItemID) -> NSMenu?)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 3
+        layer?.cornerRadius = CellAppearance.cornerRadius
         layer?.masksToBounds = true
-        layer?.backgroundColor = NSColor(white: GridCellView.tileGray, alpha: 1).cgColor
+        layer?.backgroundColor = nil
 
-        tileLayer.cornerRadius = 3
+        tileLayer.cornerRadius = CellAppearance.cornerRadius
         tileLayer.masksToBounds = true
-        tileLayer.backgroundColor = NSColor(white: GridCellView.tileGray, alpha: 1).cgColor
+        tileLayer.backgroundColor = CellAppearance.tileFill(gray: GridCellView.tileGray, isSelected: false, appearance: nil).cgColor
         layer?.addSublayer(tileLayer)
 
         imageLayer.contentsGravity = .resizeAspect
         imageLayer.magnificationFilter = .trilinear
         imageLayer.minificationFilter = .trilinear
         tileLayer.addSublayer(imageLayer)
-
-        tintLayer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(GridCellView.selectionTint).cgColor
-        tintLayer.isHidden = true
-        tileLayer.addSublayer(tintLayer)
-
-        checkLayer.string = "✓"
-        checkLayer.fontSize = 13
-        checkLayer.alignmentMode = .center
-        checkLayer.foregroundColor = NSColor.white.cgColor
-        checkLayer.backgroundColor = NSColor.controlAccentColor.cgColor
-        checkLayer.cornerRadius = 9
-        checkLayer.isHidden = true
-        layer?.addSublayer(checkLayer)
 
         missingView.isHidden = true
         addSubview(missingView)
@@ -77,6 +65,8 @@ final class LightTableCellView: NSView {
         videoBadge.isHidden = true
         addSubview(videoBadge)
         addSubview(badges)
+        checkBadge.isHidden = true
+        addSubview(checkBadge)
 
         setAccessibilityRole(.cell)
         setAccessibilityElement(true)
@@ -84,21 +74,48 @@ final class LightTableCellView: NSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    private func applyTileFill() {
+        tileLayer.backgroundColor = isGlassSurface
+            ? nil
+            : CellAppearance.tileFill(gray: GridCellView.tileGray, isSelected: isCellSelected, appearance: effectiveAppearance).cgColor
+    }
+
+    private func updateImageLayerFrame() {
+        if isGlassSurface {
+            imageLayer.frame = tileLayer.bounds
+        } else {
+            let inset = CellAppearance.imageInset
+            let b = tileLayer.bounds
+            imageLayer.frame = (b.width > inset * 2 && b.height > inset * 2) ? b.insetBy(dx: inset, dy: inset) : b
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        applyTileFill()
+        CATransaction.commit()
+    }
+
     override func layout() {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         tileLayer.frame = bounds
-        imageLayer.frame = tileLayer.bounds
-        tintLayer.frame = tileLayer.bounds
-        checkLayer.frame = NSRect(x: bounds.maxX - 24, y: bounds.maxY - 24, width: 18, height: 18)
-        checkLayer.contentsScale = window?.backingScaleFactor ?? 2
+        updateImageLayerFrame()
         CATransaction.commit()
 
+        checkBadge.frame = NSRect(
+            x: bounds.maxX - CellAppearance.checkSize - CellAppearance.checkInset,
+            y: bounds.maxY - CellAppearance.checkSize - CellAppearance.checkInset,
+            width: CellAppearance.checkSize,
+            height: CellAppearance.checkSize
+        )
         missingView.frame = bounds
         badges.frame = NSRect(x: 0, y: GridBadgeView.lift, width: bounds.width, height: GridBadgeView.height)
 
-        let pad: CGFloat = 5
+        let pad: CGFloat = CellAppearance.checkInset
         let indexSize = indexPill.intrinsicContentSize
         indexPill.frame = NSRect(
             x: pad,
@@ -147,20 +164,20 @@ final class LightTableCellView: NSView {
 
         let isMissing = content.item.availability == .missing
         let isGlass = content.surface.isGlass
+        isGlassSurface = isGlass
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = isMissing && !isGlass ? nil : content.surface.image
         // A reject is dimmed; on the lens the bitmap carries the dimming with the marks.
         imageLayer.opacity = (content.item.decision.isReject && !isGlass) ? 0.35 : 1.0
         imageLayer.contentsScale = window?.backingScaleFactor ?? 2
-        layer?.backgroundColor = isGlass ? nil : NSColor(white: GridCellView.tileGray, alpha: 1).cgColor
+        layer?.backgroundColor = nil
         layer?.cornerRadius = content.surface.corner
-        tileLayer.backgroundColor = isGlass ? nil : NSColor(white: GridCellView.tileGray, alpha: 1).cgColor
+        applyTileFill()
+        updateImageLayerFrame()
         tileLayer.cornerRadius = content.surface.corner
-        // On the lens the tint is baked into the bitmap under the glass bevel.
-        tintLayer.isHidden = !content.isSelected || isGlass
-        checkLayer.isHidden = !content.isSelected
         CATransaction.commit()
+        checkBadge.isHidden = !content.isSelected
 
         missingView.isHidden = !isMissing
         missingView.showsDashedBorder = !isGlass
@@ -359,7 +376,7 @@ private final class MissingPlaceholderView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard showsDashedBorder else { return }
         let inset = bounds.insetBy(dx: 4, dy: 4)
-        let border = NSBezierPath(roundedRect: inset, xRadius: 5, yRadius: 5)
+        let border = NSBezierPath(roundedRect: inset, xRadius: 6, yRadius: 6)
         border.setLineDash([4, 3], count: 2, phase: 0)
         NSColor.white.withAlphaComponent(0.24).setStroke()
         border.lineWidth = 1
