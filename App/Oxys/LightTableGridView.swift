@@ -57,6 +57,7 @@ private final class LightTableCollectionView: NSCollectionView {
     var onPerformDrop: ((any NSDraggingInfo) -> Bool)?
     var onDropExited: (() -> Void)?
     var onPinchToPreview: ((NSPoint) -> Void)?
+    var onBackgroundClick: (() -> Void)?
     private var pinchTracker = PinchNavigationTracker()
 
     override func mouseDown(with event: NSEvent) {
@@ -64,6 +65,11 @@ private final class LightTableCollectionView: NSCollectionView {
             window?.makeFirstResponder(nil)
         } else if window?.firstResponder is NSControl {
             window?.makeFirstResponder(nil)
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        if indexPathForItem(at: point) == nil,
+           event.modifierFlags.isDisjoint(with: [.shift, .command]) {
+            onBackgroundClick?()
         }
         super.mouseDown(with: event)
     }
@@ -88,13 +94,14 @@ private final class LightTableCollectionView: NSCollectionView {
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         if let clipView = enclosingScrollView?.contentView {
             let pointInClip = clipView.convert(sender.draggingLocation, from: nil)
+            let yInViewport = pointInClip.y - clipView.bounds.minY
             let edgeMargin: CGFloat = 36
             let scrollStep: CGFloat = 18
-            if pointInClip.y < edgeMargin {
+            if yInViewport < edgeMargin {
                 let targetY = max(0, clipView.bounds.minY - scrollStep)
                 clipView.scroll(to: NSPoint(x: 0, y: targetY))
                 enclosingScrollView?.reflectScrolledClipView(clipView)
-            } else if pointInClip.y > clipView.bounds.height - edgeMargin {
+            } else if yInViewport > clipView.bounds.height - edgeMargin {
                 let maxY = max(0, bounds.height - clipView.bounds.height)
                 let targetY = min(maxY, clipView.bounds.minY + scrollStep)
                 clipView.scroll(to: NSPoint(x: 0, y: targetY))
@@ -255,6 +262,7 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
     private var wantedEdge = 0
     private var shownRevision = -1
     private var shownStep = -1
+    private var shownColumns: LightTableColumns?
     private var shownSelection: Set<LightTableItemID> = []
     private var shownActive: LightTableItemID?
     private var shownActiveIndex: Int?
@@ -282,6 +290,11 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
         collection.onValidateDrop = { [weak self] info in self?.validateDrop(info) ?? [] }
         collection.onPerformDrop = { [weak self] info in self?.performDrop(info) ?? false }
         collection.onDropExited = { [weak self] in self?.hideDropIndicator() }
+        collection.onBackgroundClick = { [weak self] in
+            if self?.model.state.selectedIDs.isEmpty == false {
+                self?.model.selectNone()
+            }
+        }
         collection.onPinchToPreview = { [weak self, weak collection] point in
             guard let self, let collection else { return }
             if let indexPath = collection.indexPathForItem(at: point),
@@ -365,9 +378,11 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
         let newActive = model.state.activeID
 
         let stepChanged = newStep != shownStep
-        let listOrLayoutChanged = forceReload || newRevision != shownRevision || stepChanged
+        let columnsChanged = model.state.columns != shownColumns
+        let listOrLayoutChanged = forceReload || newRevision != shownRevision || stepChanged || columnsChanged
         shownRevision = newRevision
         shownStep = newStep
+        shownColumns = model.state.columns
 
         var listReordered = false
         if listOrLayoutChanged {
@@ -405,7 +420,7 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
         }
 
         if let newActiveIndex,
-           (selectionOrActiveChanged || stepChanged || (listReordered && newActiveIndex != shownActiveIndex)) {
+           (selectionOrActiveChanged || stepChanged || columnsChanged || (listReordered && newActiveIndex != shownActiveIndex)) {
             scrollToIndex(newActiveIndex)
         }
         shownActiveIndex = newActiveIndex
@@ -669,6 +684,10 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
             return []
         }
 
+        if items.isEmpty {
+            hideDropIndicator()
+            return isReorder ? .move : .copy
+        }
         let point = collectionView.convert(draggingInfo.draggingLocation, from: nil)
         let slot = layout.geometry.dropIndex(at: point, count: items.count)
         showDropIndicator(at: slot)
@@ -730,24 +749,31 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
     }
 }
 
-/// Right-click context menu for Light Table items.
+/// Right-click context menu for Light Table items (grid and Sequence Preview).
 @MainActor
-private final class LightTableContextMenu: NSObject {
+final class LightTableContextMenu: NSObject {
     private unowned let model: LightTableModel
 
     init(model: LightTableModel) {
         self.model = model
     }
 
-    func menu() -> NSMenu {
+    func menu(inPreview: Bool = false) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let preview = NSMenuItem(title: "Preview", action: #selector(openPreview), keyEquivalent: "")
-        preview.target = self
-        preview.image = NSImage(systemSymbolName: "eye", accessibilityDescription: nil)
-        preview.isEnabled = !model.actionItems.isEmpty
-        menu.addItem(preview)
+        if inPreview {
+            let back = NSMenuItem(title: "Back to Light Table", action: #selector(closePreview), keyEquivalent: "")
+            back.target = self
+            back.image = NSImage(systemSymbolName: "rectangle.3.group", accessibilityDescription: nil)
+            menu.addItem(back)
+        } else {
+            let preview = NSMenuItem(title: "Preview", action: #selector(openPreview), keyEquivalent: "")
+            preview.target = self
+            preview.image = NSImage(systemSymbolName: "eye", accessibilityDescription: nil)
+            preview.isEnabled = !model.actionItems.isEmpty
+            menu.addItem(preview)
+        }
 
         menu.addItem(.separator())
 
@@ -789,17 +815,21 @@ private final class LightTableContextMenu: NSObject {
         labelRoot.submenu = labelMenu
         menu.addItem(labelRoot)
 
-        menu.addItem(.separator())
+        if !inPreview {
+            menu.addItem(.separator())
 
-        let back = NSMenuItem(title: "Move Backward", action: #selector(moveBackward), keyEquivalent: "")
-        back.target = self
-        back.image = NSImage(systemSymbolName: "arrow.left", accessibilityDescription: nil)
-        menu.addItem(back)
+            let back = NSMenuItem(title: "Move Backward", action: #selector(moveBackward), keyEquivalent: "")
+            back.target = self
+            back.image = NSImage(systemSymbolName: "arrow.left", accessibilityDescription: nil)
+            back.isEnabled = model.canNudgeBackward
+            menu.addItem(back)
 
-        let forward = NSMenuItem(title: "Move Forward", action: #selector(moveForward), keyEquivalent: "")
-        forward.target = self
-        forward.image = NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil)
-        menu.addItem(forward)
+            let forward = NSMenuItem(title: "Move Forward", action: #selector(moveForward), keyEquivalent: "")
+            forward.target = self
+            forward.image = NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil)
+            forward.isEnabled = model.canNudgeForward
+            menu.addItem(forward)
+        }
 
         menu.addItem(.separator())
 
@@ -831,6 +861,20 @@ private final class LightTableContextMenu: NSObject {
         editItem.isEnabled = !model.availableActionItems.isEmpty && model.editors.defaultEditor != nil
         menu.addItem(editItem)
 
+        let editInMenu = NSMenu()
+        for editor in model.editors.editors {
+            let item = NSMenuItem(title: editor.name, action: #selector(openInEditor(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = editor.id
+            item.isEnabled = !model.availableActionItems.isEmpty && model.editors.isInstalled(editor)
+            editInMenu.addItem(item)
+        }
+        let editInRoot = NSMenuItem(title: "Edit In", action: nil, keyEquivalent: "")
+        editInRoot.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
+        editInRoot.submenu = editInMenu
+        editInRoot.isEnabled = !model.availableActionItems.isEmpty
+        menu.addItem(editInRoot)
+
         let exportItem = NSMenuItem(title: "Export…", action: #selector(export), keyEquivalent: "")
         exportItem.target = self
         exportItem.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
@@ -849,6 +893,7 @@ private final class LightTableContextMenu: NSObject {
     }
 
     @objc private func openPreview() { model.openPreview() }
+    @objc private func closePreview() { model.closePreview() }
     @objc private func setRating(_ sender: NSMenuItem) { model.applyCull(.setRating(sender.tag)) }
     @objc private func toggleReject() { model.applyCull(.toggleReject) }
     @objc private func toggleLabel(_ sender: NSMenuItem) {
@@ -862,6 +907,11 @@ private final class LightTableContextMenu: NSObject {
     @objc private func copyPath() { model.copyPath() }
     @objc private func editDefault() {
         if let editor = model.editors.defaultEditor { model.edit(in: editor) }
+    }
+    @objc private func openInEditor(_ sender: NSMenuItem) {
+        guard let editorID = sender.representedObject as? String,
+              let editor = model.editors.editors.first(where: { $0.id == editorID }) else { return }
+        model.edit(in: editor)
     }
     @objc private func export() { model.exportSequence() }
     @objc private func remove() { model.removeSelectedOrActive() }

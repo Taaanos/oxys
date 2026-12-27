@@ -25,6 +25,7 @@ struct OxysApp: App {
                 .frame(minWidth: 540, minHeight: 380)
         }
         .defaultSize(width: 1020, height: 700)
+        .commandsRemoved()
 
         Settings {
             SettingsView(store: store)

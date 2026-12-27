@@ -43,3 +43,16 @@ private func k(_ key: PhysicalKey, _ mods: KeyModifiers = []) -> Shortcut { Shor
     #expect(SessionCommandRules.toggleLightTableTitle(allOnLightTable: false) == "Add to Light Table")
     #expect(SessionCommandRules.toggleLightTableTitle(allOnLightTable: true) == "Remove from Light Table")
 }
+
+@Test func undoAndRedoStayEnabledWhenLightTableIsEmpty() {
+    let emptyWindow = CommandContext(mode: .grid, hasPhotos: false, hasWindow: true)
+    let closedWindow = CommandContext(mode: .grid, hasPhotos: false, hasWindow: false)
+    let modalOpen = CommandContext(mode: .grid, hasPhotos: false, hasWindow: true, hasModal: true)
+
+    for id: CommandID in ["edit.undo", "edit.redo"] {
+        let cmd = CommandTable.standard[id]
+        #expect(cmd?.isEnabled(in: emptyWindow) == true)
+        #expect(cmd?.isEnabled(in: closedWindow) == false)
+        #expect(cmd?.isEnabled(in: modalOpen) == false)
+    }
+}

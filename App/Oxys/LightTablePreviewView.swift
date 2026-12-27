@@ -12,6 +12,7 @@ struct LightTablePreviewView: View {
     @State private var previewImage: CGImage?
     @State private var loadFailure: String?
     @State private var loadedItemID: LightTableItemID?
+    @State private var contextMenu: LightTableContextMenu?
 
     var body: some View {
         let item = model.currentPreviewItem
@@ -37,6 +38,18 @@ struct LightTablePreviewView: View {
                     ProgressView()
                         .controlSize(.regular)
                 }
+            }
+
+            if let item, !item.isVideo {
+                LightTablePhotoGestureOverlay(
+                    onContextMenu: {
+                        let builder = contextMenu ?? LightTableContextMenu(model: model)
+                        contextMenu = builder
+                        return builder.menu(inPreview: true)
+                    },
+                    onSwipe: { delta in model.stepPreview(by: delta > 0 ? 1 : -1) },
+                    onPinchToGrid: { model.closePreview() }
+                )
             }
         }
         .overlay(alignment: .topLeading) {
@@ -68,10 +81,12 @@ struct LightTablePreviewView: View {
                             Text(item.fileName)
                                 .font(.callout.monospaced())
                                 .lineLimit(1)
+                                .truncationMode(.middle)
                             if let position {
                                 Text(position.badgeText)
                                     .font(.callout.monospacedDigit())
                                     .foregroundStyle(Plate.secondary)
+                                    .fixedSize()
                             }
                             if item.isPair {
                                 Text("RAW+JPEG")
@@ -101,6 +116,10 @@ struct LightTablePreviewView: View {
         }
         .task(id: item?.id) {
             await loadPreview(for: item)
+        }
+        .onChange(of: model.video.state.duration) { _, newDuration in
+            guard let newDuration, let item = model.currentPreviewItem, item.isVideo, item.videoDuration == nil else { return }
+            model.cacheVideoDuration(newDuration, for: item.id)
         }
         .onDisappear {
             model.video.clear()
@@ -140,19 +159,32 @@ struct LightTablePreviewView: View {
             return
         }
 
-        // Show disk thumbnail immediately while full screen-size image decodes.
-        let key = model.thumbnailKey(for: item, edge: FrameLoader.thumbnailEdge)
-        if let cached = FrameLoader.sharedThumbnails.thumbnail(
-            path: key.frame.url.path,
-            size: key.frame.fileSize,
-            modified: key.frame.modified,
-            longEdge: FrameLoader.thumbnailEdge
-        ) {
-            previewImage = cached.image.upright(cached.orientation) ?? cached.image
+        // Show an in-memory or disk thumbnail immediately while the full screen-size image decodes.
+        var immediateThumb: CGImage?
+        for tier in [GridThumbnailTier.large, .medium, .standard] {
+            let memKey = model.thumbnailKey(for: item, edge: tier.longEdge)
+            if let hit = model.photoLoader.image(for: memKey) {
+                immediateThumb = hit
+                break
+            }
+        }
+        if let immediateThumb {
+            previewImage = immediateThumb
             loadedItemID = item.id
         } else {
-            previewImage = nil
-            loadedItemID = nil
+            let key = model.thumbnailKey(for: item, edge: FrameLoader.thumbnailEdge)
+            if let cached = FrameLoader.sharedThumbnails.thumbnail(
+                path: key.frame.url.path,
+                size: key.frame.fileSize,
+                modified: key.frame.modified,
+                longEdge: FrameLoader.thumbnailEdge
+            ) {
+                previewImage = cached.image.upright(cached.orientation) ?? cached.image
+                loadedItemID = item.id
+            } else {
+                previewImage = nil
+                loadedItemID = nil
+            }
         }
 
         let scale = model.attachedWindow?.backingScaleFactor ?? 2
@@ -188,7 +220,7 @@ struct LightTablePreviewView: View {
 
     private func spokenLabel(for item: LightTableItem, position: PhotoPosition?) -> String {
         [
-            position.map { "Position \($0.index + 1) of \($0.total)" },
+            position.map { "Position \($0.index) of \($0.total)" },
             item.fileName,
             item.availability == .missing ? "missing file" : nil,
             item.isVideo ? "video" : nil,
@@ -204,6 +236,7 @@ private struct LightTableVideoStage: View {
     let item: LightTableItem
     let video: LoupeVideoController
     let model: LightTableModel
+    @State private var contextMenu: LightTableContextMenu?
 
     var body: some View {
         let photo = Photo(
@@ -215,10 +248,74 @@ private struct LightTableVideoStage: View {
         LoupeVideoStage(
             photo: photo,
             video: video,
-            onContextMenu: { nil },
+            onContextMenu: {
+                let builder = contextMenu ?? LightTableContextMenu(model: model)
+                contextMenu = builder
+                return builder.menu(inPreview: true)
+            },
             onBeginFileDrag: { _, _ in false },
             onSwipe: { delta in model.stepPreview(by: delta > 0 ? 1 : -1) },
             onPinchToGrid: { model.closePreview() }
         )
+    }
+}
+
+private struct LightTablePhotoGestureOverlay: NSViewRepresentable {
+    let onContextMenu: @MainActor () -> NSMenu?
+    let onSwipe: @MainActor (Int) -> Void
+    let onPinchToGrid: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> GestureOverlayView {
+        let view = GestureOverlayView()
+        view.onContextMenu = onContextMenu
+        view.onSwipe = onSwipe
+        view.onPinchToGrid = onPinchToGrid
+        return view
+    }
+
+    func updateNSView(_ view: GestureOverlayView, context: Context) {
+        view.onContextMenu = onContextMenu
+        view.onSwipe = onSwipe
+        view.onPinchToGrid = onPinchToGrid
+    }
+
+    @MainActor
+    final class GestureOverlayView: NSView {
+        var onContextMenu: (@MainActor () -> NSMenu?)?
+        var onSwipe: (@MainActor (Int) -> Void)?
+        var onPinchToGrid: (@MainActor () -> Void)?
+        private var swipeTracker = SwipeTracker()
+        private var pinchTracker = PinchNavigationTracker()
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            onContextMenu?()
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            guard event.hasPreciseScrollingDeltas, let onSwipe, let phase = gesturePhase(event.phase) else { return }
+            if let step = swipeTracker.update(phase: phase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+                                              isMomentum: event.momentumPhase != []) {
+                onSwipe(step)
+            }
+        }
+
+        override func magnify(with event: NSEvent) {
+            guard let onPinchToGrid, let phase = gesturePhase(event.phase) else { return }
+            if event.magnification <= 0 || phase != .changed {
+                if pinchTracker.update(phase: phase, magnification: event.magnification) == -1 {
+                    onPinchToGrid()
+                }
+            } else {
+                pinchTracker.reset()
+            }
+        }
+
+        private func gesturePhase(_ phase: NSEvent.Phase) -> SwipeTracker.Phase? {
+            if phase.contains(.began) || phase.contains(.mayBegin) { return .began }
+            if phase.contains(.changed) { return .changed }
+            if phase.contains(.ended) { return .ended }
+            if phase.contains(.cancelled) { return .cancelled }
+            return nil
+        }
     }
 }

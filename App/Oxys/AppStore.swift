@@ -171,12 +171,25 @@ final class AppStore {
         let lightTable = LightTableModel(
             folderRegistry: folderRegistry,
             editors: editors,
+            localSend: localSend,
             keymap: keymapStore.resolved,
             fallbackCommands: center,
             store: lightTableStore
         )
         self.lightTable = lightTable
         lightTable.onShowWindow = { [weak self] in self?.showLightTableWindow() }
+        lightTable.onOpenFolder = { [weak self] in
+            guard let self, let url = chooseFolderURL() else { return }
+            openInNewWindow(OpenTarget(folder: url))
+        }
+        lightTable.onOpenInNewTab = { [weak self] in
+            guard let self, let url = chooseFolderURL(prompt: "Open in New Tab") else { return }
+            openInNewTab(OpenTarget(folder: url))
+        }
+        lightTable.onOpenInNewWindow = { [weak self] in
+            guard let self, let url = chooseFolderURL(prompt: "Open in New Window") else { return }
+            openInNewWindow(OpenTarget(folder: url))
+        }
         folderRegistry.onPhotosUpdated = { [weak self] photos in
             self?.lightTable.syncMetadata(from: photos)
         }
@@ -434,6 +447,7 @@ final class AppStore {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.fallbackCommands.bumpLayoutRevision()
+                self.lightTable.commands.bumpLayoutRevision()
                 for session in self.openSessions {
                     session.commands.bumpLayoutRevision()
                 }
@@ -443,6 +457,7 @@ final class AppStore {
 
     private func cancelAllHeldKeys() {
         fallbackCommands.cancelHeldKeys()
+        lightTable.commands.cancelHeldKeys()
         for session in openSessions {
             session.commands.cancelHeldKeys()
         }

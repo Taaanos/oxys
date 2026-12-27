@@ -13,25 +13,22 @@ struct LightTableWindowView: View {
         ZStack {
             Color(white: LoupeView.canvasGray)
 
-            if model.isEmpty {
-                ContentUnavailableView {
-                    Label("Light Table is Empty", systemImage: "rectangle.3.group")
-                } description: {
-                    let toggleHint = model.fallbackCommands.keyText("cull.toggleLightTable")
-                    let keyPhrase = toggleHint.isEmpty ? "the Light Table shortcut" : toggleHint
-                    Text("Press \(keyPhrase) in Grid, Loupe, or Compare, or drag photos and videos here to build a sequence.")
-                }
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .dropDestination(for: URL.self) { urls, _ in
-                    guard !urls.isEmpty else { return false }
-                    model.insert(urls: urls, at: nil)
-                    return true
-                }
-            } else if model.previewItemID != nil {
+            if model.previewItemID != nil {
                 LightTablePreviewView(model: model)
             } else {
                 LightTableGridView(model: model)
+                if model.isEmpty {
+                    ContentUnavailableView {
+                        Label("Light Table is Empty", systemImage: "rectangle.3.group")
+                    } description: {
+                        let toggleHint = model.fallbackCommands.keyText("cull.toggleLightTable")
+                        let keyPhrase = toggleHint.isEmpty ? "the Light Table shortcut" : toggleHint
+                        Text("Press \(keyPhrase) in Grid, Loupe, or Compare, or drag photos and videos here to build a sequence.")
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
+                }
             }
         }
         .overlay { HUDView(hud: .shared) }
@@ -97,6 +94,7 @@ private struct LightTableToolbar: CustomizableToolbarContent {
             .pickerStyle(.segmented)
             .help("Layout columns: 1 (⌘1), 2 (⌘2), 3 (⌘3), Auto (⌘0)")
             .accessibilityLabel("Light Table columns")
+            .disabled(model.previewItemID != nil)
         }
         ToolbarSpacer(.flexible)
         ToolbarItem(id: "sort") {
@@ -235,55 +233,104 @@ private struct LightTableWindowAccessor: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { [weak view] in
-            if let window = view?.window {
-                context.coordinator.attach(window)
-            }
+    func makeNSView(context: Context) -> HostView {
+        let view = HostView()
+        view.onWindow = { window in
+            context.coordinator.attach(window)
         }
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) {
+    func updateNSView(_ view: HostView, context: Context) {
+        view.onWindow = { window in
+            context.coordinator.attach(window)
+        }
         if let window = view.window {
             context.coordinator.attach(window)
         }
     }
 
-    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+    static func dismantleNSView(_ view: HostView, coordinator: Coordinator) {
+        view.onWindow = nil
         coordinator.detach()
+    }
+
+    @MainActor
+    final class HostView: NSView {
+        var onWindow: (@MainActor (NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window {
+                onWindow?(window)
+            }
+        }
     }
 
     @MainActor
     final class Coordinator {
         let model: LightTableModel
         private weak var window: NSWindow?
-        private var closeObserver: Any?
+        private var observers: [NSObjectProtocol] = []
 
         init(model: LightTableModel) {
             self.model = model
         }
 
         func attach(_ window: NSWindow) {
-            guard self.window !== window else { return }
+            if self.window === window {
+                if model.attachedWindow !== window {
+                    model.attachWindow(window)
+                }
+                return
+            }
             detach()
             self.window = window
             model.attachWindow(window)
-            closeObserver = NotificationCenter.default.addObserver(
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(
                 forName: NSWindow.willCloseNotification,
                 object: window,
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.model.windowWillClose() }
-            }
+            })
+            observers.append(center.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window else { return }
+                    if self.model.attachedWindow !== window {
+                        self.model.attachWindow(window)
+                    } else {
+                        self.model.reconcileAvailability()
+                    }
+                }
+            })
+            observers.append(center.addObserver(
+                forName: NSWindow.didBecomeMainNotification,
+                object: window,
+                queue: .main
+            ) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window else { return }
+                    if self.model.attachedWindow !== window {
+                        self.model.attachWindow(window)
+                    } else {
+                        self.model.reconcileAvailability()
+                    }
+                }
+            })
         }
 
         func detach() {
-            if let closeObserver {
-                NotificationCenter.default.removeObserver(closeObserver)
-                self.closeObserver = nil
+            let center = NotificationCenter.default
+            for observer in observers {
+                center.removeObserver(observer)
             }
+            observers.removeAll()
             window = nil
         }
     }

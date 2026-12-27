@@ -23,6 +23,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
     private let estimator: ExportSizeEstimator
     private let layoutLock: Mutex<ExportLayout>
     private let showsSequencePrefix: Bool
+    private let hasRawSources: Bool
 
     private let menu = NSPopUpButton(frame: .zero, pullsDown: false)
     private let caption = NSTextField(wrappingLabelWithString: "")
@@ -62,6 +63,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
     private var sizingMode: ExportSizingMode
     private var maxFileSizeMB: Double
 
+    private var formatRow: NSGridRow?
     private var sizingModeRow: NSGridRow?
     private var qualityRow: NSGridRow?
     private var estimateRow: NSGridRow?
@@ -69,6 +71,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
     private var maxSizeHintRow: NSGridRow?
     private var layoutRow: NSGridRow?
     private var sequencePrefixRow: NSGridRow?
+    private var removePrivateRow: NSGridRow?
 
     private var estimateState: ExportEstimateState = .idle
     private var estimateTask: Task<Void, Never>?
@@ -81,6 +84,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         self.sources = sources
         self.sessionFolders = sessionFolders
         self.showsSequencePrefix = showsSequencePrefix
+        self.hasRawSources = sources.contains { PhotoFormat(pathExtension: $0.pathExtension)?.isRaw == true }
         let samplePrefix = SequencePrefix.prefix(oneBasedIndex: 1, total: max(1, sources.count))
         let secondPrefix = SequencePrefix.prefix(oneBasedIndex: 2, total: max(1, sources.count))
         self.sequencePrefixCheckbox = NSButton(
@@ -275,7 +279,9 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
 
     @objc private func removePrivateChanged() {
         if selectedFormat.isDeveloped && sizingMode == .quality {
+            if !copyOnlyLightTable {
             scheduleEstimate(immediate: true)
+        }
         }
     }
 
@@ -331,8 +337,28 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         }
     }
 
+    private var copyOnlyLightTable: Bool {
+        showsSequencePrefix && !hasRawSources
+    }
+
     private func applyCurrentState(triggerEstimate: Bool, clearPreviousEstimate: Bool = false) {
         let format = selectedFormat
+        if copyOnlyLightTable {
+            caption.stringValue = "Non-RAW photos and videos are copied directly without re-encoding."
+            menu.setAccessibilityHelp(caption.stringValue)
+            formatRow?.isHidden = true
+            sizingModeRow?.isHidden = true
+            qualityRow?.isHidden = true
+            estimateRow?.isHidden = true
+            maxSizeRow?.isHidden = true
+            maxSizeHintRow?.isHidden = true
+            layoutRow?.isHidden = true
+            sequencePrefixRow?.isHidden = false
+            removePrivateRow?.isHidden = true
+            if triggerEstimate { cancelEstimate() }
+            return
+        }
+
         caption.stringValue = Self.detail(format)
         menu.setAccessibilityHelp(Self.detail(format))
 
@@ -340,6 +366,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         let showQuality = showDeveloped && sizingMode == .quality
         let showMaxSize = showDeveloped && sizingMode == .maxFileSize
 
+        formatRow?.isHidden = false
         sizingModeRow?.isHidden = !showDeveloped
         qualityRow?.isHidden = !showQuality
         estimateRow?.isHidden = !showQuality
@@ -347,6 +374,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         maxSizeHintRow?.isHidden = !showMaxSize
         layoutRow?.isHidden = sessionFolders.count < 2
         sequencePrefixRow?.isHidden = !showsSequencePrefix
+        removePrivateRow?.isHidden = false
 
         if format == .developedHEIC {
             let pct = Int(round(heicQuality * 100))
@@ -527,6 +555,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         grid.row(at: 4).yPlacement = .center
         grid.row(at: 5).yPlacement = .center
         grid.row(at: 7).yPlacement = .center
+        formatRow = grid.row(at: 0)
         sizingModeRow = grid.row(at: 2)
         qualityRow = grid.row(at: 3)
         estimateRow = grid.row(at: 4)
@@ -534,6 +563,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         maxSizeHintRow = grid.row(at: 6)
         layoutRow = grid.row(at: 7)
         sequencePrefixRow = grid.row(at: 8)
+        removePrivateRow = grid.row(at: 9)
         grid.translatesAutoresizingMaskIntoConstraints = false
 
         // Measure the tallest state across all (format, compression mode) pairs so switching never resizes or clips.
@@ -567,7 +597,9 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         ])
         panel.accessoryView = container
 
-        scheduleEstimate(immediate: true)
+        if !copyOnlyLightTable {
+            scheduleEstimate(immediate: true)
+        }
         defer {
             cancelEstimate()
             let estimator = self.estimator

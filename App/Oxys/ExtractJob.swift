@@ -10,10 +10,21 @@ import SwiftUI
 @MainActor
 @Observable
 final class ExtractJob {
+    enum ExportKind {
+        case photos(ExportFormat)
+        case lightTable(ExportFormat, hasRaw: Bool)
+
+        var format: ExportFormat {
+            switch self {
+            case .photos(let format), .lightTable(let format, _): format
+            }
+        }
+    }
+
     enum State {
         case idle
-        case running(format: ExportFormat, done: Int, total: Int, folder: URL)
-        case finished(format: ExportFormat, summary: ExportSummary)
+        case running(kind: ExportKind, done: Int, total: Int, folder: URL)
+        case finished(kind: ExportKind, summary: ExportSummary)
     }
 
     private(set) var state = State.idle
@@ -35,7 +46,8 @@ final class ExtractJob {
                sidecars: [URL: URL], removePrivate: Bool = false, finished: @escaping @MainActor @Sendable (String) -> Void) {
         guard !isRunning, !sources.isEmpty else { return }
         cancelFlag.set(false)
-        state = .running(format: format, done: 0, total: sources.count, folder: folder)
+        let kind: ExportKind = .photos(format)
+        state = .running(kind: kind, done: 0, total: sources.count, folder: folder)
         let flag = cancelFlag
         Task.detached(priority: .utility) { [weak self] in
             let lastReport = Mutex(ContinuousClock.now)
@@ -63,8 +75,8 @@ final class ExtractJob {
                                                     removePrivate: removePrivate, progress: progress, isCancelled: cancelled)
             }
             await MainActor.run {
-                self?.state = .finished(format: format, summary: summary)
-                finished(Self.spoken(summary, format: format))
+                self?.state = .finished(kind: kind, summary: summary)
+                finished(Self.spoken(summary, kind: kind))
             }
         }
     }
@@ -83,7 +95,8 @@ final class ExtractJob {
     ) {
         guard !isRunning, !items.isEmpty else { return }
         cancelFlag.set(false)
-        state = .running(format: format, done: 0, total: items.count, folder: folder)
+        let kind: ExportKind = .lightTable(format, hasRaw: items.contains { $0.format.isRaw })
+        state = .running(kind: kind, done: 0, total: items.count, folder: folder)
         let flag = cancelFlag
         Task.detached(priority: .utility) { [weak self] in
             let lastReport = Mutex(ContinuousClock.now)
@@ -110,16 +123,16 @@ final class ExtractJob {
                 isCancelled: cancelled
             )
             await MainActor.run {
-                self?.state = .finished(format: format, summary: summary)
-                finished(Self.spoken(summary, format: format))
+                self?.state = .finished(kind: kind, summary: summary)
+                finished(Self.spoken(summary, kind: kind))
             }
         }
     }
 
     private func report(_ done: Int) {
         // A late update must not overwrite the summary.
-        guard case .running(let format, _, let total, let folder) = state else { return }
-        state = .running(format: format, done: done, total: total, folder: folder)
+        guard case .running(let kind, _, let total, let folder) = state else { return }
+        state = .running(kind: kind, done: done, total: total, folder: folder)
     }
 
     /// `⌘.` and the Cancel button. The file being written ends whole; the next one is not started.
@@ -134,7 +147,15 @@ final class ExtractJob {
         return plural ? name + "s" : name
     }
 
-    static func spoken(_ s: ExportSummary, format: ExportFormat) -> String {
+    static func spoken(_ s: ExportSummary, kind: ExportKind) -> String {
+        if case .lightTable(_, let hasRaw) = kind, !hasRaw {
+            let itemWord = s.written == 1 ? "item" : "items"
+            var parts = [s.cancelled ? "Export canceled. \(s.written.formatted()) of \(s.total.formatted()) items saved"
+                         : "Exported \(s.written.formatted()) \(itemWord)"]
+            if !s.failed.isEmpty { parts.append("\(s.failed.count.formatted()) failed") }
+            return parts.joined(separator: ", ")
+        }
+        let format = kind.format
         var parts = [s.cancelled ? "Export canceled. \(s.written.formatted()) of \(s.total.formatted()) \(noun(format, plural: true)) saved"
                      : "Exported \(s.written.formatted()) \(noun(format, plural: s.written != 1))"]
         if !s.withoutEmbeddedJPEG.isEmpty { parts.append("\(s.withoutEmbeddedJPEG.count.formatted()) with no embedded JPEG") }
@@ -157,9 +178,15 @@ struct ExtractPlate: View {
             switch job.state {
             case .idle:
                 EmptyView()
-            case .running(let format, let done, let total, let folder):
+            case .running(let kind, let done, let total, let folder):
+                let heading: String = switch kind {
+                case .photos(let format):
+                    "\(format.isDeveloped ? "Developing" : "Extracting") \(ExtractJob.noun(format, plural: true)) to \(folder.lastPathComponent)"
+                case .lightTable:
+                    "Exporting Light Table to \(folder.lastPathComponent)"
+                }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(format.isDeveloped ? "Developing" : "Extracting") \(ExtractJob.noun(format, plural: true)) to \(folder.lastPathComponent)")
+                    Text(heading)
                         .font(.callout.weight(.semibold))
                     ProgressView(value: Double(done), total: Double(max(total, 1)))
                         .tint(.white)
@@ -172,8 +199,8 @@ struct ExtractPlate: View {
                     }
                     .font(.callout)
                 }
-            case .finished(let format, let summary):
-                SummaryView(format: format, summary: summary, job: job)
+            case .finished(let kind, let summary):
+                SummaryView(format: kind.format, summary: summary, job: job)
             }
         }
         .padding(12)

@@ -72,7 +72,7 @@ public final class LightTableSidecarBridge {
             // Source folder window is closed: inspect sidecar on disk so we respect unknown labels and SelectionSets.
             let sidecarState = readSidecarState(for: item, naming: naming)
             guard sidecarState.info.problem == nil else { continue }
-            let before = item.decision
+            let before = sidecarState.decision ?? item.decision
             let after = action.applied(to: before)
             guard after != before else { continue }
             let preservationBefore = sidecarState.info.labelPreservation

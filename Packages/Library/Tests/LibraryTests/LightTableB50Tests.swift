@@ -312,4 +312,77 @@ struct LightTableB50Tests {
         let urls = bridge.transferURLs(for: [pairItem, missingItem], naming: .stem)
         #expect(Set(urls.map(\.lastPathComponent)) == ["DSC_0001.ARW", "DSC_0001.JPG", "DSC_0001.xmp"])
     }
+
+    @Test func positionMatchesDisplayOrderWithOneBasedIndexing() {
+        let dir = URL(fileURLWithPath: "/tmp/oxys-lt-pos", isDirectory: true)
+        let c = makeB50Item("C.HEIC", folder: dir, format: .heic)
+        let a = makeB50Item("A.HEIC", folder: dir, format: .heic)
+        let b = makeB50Item("B.HEIC", folder: dir, format: .heic)
+        let missing = makeB50Item("MISSING.HEIC", folder: dir, format: .heic)
+
+        let custom = LightTableState(items: [c, a, b])
+        #expect(custom.position(of: c.id) == PhotoPosition(index: 1, total: 3))
+        #expect(custom.position(of: a.id) == PhotoPosition(index: 2, total: 3))
+        #expect(custom.position(of: b.id) == PhotoPosition(index: 3, total: 3))
+        #expect(custom.position(of: missing.id) == nil)
+
+        let sorted = custom.applying(.setSort(LightTableSort(field: .filename, direction: .ascending))).state
+        #expect(sorted.position(of: a.id) == PhotoPosition(index: 1, total: 3))
+        #expect(sorted.position(of: b.id) == PhotoPosition(index: 2, total: 3))
+        #expect(sorted.position(of: c.id) == PhotoPosition(index: 3, total: 3))
+    }
+
+    @Test func canNudgeRespectsSequenceEdgesAndSelection() {
+        let dir = URL(fileURLWithPath: "/tmp/oxys-lt-nudge", isDirectory: true)
+        let a = makeB50Item("A.JPG", folder: dir)
+        let b = makeB50Item("B.JPG", folder: dir)
+        let c = makeB50Item("C.JPG", folder: dir)
+
+        let single = LightTableState(items: [a])
+        #expect(!single.canNudge(ids: [a.id], direction: .backward))
+        #expect(!single.canNudge(ids: [a.id], direction: .forward))
+
+        let three = LightTableState(items: [a, b, c])
+        #expect(!three.canNudge(ids: [a.id], direction: .backward))
+        #expect(three.canNudge(ids: [a.id], direction: .forward))
+        #expect(three.canNudge(ids: [b.id], direction: .backward))
+        #expect(three.canNudge(ids: [b.id], direction: .forward))
+        #expect(three.canNudge(ids: [c.id], direction: .backward))
+        #expect(!three.canNudge(ids: [c.id], direction: .forward))
+        #expect(!three.canNudge(ids: [a.id, b.id], direction: .backward))
+        #expect(three.canNudge(ids: [a.id, b.id], direction: .forward))
+    }
+
+    @MainActor @Test func sidecarBridgePreservesExistingOnDiskSelectionSetsWhenFolderClosed() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("oxys-lt-closed-xmp-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let file = root.appendingPathComponent("IMG_3001.ARW")
+        try Data("raw".utf8).write(to: file)
+        let sidecar = root.appendingPathComponent("IMG_3001.xmp")
+        let initialEdit = SidecarEdit(rating: 2, label: .set("Green"), selectionSets: .replace(["Selects"]))
+        guard case .written = SidecarWriter.write(initialEdit, to: SidecarTarget(primary: sidecar)) else {
+            Issue.record("Expected initial sidecar write to succeed")
+            return
+        }
+
+        // Simulate stale cached item decision (.none) while source folder is closed.
+        let staleItem = LightTableItem(primaryURL: file, format: .arw, decision: .none)
+        let bridge = LightTableSidecarBridge(registry: FolderSourceRegistry())
+        let (updated, step) = bridge.apply(.setRating(4), to: [staleItem], naming: .stem)
+        bridge.flushSidecarWrites()
+
+        #expect(updated.count == 1)
+        #expect(step != nil)
+        #expect(updated[0].decision.rating == 4)
+        #expect(updated[0].decision.label == .green)
+        #expect(updated[0].decision.sets == Set([SelectionSet("Selects")!]))
+
+        let parsed = try XMPReader.parse(Data(contentsOf: sidecar))
+        #expect(parsed.rating == 4)
+        #expect(parsed.label == "Green")
+        #expect(SelectionSet.extract(from: parsed) == Set([SelectionSet("Selects")!]))
+    }
 }

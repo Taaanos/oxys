@@ -495,6 +495,16 @@ public struct LightTableState: Sendable, Equatable {
         }
     }
 
+    public func position(of id: LightTableItemID) -> PhotoPosition? {
+        let ids = displayedIDs
+        guard let idx = ids.firstIndex(of: id) else { return nil }
+        return PhotoPosition(zeroBasedIndex: idx, total: ids.count)
+    }
+
+    public func canNudge(ids: Set<LightTableItemID>, direction: LightTableNudgeDirection) -> Bool {
+        applying(.nudge(ids: ids, direction: direction)).undoStep != nil
+    }
+
     public var displayedItems: [LightTableItem] {
         displayedIDs.compactMap { itemsByID[$0] }
     }

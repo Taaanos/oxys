@@ -93,9 +93,9 @@ public struct CommandTable: Sendable {
                 keys: [Shortcut(.position(.s), [.command, .shift])], aliases: ["sidecar", "xmp", "backup", "write"]),
 
         // Undo and redo (M-09). The titles in the menu gain the action's name ("Undo Set Rating").
-        Command("edit.undo", "Undo", menu: .init(.edit, group: 0), requires: .photos,
+        Command("edit.undo", "Undo", menu: .init(.edit, group: 0),
                 keys: [Shortcut(.position(.z), [.command])]),
-        Command("edit.redo", "Redo", menu: .init(.edit, group: 0), requires: .photos,
+        Command("edit.redo", "Redo", menu: .init(.edit, group: 0),
                 keys: [Shortcut(.position(.z), [.command, .shift])]),
 
         // Selection (M-19), in every mode. `⇧`-arrows extend it in Grid. `/` takes the active photo out.

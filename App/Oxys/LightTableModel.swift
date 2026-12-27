@@ -26,8 +26,12 @@ final class LightTableModel {
 
     let folderRegistry: FolderSourceRegistry
     let editors: EditorStore
+    let localSend: LocalSendSupport
     let fallbackCommands: CommandCenter
     @ObservationIgnored var onShowWindow: (() -> Void)?
+    @ObservationIgnored var onOpenFolder: (() -> Void)?
+    @ObservationIgnored var onOpenInNewTab: (() -> Void)?
+    @ObservationIgnored var onOpenInNewWindow: (() -> Void)?
     @ObservationIgnored weak var attachedWindow: NSWindow?
     @ObservationIgnored let photoLoader = GridThumbnailLoader(store: FrameLoader.sharedThumbnails, budget: 64 << 20)
     @ObservationIgnored let videoLoader = VideoThumbnailLoader(budget: 32 << 20)
@@ -41,12 +45,14 @@ final class LightTableModel {
     init(
         folderRegistry: FolderSourceRegistry,
         editors: EditorStore,
+        localSend: LocalSendSupport,
         keymap: ResolvedKeymap,
         fallbackCommands: CommandCenter,
         store: LightTableStore?
     ) {
         self.folderRegistry = folderRegistry
         self.editors = editors
+        self.localSend = localSend
         self.fallbackCommands = fallbackCommands
         self.store = store
         self.sidecarBridge = LightTableSidecarBridge(registry: folderRegistry)
@@ -116,10 +122,17 @@ final class LightTableModel {
     }
 
     var previewPosition: PhotoPosition? {
-        guard let previewItemID else { return nil }
-        let ids = state.displayedIDs
-        guard let idx = ids.firstIndex(of: previewItemID) else { return nil }
-        return PhotoPosition(index: idx, total: ids.count)
+        previewItemID.flatMap { state.position(of: $0) }
+    }
+
+    var canNudgeBackward: Bool {
+        let targets = state.selectedIDs.isEmpty ? (state.activeID.map { Set([$0]) } ?? []) : state.selectedIDs
+        return state.canNudge(ids: targets, direction: .backward)
+    }
+
+    var canNudgeForward: Bool {
+        let targets = state.selectedIDs.isEmpty ? (state.activeID.map { Set([$0]) } ?? []) : state.selectedIDs
+        return state.canNudge(ids: targets, direction: .forward)
     }
 
     func contains(photo: Photo) -> Bool {
@@ -247,7 +260,11 @@ final class LightTableModel {
         state = transition.state
         undoTimeline.recordTable(step)
         if let previewItemID, state.itemsByID[previewItemID] == nil {
-            closePreview()
+            if let fallback = state.activeID {
+                self.previewItemID = fallback
+            } else {
+                closePreview()
+            }
         }
         bumpRevision()
         scheduleSave()
@@ -363,6 +380,7 @@ final class LightTableModel {
     }
 
     func setColumns(_ columns: LightTableColumns) {
+        clearControlFocus()
         guard state.columns != columns else { return }
         state = state.applying(.setColumns(columns)).state
         bumpRevision()
@@ -377,6 +395,7 @@ final class LightTableModel {
     }
 
     func setSort(_ sort: LightTableSort) {
+        clearControlFocus()
         guard state.sort != sort else { return }
         state = state.applying(.setSort(sort)).state
         bumpRevision()
@@ -455,6 +474,7 @@ final class LightTableModel {
     // MARK: - Sequence Preview
 
     func openPreview(id: LightTableItemID? = nil) {
+        clearControlFocus()
         let ids = state.displayedIDs
         guard !ids.isEmpty else { return }
         let target = id ?? state.activeID ?? ids[0]
@@ -465,9 +485,16 @@ final class LightTableModel {
     }
 
     func closePreview() {
+        clearControlFocus()
         video.clear()
         previewItemID = nil
         commands.mode = .grid
+    }
+
+    private func clearControlFocus() {
+        if attachedWindow?.firstResponder is NSControl {
+            attachedWindow?.makeFirstResponder(nil)
+        }
     }
 
     func stepPreview(by delta: Int) {
@@ -641,6 +668,7 @@ final class LightTableModel {
     }
 
     func exportSequence() {
+        clearControlFocus()
         guard !extract.isRunning else { return }
         let targets: [LightTableItem]
         if let previewItem = currentPreviewItem {
@@ -694,20 +722,27 @@ final class LightTableModel {
 
     func resolveDroppedURLs(_ urls: [URL]) -> [LightTableItem] {
         var result: [LightTableItem] = []
-        var seen = Set<LightTableItemID>()
+        var seenMembers = Set<LightTableItemID>()
         let fm = FileManager.default
         let activeSources = folderRegistry.activeSources
 
         for rawURL in urls {
             let url = rawURL.standardizedFileURL
             let canonicalID = LightTableItemID(url: url)
-            if seen.contains(canonicalID) { continue }
+            if seenMembers.contains(canonicalID) { continue }
 
             // Prefer live metadata from an open FolderSource so pairs, Live Photos, and decisions carry over intact.
-            if let source = activeSources.first(where: { $0.photo(for: url) != nil }),
-               let photo = source.photo(for: url) {
+            if let photo = activeSources.lazy.compactMap({ source -> Photo? in
+                if let direct = source.photo(for: url) { return direct }
+                return source.photos.first { candidate in
+                    (candidate.companion.map { LightTableItemID(url: $0.url) == canonicalID } ?? false)
+                        || (candidate.livePhotoVideo.map { LightTableItemID(url: $0.url) == canonicalID } ?? false)
+                }
+            }).first {
                 let item = LightTableItem(photo: photo)
-                if seen.insert(item.id).inserted {
+                let members = item.memberIDs
+                if members.isDisjoint(with: seenMembers) {
+                    seenMembers.formUnion(members)
                     result.append(item)
                 }
                 continue
@@ -723,7 +758,9 @@ final class LightTableModel {
                 modificationDate: modified,
                 availability: .available
             )
-            if seen.insert(item.id).inserted {
+            let members = item.memberIDs
+            if members.isDisjoint(with: seenMembers) {
+                seenMembers.formUnion(members)
                 result.append(item)
             }
         }
@@ -788,9 +825,9 @@ final class LightTableModel {
                     return false
                 }
             } else {
-                if input.modifiers.isEmpty, !event.isARepeat,
+                if input.modifiers.isEmpty,
                    physical == .space, currentPreviewItem?.isVideo != true {
-                    closePreview()
+                    if !event.isARepeat { closePreview() }
                     return true
                 }
                 if input.modifiers.isEmpty, !event.isARepeat,
@@ -824,9 +861,20 @@ final class LightTableModel {
     // MARK: - Command Registration
 
     private func registerCommands() {
+        commands.register("file.open") { [unowned self] _ in
+            onOpenFolder?()
+        }
+        commands.register("file.openInNewTab") { [unowned self] _ in
+            onOpenInNewTab?()
+        }
+        commands.register("file.openInNewWindow") { [unowned self] _ in
+            onOpenInNewWindow?()
+        }
         commands.register("window.lightTable") { [unowned self] _ in
             onShowWindow?()
         }
+        commands.setVisibility("file.localSend") { [unowned self] in localSend.isInstalled }
+        commands.setVisibility("file.localSendOriginals") { [unowned self] in localSend.isInstalled }
         commands.register(
             "edit.undo",
             isAvailable: { [unowned self] in undoTimeline.canUndo },
@@ -875,8 +923,15 @@ final class LightTableModel {
             if previewItemID != nil { jumpPreview(first: false) } else { stepGridEdge(first: false) }
         }
 
-        commands.register("view.loupe") { [unowned self] _ in openPreview() }
-        commands.register("view.grid") { [unowned self] _ in closePreview() }
+        commands.register("view.loupe", title: { "Sequence Preview" }) { [unowned self] _ in openPreview() }
+        commands.register("view.grid", title: { "Back to Light Table" }) { [unowned self] _ in closePreview() }
+        commands.register(
+            "cull.toggleLightTable",
+            isAvailable: { [unowned self] in !actionItems.isEmpty },
+            title: { "Remove from Light Table" }
+        ) { [unowned self] _ in
+            removeSelectedOrActive()
+        }
         commands.register("grid.smaller") { [unowned self] _ in resizeThumbnails(by: -1) }
         commands.register("grid.larger") { [unowned self] _ in resizeThumbnails(by: 1) }
 
