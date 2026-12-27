@@ -308,6 +308,10 @@ public enum SessionCommandRules: Sendable {
         allInSet ? "Remove from “\(targetName)”" : "Add to “\(targetName)”"
     }
 
+    public static func toggleLightTableTitle(allOnLightTable: Bool) -> String {
+        allOnLightTable ? "Remove from Light Table" : "Add to Light Table"
+    }
+
     public static func filterByTargetSetTitle(targetName: String) -> String {
         "In “\(targetName)”"
     }

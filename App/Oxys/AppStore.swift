@@ -128,6 +128,7 @@ final class AppStore {
     let editors = EditorStore()
     let localSend = LocalSendSupport()
     let fallbackCommands: CommandCenter
+    @ObservationIgnored private(set) var lightTable: LightTableModel
 
     private(set) var recentFolders: [URL] = NSDocumentController.shared.recentDocumentURLs
     private(set) var pendingRestorePrompt: RestorePrompt?
@@ -137,6 +138,7 @@ final class AppStore {
     @ObservationIgnored weak var activeSession: SessionModel?
     @ObservationIgnored weak var settingsWindow: NSWindow?
     @ObservationIgnored var openSwiftUIWindow: (() -> Void)?
+    @ObservationIgnored var openLightTableWindow: (() -> Void)?
 
     /// Per-folder state in Application Support. Nil while a script drives the app (`OXYS_OPEN`, `OXYS_REPORT_LAUNCH`).
     let sessions: SessionStore? = {
@@ -162,9 +164,27 @@ final class AppStore {
         fallbackCommands = center
         keysModel = KeysModel(store: keymapStore, center: center, searchEngine: commandSearch)
 
+        let env = DevHooks.environment
+        let lightTableStore: LightTableStore? = (env["OXYS_OPEN"] == nil && env["OXYS_REPORT_LAUNCH"] == nil && env["OXYS_SESSION_DIR"] == nil)
+            ? LightTableStore.standard
+            : nil
+        let lightTable = LightTableModel(
+            folderRegistry: folderRegistry,
+            editors: editors,
+            keymap: keymapStore.resolved,
+            fallbackCommands: center,
+            store: lightTableStore
+        )
+        self.lightTable = lightTable
+        lightTable.onShowWindow = { [weak self] in self?.showLightTableWindow() }
+        folderRegistry.onPhotosUpdated = { [weak self] photos in
+            self?.lightTable.syncMetadata(from: photos)
+        }
+
         keymapStore.onChange = { [weak self] resolved in
             guard let self else { return }
             fallbackCommands.applyKeymap(resolved)
+            lightTable.commands.applyKeymap(resolved)
             for session in openSessions {
                 session.commands.applyKeymap(resolved)
             }
@@ -174,6 +194,7 @@ final class AppStore {
             guard let self else { return }
             let keep = (activeSession?.loupe.shown).map(FrameLoader.key(for:))
             imageCache.rawCache.trim(keeping: keep)
+            lightTable.handleMemoryPressure(level)
             for session in openSessions {
                 session.loupe.releaseIdleMasks()
                 for view in session.compare.canvases {
@@ -270,6 +291,18 @@ final class AppStore {
     func consumePendingOpen() -> PendingOpen? {
         guard !pendingOpens.isEmpty else { return nil }
         return pendingOpens.removeFirst()
+    }
+
+    func showLightTableWindow() {
+        if let window = lightTable.attachedWindow {
+            if NSApp.isHidden { NSApp.unhide(nil) }
+            NSApp.activate()
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        openLightTableWindow?()
+        NSApp.activate()
     }
 
     func openInNewTab(_ target: OpenTarget?, relativeTo parent: NSWindow? = nil) {
@@ -441,6 +474,10 @@ final class AppStore {
                 && ViewMode.allCases.contains { keymapStore.resolved.keymap.command(for: input, mode: $0) != nil }
         }
 
+        if let ltWindow = lightTable.attachedWindow, window === ltWindow {
+            return lightTable.routeKeyEvent(event)
+        }
+
         if let session = openSessions.first(where: { $0.attachedWindow === window }) {
             return session.commands.route(event)
         }
@@ -464,6 +501,7 @@ final class AppStore {
         }
         fallbackCommands.register("file.saveDecisions", isAvailable: { false }) { _ in }
         fallbackCommands.register("help.cheatsheet") { _ in }
+        fallbackCommands.register("window.lightTable") { [unowned self] _ in showLightTableWindow() }
         fallbackCommands.setVisibility("file.localSend") { [unowned self] in localSend.isInstalled }
         fallbackCommands.setVisibility("file.localSendOriginals") { [unowned self] in localSend.isInstalled }
     }
@@ -479,6 +517,7 @@ final class AppStore {
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.lightTable.reconcileAvailability()
                 for source in self.folderRegistry.activeSources where source.unsavedCount > 0 {
                     source.retryUnsaved()
                 }
@@ -487,6 +526,7 @@ final class AppStore {
         observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.lightTable.save()
                 for session in self.openSessions {
                     session.saveSession()
                 }
@@ -497,6 +537,8 @@ final class AppStore {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isTerminating = true
+                self.lightTable.flushSidecarWrites()
+                self.lightTable.save()
                 for source in self.folderRegistry.activeSources {
                     source.flushSidecarWrites()
                 }
@@ -688,6 +730,7 @@ final class AppStore {
     }
 
     func confirmQuit() -> NSApplication.TerminateReply {
+        lightTable.retryAndFlush()
         let sources = folderRegistry.activeSources
         for source in sources {
             source.retryAndFlush()

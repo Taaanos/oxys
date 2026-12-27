@@ -268,6 +268,104 @@ public struct LightTableUndoStack: Sendable, Equatable {
     }
 }
 
+/// Dedicated chronological undo timeline for the Light Table window (ADR-024).
+/// Keeps table mutations in `LightTableUndoStack` and XMP cull mutations in `UndoStack`
+/// while letting `⌘Z` / `⇧⌘Z` step in exact user order.
+public struct LightTableUndoTimeline: Sendable {
+    public enum Kind: Sendable, Equatable {
+        case table
+        case cull
+    }
+
+    public enum Action: Sendable, Equatable {
+        case table(LightTableUndoStep)
+        case cull(UndoStep)
+    }
+
+    public private(set) var tableStack = LightTableUndoStack()
+    public private(set) var cullStack = UndoStack()
+    private var undoKinds: [Kind] = []
+    private var redoKinds: [Kind] = []
+
+    public init() {}
+
+    public var undoName: String? {
+        switch undoKinds.last {
+        case .table: tableStack.undoName
+        case .cull: cullStack.undoName
+        case nil: nil
+        }
+    }
+
+    public var redoName: String? {
+        switch redoKinds.last {
+        case .table: tableStack.redoName
+        case .cull: cullStack.redoName
+        case nil: nil
+        }
+    }
+
+    public var canUndo: Bool { !undoKinds.isEmpty }
+    public var canRedo: Bool { !redoKinds.isEmpty }
+
+    public mutating func recordTable(_ step: LightTableUndoStep) {
+        guard step.before != step.after else { return }
+        tableStack.record(step)
+        undoKinds.append(.table)
+        redoKinds.removeAll()
+        trimToLimit()
+    }
+
+    public mutating func recordCull(_ step: UndoStep) {
+        guard !step.changes.isEmpty else { return }
+        cullStack.record(step)
+        undoKinds.append(.cull)
+        redoKinds.removeAll()
+        trimToLimit()
+    }
+
+    public mutating func popUndo() -> Action? {
+        guard let kind = undoKinds.popLast() else { return nil }
+        switch kind {
+        case .table:
+            guard let step = tableStack.popUndo() else { return nil }
+            redoKinds.append(.table)
+            return .table(step)
+        case .cull:
+            guard let step = cullStack.popUndo() else { return nil }
+            redoKinds.append(.cull)
+            return .cull(step)
+        }
+    }
+
+    public mutating func popRedo() -> Action? {
+        guard let kind = redoKinds.popLast() else { return nil }
+        switch kind {
+        case .table:
+            guard let step = tableStack.popRedo() else { return nil }
+            undoKinds.append(.table)
+            return .table(step)
+        case .cull:
+            guard let step = cullStack.popRedo() else { return nil }
+            undoKinds.append(.cull)
+            return .cull(step)
+        }
+    }
+
+    public mutating func removeAll() {
+        tableStack.removeAll()
+        cullStack.removeAll()
+        undoKinds.removeAll()
+        redoKinds.removeAll()
+    }
+
+    private mutating func trimToLimit() {
+        if undoKinds.count > LightTableUndoStack.limit {
+            undoKinds.removeFirst(undoKinds.count - LightTableUndoStack.limit)
+        }
+    }
+}
+
 /// Result of applying a `LightTableAction` to a `LightTableState`.
 public struct LightTableTransition: Sendable, Equatable {
     public let state: LightTableState
@@ -715,6 +813,55 @@ public struct LightTableState: Sendable, Equatable {
         next.selectionAnchorID = nil
         let step = LightTableUndoStep(name: "Clear Light Table", before: before, after: next.undoSnapshot)
         return LightTableTransition(state: next, undoStep: step)
+    }
+
+    /// Updates the cached decision for a single item without changing order or selection.
+    public func updatingDecision(_ decision: Decision, for id: LightTableItemID) -> LightTableState {
+        guard var item = itemsByID[id], item.decision != decision else { return self }
+        var next = self
+        item.decision = decision
+        next.itemsByID[id] = item
+        return next
+    }
+
+    /// Updates the cached video duration for a single item when discovered lazily.
+    public func updatingVideoDuration(_ duration: VideoDuration, for id: LightTableItemID) -> LightTableState {
+        guard var item = itemsByID[id], item.videoDuration != duration else { return self }
+        var next = self
+        item.videoDuration = duration
+        next.itemsByID[id] = item
+        return next
+    }
+
+    /// Applies a plain, `⌘`, or `⇧` click in the Light Table grid using display order.
+    public func clicking(_ id: LightTableItemID, mode: FolderModel.ClickMode) -> LightTableState {
+        guard itemsByID[id] != nil else { return self }
+        var next = self
+        let displayed = displayedIDs
+        switch mode {
+        case .replace:
+            next.selectedIDs = [id]
+            next.activeID = id
+            next.selectionAnchorID = id
+        case .toggle:
+            if !next.selectedIDs.insert(id).inserted {
+                next.selectedIDs.remove(id)
+            }
+            next.activeID = id
+            next.selectionAnchorID = id
+        case .range:
+            let anchor = next.selectionAnchorID ?? next.activeID ?? id
+            if let anchorIdx = displayed.firstIndex(of: anchor),
+               let targetIdx = displayed.firstIndex(of: id) {
+                let range = min(anchorIdx, targetIdx)...max(anchorIdx, targetIdx)
+                next.selectedIDs = Set(displayed[range])
+            } else {
+                next.selectedIDs = [id]
+            }
+            next.activeID = id
+            next.selectionAnchorID = anchor
+        }
+        return next
     }
 
     // MARK: - Helpers

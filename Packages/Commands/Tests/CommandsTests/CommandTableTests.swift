@@ -643,7 +643,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
 
 @Test func windowClosedDisablesWindowScopedCommands() {
     let table = CommandTable.standard
-    let expectedWithoutWindow: Set<CommandID> = ["file.open", "file.openInNewTab", "file.openInNewWindow", "file.saveDecisions", "file.extractCancel"]
+    let expectedWithoutWindow: Set<CommandID> = ["file.open", "file.openInNewTab", "file.openInNewWindow", "file.saveDecisions", "file.extractCancel", "window.lightTable"]
 
     for mode in ViewMode.allCases {
         let withPhotos = CommandContext(mode: mode, hasPhotos: true, hasWindow: false)
@@ -652,7 +652,7 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
 
         let withoutPhotos = CommandContext(mode: mode, hasPhotos: false, hasWindow: false)
         let enabledWithoutPhotos = Set(table.commands.filter { $0.isEnabled(in: withoutPhotos) }.map(\.id))
-        #expect(enabledWithoutPhotos == ["file.open", "file.openInNewTab", "file.openInNewWindow", "file.extractCancel"], "mode=\(mode)")
+        #expect(enabledWithoutPhotos == ["file.open", "file.openInNewTab", "file.openInNewWindow", "file.extractCancel", "window.lightTable"], "mode=\(mode)")
     }
 
     // With the window open, window-scoped commands follow mode and photo requirements as usual.

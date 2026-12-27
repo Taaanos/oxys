@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Imaging
 import Synchronization
@@ -105,6 +106,44 @@ enum SafeWrite {
             let target = folder.appendingPathComponent(name)
             if renamex_np(temporary.path, target.path, UInt32(RENAME_EXCL)) == 0 {
                 return (target, attempt > 0, warnings)
+            }
+            let code = errno
+            guard code == EEXIST, attempt < 9_999 else {
+                try? FileManager.default.removeItem(at: temporary)
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+            attempt += 1
+        }
+    }
+
+    /// Clones `source` into `folder` via APFS `clonefile` when possible, falling back to a regular copy.
+    /// Places the file atomically with `RENAME_EXCL` and never overwrites an existing file.
+    static func cloneOrCopy(from source: URL, into folder: URL, stem: String, ext: String) throws
+        -> (output: URL, renamed: Bool, cloned: Bool, warnings: [String]) {
+        let temporary = folder.appendingPathComponent(".\(UUID().uuidString).oxys-partial")
+        let cloned: Bool
+        var warnings: [String] = []
+        if clonefile(source.path, temporary.path, 0) == 0 {
+            cloned = true
+        } else {
+            try? FileManager.default.removeItem(at: temporary)
+            do {
+                try FileManager.default.copyItem(at: source, to: temporary)
+                warnings = FileAttributes.copy(from: source, to: temporary)
+                cloned = false
+            } catch {
+                try? FileManager.default.removeItem(at: temporary)
+                throw error
+            }
+        }
+        var attempt = 0
+        while true {
+            let name = ext.isEmpty
+                ? (attempt == 0 ? stem : "\(stem)-\(attempt)")
+                : (attempt == 0 ? "\(stem).\(ext)" : "\(stem)-\(attempt).\(ext)")
+            let target = folder.appendingPathComponent(name)
+            if renamex_np(temporary.path, target.path, UInt32(RENAME_EXCL)) == 0 {
+                return (target, attempt > 0, cloned, warnings)
             }
             let code = errno
             guard code == EEXIST, attempt < 9_999 else {

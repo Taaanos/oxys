@@ -21,7 +21,7 @@ public enum EmbeddedJPEGExtractor {
     /// Extracts one file into `folder`. Never overwrites: a taken name gets `-1`, `-2`... The file appears whole or not at all.
     /// `sidecar` is the photo's XMP sidecar, whose rating and label go into the JPEG's XMP.
     public static func extract(_ source: URL, into folder: URL, exactBytes: Bool = false, sidecar: URL? = nil,
-                               removePrivate: Bool = false) throws -> Extracted {
+                               removePrivate: Bool = false, stemOverride: String? = nil) throws -> Extracted {
         let token = Perf.begin(.extractFile)
         defer { Perf.end(token) }
         if let format = PhotoFormat(pathExtension: source.pathExtension), !format.isRaw { throw Failure.notRaw }
@@ -80,7 +80,7 @@ public enum EmbeddedJPEGExtractor {
             }
         }
 
-        let placed = try SafeWrite.place(bytes, in: folder, stem: source.deletingPathExtension().lastPathComponent,
+        let placed = try SafeWrite.place(bytes, in: folder, stem: stemOverride ?? source.deletingPathExtension().lastPathComponent,
                                          ext: "jpg", attributesFrom: source)
         return Extracted(output: placed.output, renamed: placed.renamed, exifAdded: exifAdded, xmpAdded: xmpAdded,
                          makerNoteSkipped: noteSkipped, xmpSkipped: xmpSkipped, attributeWarnings: placed.warnings)

@@ -92,6 +92,11 @@
         "position": "keypad5"
       }
     ],
+    "cull.toggleLightTable": [
+      {
+        "position": "y"
+      }
+    ],
     "cull.toggleSet": [
       {
         "position": "t"

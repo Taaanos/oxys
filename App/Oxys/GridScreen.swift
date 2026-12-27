@@ -67,6 +67,7 @@ struct GridScreen: NSViewRepresentable {
 final class GridController: NSObject, NSCollectionViewDataSource {
     private let folder: FolderModel
     private let loupe: LoupeController
+    private weak var lightTable: LightTableModel?
     private let loader = GridThumbnailLoader(store: FrameLoader.sharedThumbnails)
     private let videoLoader = VideoThumbnailLoader()
     /// The active cell's glass lens (D-13).
@@ -105,6 +106,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private var arrowFrameTicker: FlushTicker?
     private var shownSelection = Set<URL>()
     private var shownRevision: Int?
+    private var shownLightTableRevision = -1
     private var scrollState: GridScrollState = .unset
     private var attachScroll: GridAttachScrollPlan = .settled
     private(set) var isDecodingAllowed = true
@@ -129,9 +131,10 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     var onBeginDrag: (([URL], NSEvent, NSView) -> Bool)?
     var onInitialLayoutReady: (() -> Void)?
 
-    init(folder: FolderModel, loupe: LoupeController) {
+    init(folder: FolderModel, loupe: LoupeController, lightTable: LightTableModel? = nil) {
         self.folder = folder
         self.loupe = loupe
+        self.lightTable = lightTable
         super.init()
         loader.onResolved = { [weak self] key in self?.resolved(key) }
         videoLoader.onResolved = { [weak self] key in self?.resolved(key) }
@@ -397,6 +400,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             _ = folder.livePhotoPairs
             _ = folder.filter
             _ = folder.similarityGroups
+            _ = lightTable?.revision
         } onChange: { [weak self] in
             // Runs before the change lands; look at the folder once it has.
             Task { @MainActor in self?.folderChanged() }
@@ -437,9 +441,13 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     private func applyFolderChanges() {
         guard let attached else { return }
         let projection = folder.gridProjection
+        let ltRev = lightTable?.revision ?? -1
+        let ltChanged = ltRev != shownLightTableRevision
+        shownLightTableRevision = ltRev
         if projection.revision == shownProjectionRevision
             && folder.selection.urls == shownSelection
             && shownCurrent == folder.currentURL {
+            if ltChanged { refreshAllVisible() }
             flushPendingArrowTokens(on: attached.scrollView)
             return
         }
@@ -742,14 +750,16 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let failed = isVideo ? videoLoader.isFailed(primary) : loader.isFailed(primary)
         let duration = isVideo ? (photo.videoDuration ?? videoLoader.duration(for: primary.frame)) : nil
         let isCurrent = folder.currentURL.map { entry.contains($0) } ?? false
+        let onLightTable = lightTable?.contains(photo: photo) ?? false
         let look = GlassCellLens.Look.bevel
         // A photo without a preview keeps "No preview" in the badge view, so its lens carries no marks.
         let lens = isCurrent ? glass.image(
             plain: plain, imageKey: shownKey, decision: failed ? .none : photo.decision, isPair: !failed && photo.isPair,
+            isOnLightTable: !failed && onLightTable,
             isSelected: folder.selection.contains(photo.url), points: size, scale: attached?.scrollView.window?.backingScaleFactor ?? 2,
             tile: GridCellView.tileGray, look: look, signpost: .glassLens) : nil
         let surface: GridCellView.Surface = lens.map { .glass($0, corner: look.corner) } ?? .tile(plain)
-        let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair)
+        let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair, isOnLightTable: onLightTable)
         return .init(url: photo.url, surface: surface, status: status,
                      isCurrent: isCurrent, isSelected: folder.selection.contains(photo.url),
                      label: label(for: entry), burst: entry.burst, livePhoto: entry.livePhoto,
@@ -761,7 +771,8 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let base = entry.photo.cellLabel(
             burst: folder.burstMember(for: entry.photo.url),
             videoDuration: duration,
-            livePhoto: entry.livePhoto
+            livePhoto: entry.livePhoto,
+            isOnLightTable: lightTable?.contains(photo: entry.photo) ?? false
         )
         if case .collapsed(_, let count, _) = entry.burst {
             return "\(base), collapsed stack of \(count) photos"

@@ -27,6 +27,7 @@ final class GlassCellLens {
         let image: GridThumbnailLoader.Key?
         let decision: Decision
         let isPair: Bool
+        let isOnLightTable: Bool
         let isSelected: Bool
         let edge: Int
         let look: Look
@@ -36,10 +37,10 @@ final class GlassCellLens {
     /// The lens for a cell of `points` × `points` on a display of `scale`: about 0.2 to 2 ms, and nothing at all
     /// while the key is the same. `plain` is the thumbnail (nil while it loads: the glass is then drawn over the
     /// tile), `imageKey` says which one it is. Falls back to `plain` if the bitmap cannot be made.
-    func image(plain: CGImage?, imageKey: GridThumbnailLoader.Key?, decision: Decision, isPair: Bool, isSelected: Bool = false,
+    func image(plain: CGImage?, imageKey: GridThumbnailLoader.Key?, decision: Decision, isPair: Bool, isOnLightTable: Bool = false, isSelected: Bool = false,
                points: CGFloat, scale: CGFloat, tile: Double, look: Look, signpost: PerfInterval? = nil) -> CGImage? {
         let edge = Int((points * scale).rounded())
-        let key = Key(image: plain == nil ? nil : imageKey, decision: decision, isPair: isPair, isSelected: isSelected,
+        let key = Key(image: plain == nil ? nil : imageKey, decision: decision, isPair: isPair, isOnLightTable: isOnLightTable, isSelected: isSelected,
                   edge: edge, look: look)
         if let kept, kept.key == key { return kept.image }
         let token = signpost.map { Perf.begin($0) }
@@ -49,7 +50,7 @@ final class GlassCellLens {
         style.strength = Double(look.pull / points)
         style.cornerRadius = Double(look.corner / points)
         let made = GlassLens.apply(to: plain, edge: edge, background: tile, style: style) { ctx in
-            Self.drawDecision(decision, isPair: isPair, isSelected: isSelected, points: points, tile: tile, into: ctx, edge: edge)
+            Self.drawDecision(decision, isPair: isPair, isOnLightTable: isOnLightTable, isSelected: isSelected, points: points, tile: tile, into: ctx, edge: edge)
         }
         kept = made.map { (key, $0) }
         return made ?? plain
@@ -58,7 +59,7 @@ final class GlassCellLens {
     /// The veil that dims a reject, the tint of a selected cell and the marks, drawn into the lens bitmap in cell
     /// points (top-left origin, like the cell's own badge view). The tint is under the glass, so the rim keeps its
     /// light, and under the marks, so a red chip stays red.
-    private static func drawDecision(_ decision: Decision, isPair: Bool, isSelected: Bool, points: CGFloat, tile: Double, into ctx: CGContext, edge: Int) {
+    private static func drawDecision(_ decision: Decision, isPair: Bool, isOnLightTable: Bool, isSelected: Bool, points: CGFloat, tile: Double, into ctx: CGContext, edge: Int) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.translateBy(x: 0, y: CGFloat(edge))
@@ -74,6 +75,6 @@ final class GlassCellLens {
             NSColor.controlAccentColor.withAlphaComponent(GridCellView.selectionTint).setFill()
             NSRect(x: 0, y: 0, width: points, height: points).fill()
         }
-        GridBadgeView.drawBadges(decision: decision, isPair: isPair, in: GridBadgeView.strip(cellWidth: points, height: points))
+        GridBadgeView.drawBadges(decision: decision, isPair: isPair, isOnLightTable: isOnLightTable, in: GridBadgeView.strip(cellWidth: points, height: points))
     }
 }

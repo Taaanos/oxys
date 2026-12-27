@@ -14,6 +14,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         let sizing: ExportSizing
         let layout: ExportLayout
         let removePrivate: Bool
+        let prefixWithSequenceNumber: Bool
     }
 
     private let sources: [URL]
@@ -21,6 +22,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
     private let formats: [ExportFormat]
     private let estimator: ExportSizeEstimator
     private let layoutLock: Mutex<ExportLayout>
+    private let showsSequencePrefix: Bool
 
     private let menu = NSPopUpButton(frame: .zero, pullsDown: false)
     private let caption = NSTextField(wrappingLabelWithString: "")
@@ -48,6 +50,9 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
     /// V-22: off unless the user turned it on (and then it stays on, the next time).
     private let removePrivate = NSButton(checkboxWithTitle: "Remove location and serial numbers", target: nil, action: nil)
 
+    /// B-50: shown when exporting from the Light Table.
+    private let sequencePrefixCheckbox: NSButton
+
     /// B-29: shown when exporting from a merged view with 2 or more folders.
     private let layoutLabel = NSTextField(labelWithString: "Layout:")
     private let layoutControl = NSSegmentedControl(labels: ["Single folder", "Mirror source folders"], trackingMode: .selectOne, target: nil, action: nil)
@@ -63,6 +68,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
     private var maxSizeRow: NSGridRow?
     private var maxSizeHintRow: NSGridRow?
     private var layoutRow: NSGridRow?
+    private var sequencePrefixRow: NSGridRow?
 
     private var estimateState: ExportEstimateState = .idle
     private var estimateTask: Task<Void, Never>?
@@ -70,9 +76,18 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
 
     /// `remembered` is the raw value of the format used last time; `rememberedRemovePrivate` the switch's last state.
     init(sources: [URL], sessionFolders: [URL] = [], sidecars: [URL: URL] = [:], remembered: String?,
-         rememberedRemovePrivate: Bool = false, rememberedLayout: String? = nil) {
+         rememberedRemovePrivate: Bool = false, rememberedLayout: String? = nil,
+         showsSequencePrefix: Bool = false, rememberedSequencePrefix: Bool = true) {
         self.sources = sources
         self.sessionFolders = sessionFolders
+        self.showsSequencePrefix = showsSequencePrefix
+        let samplePrefix = SequencePrefix.prefix(oneBasedIndex: 1, total: max(1, sources.count))
+        let secondPrefix = SequencePrefix.prefix(oneBasedIndex: 2, total: max(1, sources.count))
+        self.sequencePrefixCheckbox = NSButton(
+            checkboxWithTitle: "Prefix filenames with sequence number (\(samplePrefix), \(secondPrefix), …)",
+            target: nil,
+            action: nil
+        )
         self.estimator = ExportSizeEstimator(sources: sources, sidecars: sidecars)
         let initialLayout: ExportLayout = sessionFolders.count >= 2
             ? (rememberedLayout.flatMap(ExportLayout.init(rawValue:)) ?? .singleFolder)
@@ -161,6 +176,9 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         removePrivate.target = self
         removePrivate.action = #selector(removePrivateChanged)
         removePrivate.setAccessibilityHelp(Self.removePrivateHelp)
+
+        sequencePrefixCheckbox.state = rememberedSequencePrefix ? .on : .off
+        sequencePrefixCheckbox.setAccessibilityHelp("Adds zero-padded numbers in Light Table display order so files stay sorted in Finder. Scaling uses 3 or more digits at 100 or more items.")
 
         layoutLabel.setAccessibilityElement(false)
         layoutControl.selectedSegment = initialLayout == .mirrorSourceFolders ? 1 : 0
@@ -328,6 +346,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         maxSizeRow?.isHidden = !showMaxSize
         maxSizeHintRow?.isHidden = !showMaxSize
         layoutRow?.isHidden = sessionFolders.count < 2
+        sequencePrefixRow?.isHidden = !showsSequencePrefix
 
         if format == .developedHEIC {
             let pct = Int(round(heicQuality * 100))
@@ -438,7 +457,13 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Export"
-        panel.message = sources.count == 1 ? "Choose a folder for the exported photo" : "Choose a folder for \(sources.count.formatted()) exported photos"
+        if showsSequencePrefix {
+            panel.message = sources.count == 1
+                ? "Choose a folder for 1 Light Table item"
+                : "Choose a folder for \(sources.count.formatted()) Light Table items"
+        } else {
+            panel.message = sources.count == 1 ? "Choose a folder for the exported photo" : "Choose a folder for \(sources.count.formatted()) exported photos"
+        }
         if let lastFolder { panel.directoryURL = URL(fileURLWithPath: lastFolder, isDirectory: true) }
         panel.delegate = self
 
@@ -477,6 +502,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         maxSizeStack.alignment = .centerY
 
         removePrivate.translatesAutoresizingMaskIntoConstraints = false
+        sequencePrefixCheckbox.translatesAutoresizingMaskIntoConstraints = false
         layoutControl.translatesAutoresizingMaskIntoConstraints = false
 
         let grid = NSGridView(views: [
@@ -488,6 +514,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
             [maxSizeLabel, maxSizeStack],
             [NSGridCell.emptyContentView, maxSizeHint],
             [layoutLabel, layoutControl],
+            [NSGridCell.emptyContentView, sequencePrefixCheckbox],
             [NSGridCell.emptyContentView, removePrivate],
         ])
         grid.columnSpacing = 8
@@ -506,6 +533,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         maxSizeRow = grid.row(at: 5)
         maxSizeHintRow = grid.row(at: 6)
         layoutRow = grid.row(at: 7)
+        sequencePrefixRow = grid.row(at: 8)
         grid.translatesAutoresizingMaskIntoConstraints = false
 
         // Measure the tallest state across all (format, compression mode) pairs so switching never resizes or clips.
@@ -553,7 +581,8 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
             format: selectedFormat,
             sizing: currentSizing,
             layout: layoutLock.withLock { $0 },
-            removePrivate: removePrivate.state == .on
+            removePrivate: removePrivate.state == .on,
+            prefixWithSequenceNumber: showsSequencePrefix && sequencePrefixCheckbox.state == .on
         )
     }
 

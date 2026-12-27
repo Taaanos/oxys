@@ -351,6 +351,9 @@ extension SessionModel {
         }) { [unowned self] _ in
             store.separateTabs(from: self)
         }
+        commands.register("window.lightTable") { [unowned self] _ in
+            store.showLightTableWindow()
+        }
         commands.register("compare.enter", isAvailable: { [unowned self] in
             MediaActionPolicy.canEnterCompare(
                 inGrid: commands.mode == .grid,
@@ -696,6 +699,20 @@ extension SessionModel {
         }
         commands.register("cull.chooseSet") { [unowned self] _ in
             showSelectionSetPopover.toggle()
+        }
+        commands.register(
+            "cull.toggleLightTable",
+            isAvailable: { [unowned self] in !lightTableTargetPhotos.isEmpty },
+            title: { [unowned self] in
+                SessionCommandRules.toggleLightTableTitle(
+                    allOnLightTable: store.lightTable.allOnLightTable(photos: lightTableTargetPhotos)
+                )
+            }
+        ) { [unowned self] _ in
+            if let message = store.lightTable.toggle(photos: lightTableTargetPhotos) {
+                HUD.shared.show(message)
+                announce(message)
+            }
         }
         commands.register(
             "edit.undo",

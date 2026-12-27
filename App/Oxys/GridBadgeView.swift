@@ -17,7 +17,7 @@ final class GridBadgeView: NSView {
 
     enum Content: Equatable {
         case failed
-        case badges(decision: Decision, isPair: Bool)
+        case badges(decision: Decision, isPair: Bool, isOnLightTable: Bool = false)
     }
 
     var content: Content = .badges(decision: .none, isPair: false) {
@@ -46,8 +46,8 @@ final class GridBadgeView: NSView {
         switch content {
         case .failed:
             if let font = Self.font(size: 11) { Self.draw("No preview", at: NSPoint(x: 6, y: 4), color: .white, font: font) }
-        case .badges(let decision, let isPair):
-            Self.drawBadges(decision: decision, isPair: isPair, in: bounds)
+        case .badges(let decision, let isPair, let isOnLightTable):
+            Self.drawBadges(decision: decision, isPair: isPair, isOnLightTable: isOnLightTable, in: bounds)
         }
     }
 
@@ -56,8 +56,8 @@ final class GridBadgeView: NSView {
     /// bends them with the picture. When the marks do not fit in the strip the stars and chips shrink in two steps,
     /// so a rating always reads as a pattern of stars; only the stars of a rating with both chips left over turn into
     /// a star and a number.
-    static func drawBadges(decision: Decision, isPair: Bool, in strip: NSRect) {
-        guard !decision.isUndecided || isPair else { return }
+    static func drawBadges(decision: Decision, isPair: Bool, isOnLightTable: Bool = false, in strip: NSRect) {
+        guard !decision.isUndecided || isPair || isOnLightTable else { return }
         struct Level { let star: CGFloat, chip: CGFloat, gap: CGFloat, padding: CGFloat }
         let levels = [Level(star: 12, chip: 16, gap: 6, padding: 7), Level(star: 10.5, chip: 15, gap: 5, padding: 6),
                       Level(star: 9, chip: 14, gap: 4, padding: 5)]
@@ -83,6 +83,7 @@ final class GridBadgeView: NSView {
             if isPair { items.append(level.chip * 2) }
             if decision.label != nil { items.append(level.chip) }
             if !decision.sets.isEmpty { items.append(setChipWidth(level)) }
+            if isOnLightTable { items.append(level.chip) }
             return items.reduce(0, +) + level.gap * CGFloat(max(items.count - 1, 0)) + 2 * level.padding
         }
         let fitting = levels.first { width($0, numeric: false) <= available }
@@ -159,6 +160,27 @@ final class GridBadgeView: NSView {
             if let countText {
                 let size = countText.size()
                 countText.draw(at: NSPoint(x: rect.maxX - size.width - 3, y: rect.midY - size.height / 2))
+            }
+            x += chipW + level.gap
+        }
+        if isOnLightTable {
+            let rect = NSRect(x: x, y: markY, width: chip, height: chip)
+            NSColor(srgbRed: 0.78, green: 0.52, blue: 0.12, alpha: 1).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+            let inset = max(2.5, chip * 0.2)
+            let innerGap: CGFloat = 1.5
+            let cell = max(2, (chip - inset * 2 - innerGap) / 2)
+            NSColor.white.setFill()
+            for row in 0..<2 {
+                for col in 0..<2 {
+                    let tile = NSRect(
+                        x: rect.minX + inset + CGFloat(col) * (cell + innerGap),
+                        y: rect.minY + inset + CGFloat(row) * (cell + innerGap),
+                        width: cell,
+                        height: cell
+                    )
+                    NSBezierPath(roundedRect: tile, xRadius: 0.8, yRadius: 0.8).fill()
+                }
             }
         }
     }

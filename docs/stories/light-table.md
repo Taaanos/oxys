@@ -59,15 +59,15 @@ Design principle: keep one live Light Table per app session instead of a catalog
 - `B-50/Q2`: Should Light Table mutations share the folder window's undo stack or use a Light Table window undo stack? **Decided (`ADR-024`):** Use a dedicated Light Table undo stack for table edits (`toggle`, `insert`, `move`, `nudge`, `remove`, `clear`, `sort-to-custom`), while XMP cull edits use the standard sidecar undo flow.
 
 **Acceptance criteria**
-- [ ] Pressing `T` (`Y` in Photo Mechanic) in Grid, Loupe, or Compare toggles the target item or selection in and out of the Light Table and updates the Grid/Loupe badge.
-- [ ] Pressing `T` (`Y` in Photo Mechanic) on a collapsed stack toggles only the stack cover. Videos appear with poster thumbnails and duration badges.
-- [ ] Dragging from Grid or Filmstrip, dragging inside the Light Table, and pressing `⌥←` / `⌥→` reorder items smoothly.
-- [ ] Switching columns between `1`, `2`, `3`, and `Auto` reflows the Light Table without changing item order.
-- [ ] Pressing `Space` opens full-window sequence preview; `←` and `→` step in Light Table display order; `Esc` returns to the Light Table grid.
-- [ ] Closing a source folder window keeps its items visible and usable in the Light Table.
-- [ ] Rating or labeling selected Light Table items writes standard XMP sidecars and updates open folder windows immediately.
-- [ ] Exporting from the Light Table with sequence prefix enabled writes files named `01_...`, `02_...` in the displayed Light Table order.
-- [ ] Pressing `⌫` or Clear Light Table never deletes or modifies files on disk.
+- [x] Pressing `T` (`Y` in Photo Mechanic) in Grid, Loupe, or Compare toggles the target item or selection in and out of the Light Table and updates the Grid/Loupe badge.
+- [x] Pressing `T` (`Y` in Photo Mechanic) on a collapsed stack toggles only the stack cover. Videos appear with poster thumbnails and duration badges.
+- [x] Dragging from Grid or Filmstrip, dragging inside the Light Table, and pressing `⌥←` / `⌥→` reorder items smoothly.
+- [x] Switching columns between `1`, `2`, `3`, and `Auto` reflows the Light Table without changing item order.
+- [x] Pressing `Space` opens full-window sequence preview; `←` and `→` step in Light Table display order; `Esc` returns to the Light Table grid.
+- [x] Closing a source folder window keeps its items visible and usable in the Light Table.
+- [x] Rating or labeling selected Light Table items writes standard XMP sidecars and updates open folder windows immediately.
+- [x] Exporting from the Light Table with sequence prefix enabled writes files named `01_...`, `02_...` in the displayed Light Table order.
+- [x] Pressing `⌫` or Clear Light Table never deletes or modifies files on disk.
 
 ---
 

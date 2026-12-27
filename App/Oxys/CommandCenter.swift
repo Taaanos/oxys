@@ -29,6 +29,8 @@ final class CommandCenter {
     @ObservationIgnored var onModeChange: ((ViewMode, ViewMode) -> Void)?
     /// Whether the main window is currently open (used to disable window-scoped menus after closing the window).
     var mainWindowOpen = true
+    /// Optional override for `CommandContext.hasPhotos` (used by the standalone Light Table window).
+    @ObservationIgnored var hasPhotosOverride: (() -> Bool)?
     /// Offered every bare or `⌥` key first (M-18): code, shift, option. True when the inspector used the key.
     @ObservationIgnored var inspectorKey: (UInt16, Bool, Bool) -> Bool = { _, _, _ in false }
     /// Offered `⌘C` before `file.copyOriginals` when an Inspector row or EXIF field has keyboard focus.
@@ -112,7 +114,12 @@ final class CommandCenter {
     var isModalActive: Bool { modalActive() }
 
     var context: CommandContext {
-        CommandContext(mode: mode, hasPhotos: folder?.content == .photos, hasWindow: mainWindowOpen, hasModal: isModalActive)
+        CommandContext(
+            mode: mode,
+            hasPhotos: hasPhotosOverride?() ?? (folder?.content == .photos),
+            hasWindow: mainWindowOpen,
+            hasModal: isModalActive
+        )
     }
 
     func isVisible(_ command: Command) -> Bool {
@@ -121,7 +128,12 @@ final class CommandCenter {
 
     func isEnabled(_ command: Command, ignoringModal: Bool = false) -> Bool {
         let effectiveContext = ignoringModal
-            ? CommandContext(mode: mode, hasPhotos: folder?.content == .photos, hasWindow: mainWindowOpen, hasModal: false)
+            ? CommandContext(
+                mode: mode,
+                hasPhotos: hasPhotosOverride?() ?? (folder?.content == .photos),
+                hasWindow: mainWindowOpen,
+                hasModal: false
+            )
             : context
         return handlers[command.id] != nil && command.isEnabled(in: effectiveContext) && (availability[command.id]?() ?? true)
     }

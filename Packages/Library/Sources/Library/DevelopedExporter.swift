@@ -93,6 +93,7 @@ public enum DevelopedExporter {
     /// all. `isCancelled` is checked after the render, the slow step; a render that has started cannot be stopped.
     public static func export(_ source: URL, into folder: URL, as format: DevelopedFormat, sizing: ExportSizing? = nil,
                               sidecar: URL? = nil, removePrivate: Bool = false, renderer: DevelopedRenderer,
+                              stemOverride: String? = nil,
                               isCancelled: () -> Bool = { false }) throws -> ExportedFile {
         if let known = PhotoFormat(pathExtension: source.pathExtension), !known.isRaw { throw ExportFailure.notRaw }
         let data = try Data(contentsOf: source, options: .alwaysMapped)
@@ -147,7 +148,7 @@ public enum DevelopedExporter {
             throw ExportFailure.cannotDevelop(describe(error))
         }
 
-        let placed = try SafeWrite.place(bytes, in: folder, stem: source.deletingPathExtension().lastPathComponent,
+        let placed = try SafeWrite.place(bytes, in: folder, stem: stemOverride ?? source.deletingPathExtension().lastPathComponent,
                                          ext: format.fileExtension, attributesFrom: source)
         return ExportedFile(output: placed.output, renamed: placed.renamed,
                             exifAdded: metadata.exifAdded,

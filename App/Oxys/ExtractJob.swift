@@ -69,6 +69,53 @@ final class ExtractJob {
         }
     }
 
+    /// Exports a Light Table sequence in display order with optional zero-padded prefixes (ADR-024).
+    func startLightTable(
+        _ items: [LightTableItem],
+        into folder: URL,
+        format: ExportFormat,
+        exactBytes: Bool,
+        sizing: ExportSizing?,
+        sidecars: [URL: URL],
+        removePrivate: Bool = false,
+        prefixWithSequenceNumber: Bool = true,
+        finished: @escaping @MainActor @Sendable (String) -> Void
+    ) {
+        guard !isRunning, !items.isEmpty else { return }
+        cancelFlag.set(false)
+        state = .running(format: format, done: 0, total: items.count, folder: folder)
+        let flag = cancelFlag
+        Task.detached(priority: .utility) { [weak self] in
+            let lastReport = Mutex(ContinuousClock.now)
+            let progress: @Sendable (Int) -> Void = { done in
+                let now = ContinuousClock.now
+                let due = lastReport.withLock { last in
+                    guard now - last >= .milliseconds(50) else { return false }
+                    last = now
+                    return true
+                }
+                if due { Task { @MainActor in self?.report(done) } }
+            }
+            let cancelled: @Sendable () -> Bool = { flag.isSet }
+            let summary = LightTableExporter.run(
+                items,
+                into: folder,
+                format: format,
+                exactBytes: exactBytes,
+                sizing: sizing,
+                sidecars: sidecars,
+                removePrivate: removePrivate,
+                prefixWithSequenceNumber: prefixWithSequenceNumber,
+                progress: progress,
+                isCancelled: cancelled
+            )
+            await MainActor.run {
+                self?.state = .finished(format: format, summary: summary)
+                finished(Self.spoken(summary, format: format))
+            }
+        }
+    }
+
     private func report(_ done: Int) {
         // A late update must not overwrite the summary.
         guard case .running(let format, _, let total, let folder) = state else { return }

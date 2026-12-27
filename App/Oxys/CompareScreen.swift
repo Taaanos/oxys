@@ -99,6 +99,7 @@ private struct ComparePaneView: View {
                               burst: pane.shown.flatMap { folder.burstMember(for: $0.url) },
                               folderLabel: multi ? pane.shown.map { folder.folderLabel(for: $0) } : nil,
                               folderPath: multi ? pane.shown?.folderURL.path : nil,
+                              isOnLightTable: pane.shown.map { model.store.lightTable.contains(photo: $0) } ?? false,
                               exifFields: model.exifVisible ? pane.exif?.compareFields(against: compare.pane(pane.side.other).exif) ?? [] : [],
                               showsDecision: loupe.showDecision, pulse: compare.cullPulse[pane.side])
                 }

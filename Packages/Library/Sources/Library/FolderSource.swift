@@ -15,6 +15,8 @@ public final class FolderSourceRegistry {
     }
 
     private var entries: [URL: WeakBox] = [:]
+    /// Notified whenever any live `FolderSource` updates photo metadata/decisions (e.g. for Light Table live sync).
+    public var onPhotosUpdated: (@MainActor ([Photo]) -> Void)?
 
     public init() {}
 
@@ -44,6 +46,9 @@ public final class FolderSourceRegistry {
             sidecarNaming: sidecarNaming,
             writer: writer
         )
+        created.onPhotosUpdated = { [weak self] photos in
+            self?.onPhotosUpdated?(photos)
+        }
         entries[canonical] = WeakBox(created)
         return created
     }
@@ -108,6 +113,7 @@ public final class FolderSource {
     @ObservationIgnored private var writerStorage: SidecarWriteQueue?
     @ObservationIgnored private var positionCache: [URL: Int] = [:]
     @ObservationIgnored private var observers: [(id: UUID, handler: @MainActor (Change) -> Void)] = []
+    @ObservationIgnored var onPhotosUpdated: (@MainActor ([Photo]) -> Void)?
 
     private var writer: SidecarWriteQueue {
         if let writerStorage { return writerStorage }
@@ -148,6 +154,9 @@ public final class FolderSource {
     }
 
     private func notify(_ change: Change) {
+        if case .photosUpdated(let updated) = change, !updated.isEmpty {
+            onPhotosUpdated?(updated)
+        }
         for entry in observers {
             entry.handler(change)
         }
@@ -282,9 +291,16 @@ public final class FolderSource {
         return saved
     }
 
+    /// Returns the live `Photo` matching `url` (or symlink-equivalent canonical path) if present in this source.
+    public func photo(for url: URL) -> Photo? {
+        if let index = position(of: url) { return photos[index] }
+        let targetPath = FolderSourceRegistry.canonicalURL(for: url).path
+        return photos.first { FolderSourceRegistry.canonicalURL(for: $0.url).path == targetPath }
+    }
+
     /// Applies a decision update to `photoURL` and queues its sidecar write.
     @discardableResult
-    func applyDecision(
+    public func applyDecision(
         _ decision: Decision,
         labelPreservation: SidecarInfo.LabelPreservation,
         to photoURL: URL,

@@ -1,0 +1,239 @@
+import Foundation
+import Sidecar
+import Testing
+@testable import Library
+
+private func makeB50Item(
+    _ name: String,
+    folder: URL,
+    format: PhotoFormat = .jpeg,
+    rating: Int = 0,
+    label: ColorLabel? = nil,
+    availability: LightTableItemAvailability = .available
+) -> LightTableItem {
+    LightTableItem(
+        primaryURL: folder.appendingPathComponent(name),
+        format: format,
+        modificationDate: Date(timeIntervalSince1970: 1_700_000_000),
+        decision: Decision(rating: rating, label: label),
+        availability: availability
+    )
+}
+
+@Suite("LightTable B-50")
+struct LightTableB50Tests {
+    @Test func layoutGeometrySupportsAllColumnModesResizeNavigationAndDropIndex() {
+        let one = LightTableLayoutGeometry(columnsMode: .one, step: 4, width: 1000)
+        #expect(one.columns == 1)
+        #expect(one.frame(of: 0).minX >= one.inset)
+        #expect(one.frame(of: 1).minY > one.frame(of: 0).maxY)
+
+        let oneSmall = LightTableLayoutGeometry(columnsMode: .one, step: 0, width: 1000)
+        #expect(oneSmall.itemSize < one.itemSize)
+        #expect(oneSmall.frame(of: 0).midX.rounded() == one.frame(of: 0).midX.rounded())
+
+        let two = LightTableLayoutGeometry(columnsMode: .two, step: 4, width: 900)
+        #expect(two.columns == 2)
+        #expect(two.frame(of: 0).minY == two.frame(of: 1).minY)
+        #expect(two.frame(of: 2).minY > two.frame(of: 0).maxY)
+        #expect(two.moved(from: 0, .right, count: 5) == 1)
+        #expect(two.moved(from: 0, .down, count: 5) == 2)
+        #expect(two.moved(from: 3, .down, count: 5) == 4)
+        #expect(two.moved(from: 4, .up, count: 5) == 2)
+
+        let three = LightTableLayoutGeometry(columnsMode: .three, step: 3, width: 1000)
+        #expect(three.columns == 3)
+        let f0 = three.frame(of: 0)
+        let f1 = three.frame(of: 1)
+        #expect(three.dropIndex(at: CGPoint(x: f0.minX + 2, y: f0.midY), count: 5) == 0)
+        #expect(three.dropIndex(at: CGPoint(x: f0.maxX - 2, y: f0.midY), count: 5) == 1)
+        #expect(three.dropIndex(at: CGPoint(x: f1.maxX - 2, y: f1.midY), count: 5) == 2)
+        #expect(three.dropIndex(at: CGPoint(x: 500, y: 10_000), count: 5) == 5)
+
+        let auto = LightTableLayoutGeometry(columnsMode: .auto, step: 2, width: 1000)
+        #expect(auto.columns >= 3)
+        let autoLarge = LightTableLayoutGeometry(columnsMode: .auto, step: 4, width: 1000)
+        #expect(autoLarge.itemSize > auto.itemSize)
+        #expect(autoLarge.columns <= auto.columns)
+    }
+
+    @Test func undoTimelineInterleavesTableAndCullEditsInExactOrder() {
+        let dir = URL(fileURLWithPath: "/tmp/oxys-lt-timeline", isDirectory: true)
+        let a = makeB50Item("A.JPG", folder: dir)
+        let b = makeB50Item("B.JPG", folder: dir)
+
+        var timeline = LightTableUndoTimeline()
+        let s0 = LightTableState()
+        let t1 = s0.applying(.toggle([a, b]))
+        timeline.recordTable(t1.undoStep!)
+        #expect(timeline.undoName == "Add to Light Table")
+
+        let cullChange = DecisionChange(
+            url: a.primaryURL,
+            before: .none,
+            after: Decision(rating: 4),
+            labelPreservationBefore: .managed,
+            labelPreservationAfter: .managed
+        )
+        timeline.recordCull(UndoStep(name: "Set 4 Stars", changes: [cullChange]))
+        #expect(timeline.undoName == "Set 4 Stars")
+
+        let t2 = t1.state.applying(.nudge(ids: [b.id], direction: .backward))
+        timeline.recordTable(t2.undoStep!)
+        #expect(timeline.undoName == "Nudge in Light Table")
+
+        guard case .table(let u1) = timeline.popUndo() else {
+            Issue.record("Expected table undo first")
+            return
+        }
+        #expect(u1.name == "Nudge in Light Table")
+        guard case .cull(let u2) = timeline.popUndo() else {
+            Issue.record("Expected cull undo second")
+            return
+        }
+        #expect(u2.name == "Set 4 Stars")
+        guard case .table(let u3) = timeline.popUndo() else {
+            Issue.record("Expected table undo third")
+            return
+        }
+        #expect(u3.name == "Add to Light Table")
+        #expect(!timeline.canUndo)
+        #expect(timeline.redoName == "Add to Light Table")
+
+        guard case .table = timeline.popRedo(),
+              case .cull = timeline.popRedo(),
+              case .table = timeline.popRedo() else {
+            Issue.record("Expected redo sequence table, cull, table")
+            return
+        }
+        #expect(!timeline.canRedo)
+    }
+
+    @Test func sequencePrefixScalesPaddingAtOneHundredAndOneThousandItems() {
+        #expect(SequencePrefix.digitWidth(forTotal: 1) == 2)
+        #expect(SequencePrefix.digitWidth(forTotal: 99) == 2)
+        #expect(SequencePrefix.digitWidth(forTotal: 100) == 3)
+        #expect(SequencePrefix.digitWidth(forTotal: 999) == 3)
+        #expect(SequencePrefix.digitWidth(forTotal: 1_000) == 4)
+
+        let url = URL(fileURLWithPath: "/tmp/IMG_42.JPG")
+        #expect(SequencePrefix.stem(for: url, oneBasedIndex: 1, total: 12, enabled: true) == "01_IMG_42")
+        #expect(SequencePrefix.stem(for: url, oneBasedIndex: 9, total: 100, enabled: true) == "009_IMG_42")
+        #expect(SequencePrefix.stem(for: url, oneBasedIndex: 12, total: 1_000, enabled: true) == "0012_IMG_42")
+        #expect(SequencePrefix.stem(for: url, oneBasedIndex: 1, total: 12, enabled: false) == "IMG_42")
+    }
+
+    @Test func exporterClonesNonRawAndVideoInDisplayOrderWithSequencePrefix() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("oxys-lt-export-\(UUID().uuidString)", isDirectory: true)
+        let sourceDir = root.appendingPathComponent("source", isDirectory: true)
+        let destPrefixed = root.appendingPathComponent("out-prefixed", isDirectory: true)
+        let destPlain = root.appendingPathComponent("out-plain", isDirectory: true)
+        try fm.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: destPrefixed, withIntermediateDirectories: true)
+        try fm.createDirectory(at: destPlain, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let jpgURL = sourceDir.appendingPathComponent("DSC_0020.JPG")
+        let movURL = sourceDir.appendingPathComponent("CLIP_0010.MOV")
+        let jpgBytes = Data("fake-jpeg-payload".utf8)
+        let movBytes = Data("fake-movie-payload".utf8)
+        try jpgBytes.write(to: jpgURL)
+        try movBytes.write(to: movURL)
+
+        let items = [
+            LightTableItem(primaryURL: movURL, format: .mov, videoDuration: VideoDuration(seconds: 4)),
+            makeB50Item("MISSING.JPG", folder: sourceDir, format: .jpeg, availability: .missing),
+            LightTableItem(primaryURL: jpgURL, format: .jpeg),
+        ]
+
+        let summary = LightTableExporter.run(
+            items,
+            into: destPrefixed,
+            format: .developedJPEG,
+            prefixWithSequenceNumber: true
+        )
+        #expect(summary.total == 3)
+        #expect(summary.written == 2)
+        #expect(summary.failed.count == 1)
+        #expect(summary.failed[0].name == "MISSING.JPG")
+
+        let exportedNames = try fm.contentsOfDirectory(atPath: destPrefixed.path).sorted()
+        #expect(exportedNames == ["01_CLIP_0010.MOV", "03_DSC_0020.JPG"])
+        #expect(try Data(contentsOf: destPrefixed.appendingPathComponent("01_CLIP_0010.MOV")) == movBytes)
+        #expect(try Data(contentsOf: destPrefixed.appendingPathComponent("03_DSC_0020.JPG")) == jpgBytes)
+
+        let plainSummary = LightTableExporter.run(
+            [items[0], items[2]],
+            into: destPlain,
+            format: .embeddedJPEG,
+            prefixWithSequenceNumber: false
+        )
+        #expect(plainSummary.written == 2)
+        #expect(try fm.contentsOfDirectory(atPath: destPlain.path).sorted() == ["CLIP_0010.MOV", "DSC_0020.JPG"])
+
+        // Source folder must remain completely clean.
+        #expect(try fm.contentsOfDirectory(atPath: sourceDir.path).sorted() == ["CLIP_0010.MOV", "DSC_0020.JPG"])
+    }
+
+    @MainActor @Test func sidecarBridgeUpdatesOpenSourceAndWritesClosedFolderSidecars() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("oxys-lt-bridge-\(UUID().uuidString)", isDirectory: true)
+        let closedDir = root.appendingPathComponent("closed", isDirectory: true)
+        let openDir = root.appendingPathComponent("open", isDirectory: true)
+        try fm.createDirectory(at: closedDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: openDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let closedFile = closedDir.appendingPathComponent("IMG_1001.ARW")
+        try Data("raw".utf8).write(to: closedFile)
+        let closedItem = LightTableItem(primaryURL: closedFile, format: .arw)
+
+        let openFile = openDir.appendingPathComponent("IMG_2001.ARW")
+        try Data("raw".utf8).write(to: openFile)
+
+        let registry = FolderSourceRegistry()
+        var syncedPhotos: [Photo] = []
+        registry.onPhotosUpdated = { syncedPhotos.append(contentsOf: $0) }
+
+        let openSource = registry.source(for: openDir)
+        openSource.reload()
+        let deadline = Date().addingTimeInterval(5)
+        while openSource.state != .photos && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(openSource.state == .photos)
+        let openItem = LightTableItem(photo: openSource.photos[0])
+
+        let bridge = LightTableSidecarBridge(registry: registry)
+        let (updated, step) = bridge.apply(.setRating(4), to: [openItem, closedItem], naming: .stem)
+        bridge.flushSidecarWrites()
+        openSource.flushSidecarWrites()
+
+        #expect(updated.count == 2)
+        #expect(step != nil)
+        #expect(openSource.photo(for: openFile)?.decision.rating == 4)
+        #expect(syncedPhotos.contains {
+            FolderSourceRegistry.canonicalURL(for: $0.url) == FolderSourceRegistry.canonicalURL(for: openFile)
+                && $0.decision.rating == 4
+        })
+
+        let closedSidecar = closedDir.appendingPathComponent("IMG_1001.xmp")
+        let openSidecar = openDir.appendingPathComponent("IMG_2001.xmp")
+        #expect(fm.fileExists(atPath: closedSidecar.path))
+        #expect(fm.fileExists(atPath: openSidecar.path))
+        let parsedClosed = try XMPReader.parse(Data(contentsOf: closedSidecar))
+        #expect(parsedClosed.rating == 4)
+
+        // Undo removes the newly created sidecar on the closed folder and restores open source to 0.
+        if let step {
+            let map = [openFile: updated[0], closedFile: updated[1]]
+            let undone = bridge.restore(step, forward: false, itemsByURL: map, naming: .stem)
+            bridge.flushSidecarWrites()
+            openSource.flushSidecarWrites()
+            #expect(undone.count == 2)
+            #expect(openSource.photo(for: openFile)?.decision.rating == 0)
+            #expect(!fm.fileExists(atPath: closedSidecar.path))
+        }
+    }
+}

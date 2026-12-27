@@ -20,6 +20,12 @@ struct OxysApp: App {
             #endif
         }
 
+        Window("Light Table", id: "light-table") {
+            LightTableWindowView(model: store.lightTable)
+                .frame(minWidth: 540, minHeight: 380)
+        }
+        .defaultSize(width: 1020, height: 700)
+
         Settings {
             SettingsView(store: store)
         }
@@ -51,6 +57,7 @@ private struct SessionWindowRoot: View {
         }
         .onAppear {
             store.openSwiftUIWindow = { openWindow(id: "main") }
+            store.openLightTableWindow = { openWindow(id: "light-table") }
             if session == nil {
                 session = store.makeSession()
             }

@@ -78,6 +78,9 @@ struct LoupeScreen: View {
                         if let peaking = loupe.peakingLabel { PeakingBadgeView(label: peaking) }
                         if !model.infoVisible, loupe.showDecision, let photo = loupe.shown {
                             RatingCorner(decision: folder.decision(for: photo.url) ?? Decision(), pulse: loupe.cullPulse)
+                            if model.store.lightTable.contains(photo: photo) {
+                                LightTableCornerBadge()
+                            }
                         }
                     } right: {
                         if let badge = loupe.truthBadge, !model.infoVisible, loupe.showTruthBadge { TruthBadgeView(badge: badge) }
@@ -110,6 +113,7 @@ struct LoupeScreen: View {
                                   burst: loupe.shown.flatMap { folder.burstMember(for: $0.url) },
                                   folderLabel: multi ? loupe.shown.map { folder.folderLabel(for: $0) } : nil,
                                   folderPath: multi ? loupe.shown?.folderURL.path : nil,
+                                  isOnLightTable: loupe.shown.map { model.store.lightTable.contains(photo: $0) } ?? false,
                                   showsDecision: loupe.showDecision, pulse: loupe.cullPulse)
                     }
                 }
@@ -217,6 +221,8 @@ struct InfoStrip: View {
     /// Source folder label and full path when two or more folders are open in a merged view.
     var folderLabel: String? = nil
     var folderPath: String? = nil
+    /// Whether the photo is currently on the Light Table (B-50).
+    var isOnLightTable: Bool = false
     /// Compare (V-08, V-09): shutter, aperture, ISO and focal length, short enough for half a window, and any other
     /// setting that differs from the other pane's photo. A differing value is marked.
     var exifFields: [CompareField] = []
@@ -258,6 +264,12 @@ struct InfoStrip: View {
             Text("LIVE").font(.caption.weight(.semibold)).foregroundStyle(Plate.secondary)
                 .help("\(photo.name) and \(liveVideo.url.lastPathComponent) are a Live Photo pair; the sidecar goes next to \(photo.name)")
         }
+        if isOnLightTable {
+            PlateLabel(text: "Light Table", systemImage: "rectangle.3.group", tint: Plate.lightTableTint)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .help("On the Light Table")
+        }
         if let burst {
             Text(burst.badgeText).font(.callout.monospacedDigit()).foregroundStyle(Plate.secondary).lineLimit(1)
         }
@@ -283,7 +295,7 @@ struct InfoStrip: View {
     }
 
     private func spoken(_ photo: Photo) -> String {
-        ([photo.name, position?.spokenSummary, folderLabel, photo.isPair ? "RAW and JPEG" : nil, photo.isLivePhoto ? "Live Photo" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken + (videoDuration.map { ", \($0.spokenSummary)" } ?? "")
+        ([photo.name, position?.spokenSummary, folderLabel, isOnLightTable ? "on Light Table" : nil, photo.isPair ? "RAW and JPEG" : nil, photo.isLivePhoto ? "Live Photo" : nil, burst?.spokenSummary, showsDecision ? decision?.summary : nil].compactMap { $0 } + photo.sidecar.notes).joined(separator: ", ") + (exifSpoken.map { ", " + $0 } ?? "") + zoomSpoken + (videoDuration.map { ", \($0.spokenSummary)" } ?? "")
     }
 
     /// Two glass capsules (D-11): the photo's state at the leading edge and the truth badge at the trailing edge, so only
@@ -542,6 +554,19 @@ struct RatingCorner: View {
             .padding(.vertical, 5)
             .glassPlate()
             .contrastProbe("rating-corner", .glass, shape: .capsule, uses: [.text(.secondary), .mark(.star), .mark(.reject)])
+    }
+}
+
+/// Subtle corner badge indicating the active photo is on the Light Table when the info strip is hidden.
+struct LightTableCornerBadge: View {
+    var body: some View {
+        PlateLabel(text: "Light Table", systemImage: "rectangle.3.group", tint: Plate.lightTableTint)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .glassPlate()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("On Light Table")
     }
 }
 

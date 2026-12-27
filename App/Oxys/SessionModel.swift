@@ -188,9 +188,9 @@ final class SessionModel: Identifiable {
         let commands = CommandCenter(folder: folder, keymap: store.keymapStore.resolved)
         self.commands = commands
         self.modeTransition = ModeTransition(initial: commands.mode)
-        self.grid = GridController(folder: folder, loupe: loupe)
+        self.grid = GridController(folder: folder, loupe: loupe, lightTable: store.lightTable)
         self.compare = CompareController(folder: folder, loupe: loupe)
-        self.filmStrip = FilmStripController(folder: folder)
+        self.filmStrip = FilmStripController(folder: folder, lightTable: store.lightTable)
         self.similarity = SimilarityController(
             folder: folder,
             cache: store.featurePrintCache,
@@ -611,6 +611,7 @@ final class SessionModel: Identifiable {
 
     /// Accepts dropped folders or supported photo files; anything else is ignored.
     func handleDrop(_ urls: [URL]) -> Bool {
+        guard !PhotoDragSource.isInternalDragActive else { return false }
         guard let target = OpenTarget.resolve(urls) else { return false }
         receiveIncoming(target)
         return true
@@ -1022,6 +1023,32 @@ final class SessionModel: Identifiable {
 
     var copyTargetPhotos: [URL] {
         fileActionTargets
+    }
+
+    /// Resolves targets for `cull.toggleLightTable`. On collapsed stacks in Grid, only the cover photo is returned.
+    var lightTableTargetPhotos: [Photo] {
+        switch commands.mode {
+        case .grid:
+            let projection = folder.gridProjection
+            let targetURLs: [URL] = folder.selection.isEmpty
+                ? (folder.currentURL.map { [$0] } ?? [])
+                : folder.cullTargets
+            var result: [Photo] = []
+            var seen = Set<URL>()
+            for url in targetURLs {
+                if let index = projection.indexByURL[url], projection.entries.indices.contains(index) {
+                    let cover = projection.entries[index].photo
+                    if seen.insert(cover.url).inserted { result.append(cover) }
+                } else if let photo = folder.photo(for: url), seen.insert(photo.url).inserted {
+                    result.append(photo)
+                }
+            }
+            return result
+        case .loupe:
+            return fileActionTargets.compactMap { folder.photo(for: $0) }
+        case .compare:
+            return compare.pair.flatMap { folder.photo(for: $0.activeURL) }.map { [$0] } ?? []
+        }
     }
 
     func copyOriginals() {

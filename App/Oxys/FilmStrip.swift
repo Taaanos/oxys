@@ -91,6 +91,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     }
 
     private let folder: FolderModel
+    private weak var lightTable: LightTableModel?
     private let loader = GridThumbnailLoader(store: FrameLoader.sharedThumbnails, concurrency: 2,
                                              priority: .utility, budget: 16 << 20,
                                              sourceAtLeast: 512)
@@ -104,6 +105,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
     private var shownCurrent: URL?
     private var shownSelection: Set<URL> = []
     private var shownFolder: URL?
+    private var shownLightTableRevision = -1
     private var wantedRange: Range<Int> = 0..<0
     private var scrolledAway = false
     private var resumeTask: Task<Void, Never>?
@@ -122,8 +124,9 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         return photo.isVideo ? videoLoader.image(for: k) : loader.image(for: k)
     }
 
-    init(folder: FolderModel) {
+    init(folder: FolderModel, lightTable: LightTableModel? = nil) {
         self.folder = folder
+        self.lightTable = lightTable
         super.init()
         loader.onResolved = { [weak self] key in self?.resolved(key) }
         videoLoader.onResolved = { [weak self] key in self?.resolved(key) }
@@ -322,6 +325,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             _ = folder.loupeSelection
             _ = folder.stackRule
             _ = folder.filter
+            _ = lightTable?.revision
         } onChange: { [weak self] in
             // Runs before the change lands; look at the folder once it has.
             Task { @MainActor in self?.folderChanged() }
@@ -338,6 +342,9 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         let newMarks = folder.burstMarks(for: new)
         let marksChanged = newMarks != burstMarks
         burstMarks = newMarks
+        let ltRev = lightTable?.revision ?? -1
+        let ltChanged = ltRev != shownLightTableRevision
+        shownLightTableRevision = ltRev
         if shownFolder != folder.folder {
             loader.reset()
             videoLoader.reset()
@@ -359,7 +366,7 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
             decisionChanged = true
             refresh(index: i)
         }
-        if marksChanged {
+        if marksChanged || ltChanged {
             for item in attached.collectionView.visibleItems() {
                 if let cell = item.view as? GridCellView, let path = attached.collectionView.indexPath(for: item) {
                     configure(cell, index: path.item)
@@ -451,13 +458,15 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         let failed = isVideo ? videoLoader.isFailed(key) : loader.isFailed(key)
         let duration = isVideo ? (photo.videoDuration ?? videoLoader.duration(for: key.frame)) : nil
         // A photo without a preview keeps "No preview" in the badge view, so its lens carries no marks.
+        let onLightTable = lightTable?.contains(photo: photo) ?? false
         let lens = isCurrent ? glass.image(
             plain: image, imageKey: key, decision: failed ? .none : photo.decision, isPair: !failed && photo.isPair,
+            isOnLightTable: !failed && onLightTable,
             isSelected: isSelected, points: FilmStripGeometry.cellSize, scale: Self.edgeScale,
             tile: LoupeView.canvasGray, look: .bevel, signpost: .glassLens) : nil
         let surface: GridCellView.Surface = lens.map { .glass($0) } ?? .tile(image)
-        let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair)
-        let baseLabel = photo.cellLabel(burst: folder.burstMember(for: photo.url), videoDuration: duration)
+        let status: GridCellView.Status = failed ? .failed : .normal(decision: photo.decision, isPair: photo.isPair, isOnLightTable: onLightTable)
+        let baseLabel = photo.cellLabel(burst: folder.burstMember(for: photo.url), videoDuration: duration, isOnLightTable: onLightTable)
         let content = GridCellView.Content(
             url: photo.url, surface: surface, status: status,
             isCurrent: isCurrent, isSelected: isSelected,

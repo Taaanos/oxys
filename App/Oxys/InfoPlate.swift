@@ -48,6 +48,7 @@ extension Plate {
     static let warningText = Color(red: 1, green: 0.86, blue: 0.50)
     static let reject = Color(red: 1, green: 0.62, blue: 0.60)
     static let setTint = Color(red: 0.35, green: 0.85, blue: 0.90)
+    static let lightTableTint = Color(red: 0.98, green: 0.78, blue: 0.42)
 }
 
 /// An icon in a color, then text in the plate's secondary white, so the text keeps 4.5:1.

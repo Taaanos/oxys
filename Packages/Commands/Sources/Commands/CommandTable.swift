@@ -433,6 +433,9 @@ public struct CommandTable: Sendable {
         Command("cull.chooseSet", "Target Set…", menu: .init(.photo, group: 3), modes: cull, requires: .photos,
                 symbol: "bookmark.circle", keys: [Shortcut(.position(.b), [.command])],
                 aliases: ["set", "collection", "switch", "partner", "shortlist", "manage", "bookmark"]),
+        Command("cull.toggleLightTable", "Add to Light Table", menu: .init(.photo, group: 3), modes: cull, requires: .photos,
+                symbol: "rectangle.3.group", keys: [Shortcut(.position(.t))],
+                aliases: ["light", "table", "sequence", "curate", "story", "board", "lightbox"]),
         // Auto-advance (V-11): every rating, label and reject moves on; `⇧` then applies without moving.
         Command("cull.autoAdvance", "Auto-Advance After Rating", menu: .init(.photo, group: 5), modes: cull, kind: .toggle,
                 symbol: "forward.end.fill", keys: [Shortcut(.position(.a))], aliases: ["next", "cull"]),
@@ -483,6 +486,9 @@ public struct CommandTable: Sendable {
                 symbol: "rectangle.on.rectangle.angled", aliases: ["combine", "join", "folders", "unified"]),
         Command("window.separateTabs", "Separate into Tabs", menu: .init(.window, group: 0), requires: .photos,
                 symbol: "rectangle.split.2x1", aliases: ["split", "unmerge", "detach", "folders"]),
+        Command("window.lightTable", "Light Table", menu: .init(.window, group: 0), requiresWindow: false,
+                symbol: "rectangle.3.group", keys: [Shortcut(.position(.l), [.command, .shift])],
+                aliases: ["sequence", "curate", "story", "board", "layout", "lightbox"]),
 
         // The command bar (M-23): `⌘K` (and `?` alias) in every mode. Lists the mode's shortcuts and runs any enabled command.
         Command("help.cheatsheet", "Command Bar…", menu: .init(.help),

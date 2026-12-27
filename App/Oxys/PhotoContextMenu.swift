@@ -90,6 +90,7 @@ final class PhotoContextMenu: NSObject {
         setsRoot.image = NSImage(systemSymbolName: "bookmark", accessibilityDescription: nil)
         setsRoot.submenu = setsMenu
         menu.addItem(setsRoot)
+        menu.addItem(commandItem("cull.toggleLightTable"))
 
         menu.addItem(.separator())
         menu.addItem(commandItem("file.reveal"))

@@ -5,7 +5,7 @@ extension Photo {
     /// What VoiceOver says for a cell: "name, RAW and JPEG, burst 2 of 5, 3 stars, red label" (Grid and the film strip).
     var cellLabel: String { cellLabel(burst: nil) }
 
-    func cellLabel(burst: BurstMember? = nil, videoDuration: VideoDuration? = nil, livePhoto: LivePhotoCellState? = nil) -> String {
+    func cellLabel(burst: BurstMember? = nil, videoDuration: VideoDuration? = nil, livePhoto: LivePhotoCellState? = nil, isOnLightTable: Bool = false) -> String {
         let livePhrase: String? = switch livePhoto {
         case .collapsed: "Live Photo"
         case .expandedStill: "Live Photo, expanded"
@@ -19,6 +19,7 @@ extension Photo {
             livePhrase,
             isPair ? "RAW and JPEG" : nil,
             burst?.spokenSummary,
+            isOnLightTable ? "on Light Table" : nil,
             decision.isUndecided ? nil : decision.summary,
         ].compactMap { $0 }.joined(separator: ", ")
     }
@@ -59,11 +60,11 @@ final class GridCellView: NSView {
 
     /// Either the preview failed ("No preview") or the cell shows the photo's decision and pair badges.
     enum Status {
-        case normal(decision: Decision, isPair: Bool)
+        case normal(decision: Decision, isPair: Bool, isOnLightTable: Bool = false)
         case failed
 
         var isFailed: Bool { if case .failed = self { true } else { false } }
-        var isReject: Bool { if case .normal(let decision, _) = self { decision.isReject } else { false } }
+        var isReject: Bool { if case .normal(let decision, _, _) = self { decision.isReject } else { false } }
     }
 
     struct Content {
@@ -293,9 +294,9 @@ final class GridCellView: NSView {
             badges.isHidden = false
             badges.content = .failed
             setAccessibilityLabel("\(content.label), no preview")
-        case .normal(let decision, let isPair):
+        case .normal(let decision, let isPair, let isOnLightTable):
             badges.isHidden = isGlass
-            badges.content = .badges(decision: decision, isPair: isPair)
+            badges.content = .badges(decision: decision, isPair: isPair, isOnLightTable: isOnLightTable)
             setAccessibilityLabel(content.label)
         }
         setAccessibilitySelected(content.isCurrent || content.isSelected)

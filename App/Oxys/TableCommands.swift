@@ -4,6 +4,7 @@ import SwiftUI
 
 extension FocusedValues {
     @Entry var activeSession: SessionModel?
+    @Entry var activeLightTable: LightTableModel?
 }
 
 /// The menu bar, generated from the command table: app, File, Edit, View, Photo, Filter, Window, Help.
@@ -12,9 +13,10 @@ extension FocusedValues {
 struct TableCommands: Commands {
     let store: AppStore
     @FocusedValue(\.activeSession) private var session
+    @FocusedValue(\.activeLightTable) private var lightTable
 
     private var center: CommandCenter {
-        session?.commands ?? store.fallbackCommands
+        lightTable?.commands ?? session?.commands ?? store.fallbackCommands
     }
 
     var body: some Commands {
@@ -28,7 +30,7 @@ struct TableCommands: Commands {
         if center.table.hasItems(in: .photo) {
             CommandMenu("Photo") {
                 TableItems(center: center, menu: .photo)
-                EditInMenu(store: store, session: session, disabled: center.isModalActive)
+                EditInMenu(store: store, session: session, lightTable: lightTable, disabled: center.isModalActive)
             }
         }
         if center.table.hasItems(in: .filter) {
@@ -138,13 +140,25 @@ private struct OpenRecentMenu: View {
 private struct EditInMenu: View {
     let store: AppStore
     let session: SessionModel?
+    let lightTable: LightTableModel?
     let disabled: Bool
 
     var body: some View {
+        let hasTargets: Bool = if let lightTable {
+            !lightTable.availableActionItems.isEmpty
+        } else {
+            !(session?.fileActionTargets.isEmpty ?? true)
+        }
         Menu("Edit In") {
             ForEach(store.editors.editors) { editor in
-                Button(editor.name) { session?.edit(in: editor) }
-                    .disabled((session?.fileActionTargets.isEmpty ?? true) || !store.editors.isInstalled(editor))
+                Button(editor.name) {
+                    if let lightTable {
+                        lightTable.edit(in: editor)
+                    } else {
+                        session?.edit(in: editor)
+                    }
+                }
+                .disabled(!hasTargets || !store.editors.isInstalled(editor))
             }
         }
         .disabled(disabled)
