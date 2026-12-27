@@ -169,7 +169,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | **Phase 3** | **Diagnostics & observability** | | |
 | B-48 | Unified logging (`os.Logger`) without disk overhead | F-02, M-03, M-04 | done |
 | **Phase 3** | **Light Table** | | |
-| B-49 | Light Table core model and session persistence | B-25, B-31, B-34, M-09 | todo |
+| B-49 | Light Table core model and session persistence | B-25, B-31, B-34, M-09 | done |
 | B-50 | Light Table window, sequence preview, and hand-off | B-49, B-26, B-32, B-33, V-21, D-12, D-13 | todo |
 | **Phase 3** | **Merged-view & Grid performance** | | |
 | B-51 | Merged-view observability and Grid navigation benchmark | F-02, M-12, P-01, B-25 | done |

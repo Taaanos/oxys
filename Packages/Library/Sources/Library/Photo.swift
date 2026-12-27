@@ -6,7 +6,7 @@ public enum MediaKind: String, Sendable, Hashable, CaseIterable, Codable {
     case video
 }
 
-public enum PhotoFormat: String, Sendable, CaseIterable {
+public enum PhotoFormat: String, Sendable, CaseIterable, Codable {
     case arw, cr2, cr3, nef, raf, dng, orf, rw2, pef
     case jpeg, heic, tiff, jxl
     case mov, mp4, m4v
