@@ -1,6 +1,7 @@
 import AppKit
 import Canvas
 import Commands
+import Diagnostics
 import Imaging
 import Library
 import SwiftUI
@@ -51,6 +52,168 @@ private final class LightTableScrollView: NSScrollView {
     }
 }
 
+private final class LightTableCollectionView: NSCollectionView {
+    var onValidateDrop: ((any NSDraggingInfo) -> NSDragOperation)?
+    var onPerformDrop: ((any NSDraggingInfo) -> Bool)?
+    var onDropExited: (() -> Void)?
+    var onPinchToPreview: ((NSPoint) -> Void)?
+    private var pinchTracker = PinchNavigationTracker()
+
+    override func mouseDown(with event: NSEvent) {
+        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
+            window?.makeFirstResponder(nil)
+        } else if window?.firstResponder is NSControl {
+            window?.makeFirstResponder(nil)
+        }
+        super.mouseDown(with: event)
+    }
+
+    override func magnify(with event: NSEvent) {
+        let phase: SwipeTracker.Phase? =
+            event.phase.contains(.began) || event.phase.contains(.mayBegin) ? .began :
+            event.phase.contains(.changed) ? .changed :
+            event.phase.contains(.ended) ? .ended :
+            event.phase.contains(.cancelled) ? .cancelled : nil
+        if let phase, pinchTracker.update(phase: phase, magnification: event.magnification) == 1 {
+            onPinchToPreview?(convert(event.locationInWindow, from: nil))
+            return
+        }
+        super.magnify(with: event)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        onValidateDrop?(sender) ?? []
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if let clipView = enclosingScrollView?.contentView {
+            let pointInClip = clipView.convert(sender.draggingLocation, from: nil)
+            let edgeMargin: CGFloat = 36
+            let scrollStep: CGFloat = 18
+            if pointInClip.y < edgeMargin {
+                let targetY = max(0, clipView.bounds.minY - scrollStep)
+                clipView.scroll(to: NSPoint(x: 0, y: targetY))
+                enclosingScrollView?.reflectScrolledClipView(clipView)
+            } else if pointInClip.y > clipView.bounds.height - edgeMargin {
+                let maxY = max(0, bounds.height - clipView.bounds.height)
+                let targetY = min(maxY, clipView.bounds.minY + scrollStep)
+                clipView.scroll(to: NSPoint(x: 0, y: targetY))
+                enclosingScrollView?.reflectScrolledClipView(clipView)
+            }
+        }
+        return onValidateDrop?(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        onDropExited?()
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        true
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        onPerformDrop?(sender) ?? false
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        onDropExited?()
+    }
+}
+
+/// Custom dragging source for Light Table reordering (internal `.move`) and Finder export drags (external `.copy`).
+/// Carries ordered canonical IDs under `.lightTableReorder` even when dragging missing placeholders.
+@MainActor
+private final class LightTableDragSource: NSObject, NSDraggingSource {
+    private static let previewLimit = 5
+    private static let previewBoxEdge: CGFloat = 96
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        switch context {
+        case .outsideApplication: .copy
+        case .withinApplication: [.move, .copy]
+        @unknown default: .copy
+        }
+    }
+
+    func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
+
+    func begin(
+        movingItems: [LightTableItem],
+        fileURLs: [URL],
+        event: NSEvent,
+        in sourceView: NSView,
+        thumbnailForItem: (LightTableItem) -> NSImage?
+    ) -> Bool {
+        guard !movingItems.isEmpty else { return false }
+        let origin = sourceView.convert(event.locationInWindow, from: nil)
+        let encodedIDs = try? JSONEncoder().encode(movingItems.map(\.id.canonicalPath))
+        let emptyFrame = NSRect(
+            x: origin.x - Self.previewBoxEdge / 2,
+            y: origin.y - Self.previewBoxEdge / 2,
+            width: Self.previewBoxEdge,
+            height: Self.previewBoxEdge
+        )
+
+        var draggingItems: [NSDraggingItem] = []
+
+        if !fileURLs.isEmpty {
+            let previewURLs = Set(movingItems.prefix(Self.previewLimit).map(\.primaryURL))
+            let itemsByPrimary = Dictionary(
+                movingItems.map { ($0.primaryURL, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for (index, url) in fileURLs.enumerated() {
+                let pbItem = NSPasteboardItem()
+                pbItem.setString(url.absoluteString, forType: .fileURL)
+                if index == 0, let encodedIDs {
+                    pbItem.setData(encodedIDs, forType: .lightTableReorder)
+                }
+                let item = NSDraggingItem(pasteboardWriter: pbItem)
+                if previewURLs.contains(url), let ltItem = itemsByPrimary[url] {
+                    let image = thumbnailForItem(ltItem) ?? NSWorkspace.shared.icon(forFile: url.path)
+                    let frame = Self.aspectFitRect(for: image.size, centeredAt: origin, maxEdge: Self.previewBoxEdge)
+                    item.setDraggingFrame(frame, contents: image)
+                } else {
+                    item.draggingFrame = emptyFrame
+                    item.imageComponentsProvider = { [] }
+                }
+                draggingItems.append(item)
+            }
+        } else {
+            // Missing placeholders have no file URL on disk, so emit a reorder-only dragging item.
+            let pbItem = NSPasteboardItem()
+            if let encodedIDs {
+                pbItem.setData(encodedIDs, forType: .lightTableReorder)
+            } else {
+                pbItem.setString(movingItems[0].id.canonicalPath, forType: .lightTableReorder)
+            }
+            let item = NSDraggingItem(pasteboardWriter: pbItem)
+            let image = thumbnailForItem(movingItems[0])
+                ?? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+                ?? NSImage(size: NSSize(width: 48, height: 48))
+            let frame = Self.aspectFitRect(for: image.size, centeredAt: origin, maxEdge: Self.previewBoxEdge)
+            item.setDraggingFrame(frame, contents: image)
+            draggingItems.append(item)
+        }
+
+        let session = sourceView.beginDraggingSession(with: draggingItems, event: event, source: self)
+        session.draggingFormation = movingItems.count > 1 ? .pile : .none
+        session.animatesToStartingPositionsOnCancelOrFail = true
+        return true
+    }
+
+    private static func aspectFitRect(for size: NSSize, centeredAt origin: NSPoint, maxEdge: CGFloat) -> NSRect {
+        guard size.width > 0, size.height > 0 else {
+            return NSRect(x: origin.x - maxEdge / 2, y: origin.y - maxEdge / 2, width: maxEdge, height: maxEdge)
+        }
+        let scale = min(maxEdge / size.width, maxEdge / size.height)
+        let width = max(24, (size.width * scale).rounded())
+        let height = max(24, (size.height * scale).rounded())
+        return NSRect(x: origin.x - width / 2, y: origin.y - height / 2, width: width, height: height)
+    }
+}
+
 /// SwiftUI wrapper for the AppKit Light Table grid.
 struct LightTableGridView: NSViewRepresentable {
     let model: LightTableModel
@@ -71,15 +234,17 @@ struct LightTableGridView: NSViewRepresentable {
 }
 
 @MainActor
-final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
+final class LightTableGridController: NSObject, NSCollectionViewDataSource {
     private let model: LightTableModel
     private let layout = LightTableCollectionLayout()
+    private let glass = GlassCellLens()
+    private let dragSource = LightTableDragSource()
     private let dropIndicator = CALayer()
     private var contextMenu: LightTableContextMenu?
 
     private struct Attached {
         let scrollView: LightTableScrollView
-        let collectionView: NSCollectionView
+        let collectionView: LightTableCollectionView
         let boundsObserver: Any
     }
 
@@ -88,11 +253,11 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
     private var indexByShownPath: [String: Int] = [:]
     private var wantedRange: Range<Int> = 0..<0
     private var wantedEdge = 0
-    private var draggedIDs: [LightTableItemID] = []
     private var shownRevision = -1
     private var shownStep = -1
     private var shownSelection: Set<LightTableItemID> = []
     private var shownActive: LightTableItemID?
+    private var shownActiveIndex: Int?
 
     init(model: LightTableModel) {
         self.model = model
@@ -104,17 +269,28 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
     func makeView() -> NSScrollView {
         detach()
 
-        let collection = NSCollectionView()
+        let collection = LightTableCollectionView()
         collection.collectionViewLayout = layout
         collection.dataSource = self
-        collection.delegate = self
         collection.isSelectable = false
         collection.allowsMultipleSelection = false
         collection.backgroundColors = [NSColor(white: LoupeView.canvasGray, alpha: 1)]
         collection.register(LightTableGridItem.self, forItemWithIdentifier: LightTableGridItem.identifier)
         collection.registerForDraggedTypes([.lightTableReorder, PhotoDragSource.lightTablePhotoType, .fileURL])
-        collection.setDraggingSourceOperationMask(.move, forLocal: true)
         collection.setAccessibilityLabel("Light Table")
+
+        collection.onValidateDrop = { [weak self] info in self?.validateDrop(info) ?? [] }
+        collection.onPerformDrop = { [weak self] info in self?.performDrop(info) ?? false }
+        collection.onDropExited = { [weak self] in self?.hideDropIndicator() }
+        collection.onPinchToPreview = { [weak self, weak collection] point in
+            guard let self, let collection else { return }
+            if let indexPath = collection.indexPathForItem(at: point),
+               items.indices.contains(indexPath.item) {
+                model.openPreview(id: items[indexPath.item].id)
+            } else {
+                model.openPreview()
+            }
+        }
 
         dropIndicator.backgroundColor = NSColor.controlAccentColor.cgColor
         dropIndicator.cornerRadius = 1.5
@@ -188,20 +364,23 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
         let newSelection = model.state.selectedIDs
         let newActive = model.state.activeID
 
-        let listOrLayoutChanged = forceReload || newRevision != shownRevision || newStep != shownStep
+        let stepChanged = newStep != shownStep
+        let listOrLayoutChanged = forceReload || newRevision != shownRevision || stepChanged
         shownRevision = newRevision
         shownStep = newStep
 
+        var listReordered = false
         if listOrLayoutChanged {
             let oldIDs = items.map(\.id)
             items = model.displayedItems
             let newIDs = items.map(\.id)
+            listReordered = oldIDs != newIDs
             indexByShownPath = Dictionary(
                 items.enumerated().map { ($1.shownURL.path, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
             syncGeometry()
-            if forceReload || oldIDs != newIDs {
+            if forceReload || listReordered {
                 attached.collectionView.reloadData()
             } else {
                 refreshAllVisible()
@@ -210,7 +389,10 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
             viewportChanged(force: true)
         }
 
-        if newSelection != shownSelection || newActive != shownActive {
+        let newActiveIndex = newActive.flatMap { id in items.firstIndex { $0.id == id } }
+        let selectionOrActiveChanged = newSelection != shownSelection || newActive != shownActive
+
+        if selectionOrActiveChanged {
             let changedIDs = newSelection.symmetricDifference(shownSelection)
             shownSelection = newSelection
             let previousActive = shownActive
@@ -220,10 +402,13 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
                     refresh(index: index)
                 }
             }
-            if let newActive, let idx = items.firstIndex(where: { $0.id == newActive }) {
-                scrollToIndex(idx)
-            }
         }
+
+        if let newActiveIndex,
+           (selectionOrActiveChanged || stepChanged || (listReordered && newActiveIndex != shownActiveIndex)) {
+            scrollToIndex(newActiveIndex)
+        }
+        shownActiveIndex = newActiveIndex
     }
 
     private func syncGeometry() {
@@ -235,8 +420,16 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
             width: width
         )
         if layout.geometry != g {
+            let sizeChanged = layout.geometry.itemSize != g.itemSize
             layout.geometry = g
             model.updateGridGeometry(g)
+            if sizeChanged {
+                if let activeID = model.state.activeID,
+                   let idx = items.firstIndex(where: { $0.id == activeID }) {
+                    refresh(index: idx)
+                }
+                viewportChanged()
+            }
         }
     }
 
@@ -291,21 +484,37 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
         }
     }
 
-    private func cachedImage(for item: LightTableItem, primary: GridThumbnailLoader.Key, fallbacks: [GridThumbnailTier]) -> CGImage? {
+    private func cachedThumbnailEntry(
+        for item: LightTableItem,
+        primary: GridThumbnailLoader.Key,
+        fallbacks: [GridThumbnailTier]
+    ) -> (key: GridThumbnailLoader.Key, image: CGImage)? {
         if item.isVideo {
-            if let img = model.videoLoader.image(for: primary) { return img }
+            if let img = model.videoLoader.image(for: primary) { return (primary, img) }
             for tier in fallbacks {
                 let candidate = model.thumbnailKey(for: item, edge: tier.longEdge)
-                if let img = model.videoLoader.image(for: candidate) { return img }
+                if let img = model.videoLoader.image(for: candidate) { return (candidate, img) }
             }
             return nil
         }
-        if let img = model.photoLoader.image(for: primary) { return img }
+        if let img = model.photoLoader.image(for: primary) { return (primary, img) }
         for tier in fallbacks {
             let candidate = model.thumbnailKey(for: item, edge: tier.longEdge)
-            if let img = model.photoLoader.image(for: candidate) { return img }
+            if let img = model.photoLoader.image(for: candidate) { return (candidate, img) }
         }
         return nil
+    }
+
+    private func dragThumbnail(for item: LightTableItem) -> NSImage? {
+        guard item.availability == .available else {
+            return NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
+        }
+        let tier = activeTier
+        let primary = model.thumbnailKey(for: item, edge: tier.longEdge)
+        if let cgImage = cachedThumbnailEntry(for: item, primary: primary, fallbacks: tier.fallbackTiers)?.image {
+            return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        }
+        return NSWorkspace.shared.icon(forFile: item.primaryURL.path)
     }
 
     // MARK: - Cells
@@ -330,30 +539,100 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
 
     private func configure(_ cell: LightTableCellView, at index: Int) {
         let item = items[index]
+        let isMissing = item.availability == .missing
         let tier = activeTier
-        let key = model.thumbnailKey(for: item, edge: tier.longEdge)
-        let image = item.availability == .available ? cachedImage(for: item, primary: key, fallbacks: tier.fallbackTiers) : nil
-        let duration = item.isVideo ? (item.videoDuration ?? model.videoLoader.duration(for: key.frame)) : nil
+        let primary = model.thumbnailKey(for: item, edge: tier.longEdge)
+        let hit = isMissing ? nil : cachedThumbnailEntry(for: item, primary: primary, fallbacks: tier.fallbackTiers)
+        let shownKey = hit?.key
+        let plain = hit?.image
+        let failed = !isMissing && (item.isVideo ? model.videoLoader.isFailed(primary) : model.photoLoader.isFailed(primary))
+        let duration = item.isVideo ? (item.videoDuration ?? model.videoLoader.duration(for: primary.frame)) : nil
+        let isActive = model.state.activeID == item.id
+        let isSelected = model.state.selectedIDs.contains(item.id)
+
+        let surface: GridCellView.Surface
+        if isActive {
+            let points = max(layout.geometry.itemSize, 8)
+            let backingScale = attached?.scrollView.window?.backingScaleFactor ?? 2
+            let glassScale = min(backingScale, CGFloat(GridThumbnailTier.large.longEdge) / points)
+            let look = GlassCellLens.Look.bevel
+            let lens = glass.image(
+                plain: isMissing ? nil : plain,
+                imageKey: isMissing ? nil : shownKey,
+                decision: (isMissing || failed) ? .none : item.decision,
+                isPair: !isMissing && !failed && item.isPair,
+                isOnLightTable: false,
+                isSelected: isSelected,
+                points: points,
+                scale: glassScale,
+                tile: GridCellView.tileGray,
+                look: look,
+                signpost: .glassLens
+            )
+            surface = lens.map { .glass($0, corner: look.corner) } ?? .tile(isMissing ? nil : plain)
+        } else {
+            surface = .tile(isMissing ? nil : plain)
+        }
+
         let content = LightTableCellView.Content(
             item: item,
             sequenceIndex: index,
             totalCount: items.count,
-            image: image,
+            surface: surface,
+            isFailed: failed,
             videoDuration: duration,
-            isActive: model.state.activeID == item.id,
-            isSelected: model.state.selectedIDs.contains(item.id)
+            isActive: isActive,
+            isSelected: isSelected
         )
         cell.configure(
             content,
-            onClick: { [weak self] id, mode in self?.model.click(id, mode: mode) },
-            onDoubleClick: { [weak self] id in self?.model.openPreview(id: id) },
+            onPointerAction: { [weak self] action, event, view in
+                self?.handlePointerAction(action, event: event, in: view) ?? false
+            },
             onContextMenu: { [weak self] id in self?.menu(for: id) }
         )
     }
 
+    private func handlePointerAction(_ action: GridPointerTracker.Action, event: NSEvent, in view: NSView) -> Bool {
+        switch action {
+        case .open(let url):
+            let id = model.state.resolveID(for: url) ?? LightTableItemID(url: url)
+            model.openPreview(id: id)
+            return true
+        case .click(let url, let mode):
+            let id = model.state.resolveID(for: url) ?? LightTableItemID(url: url)
+            model.click(id, mode: mode)
+            return true
+        case .activatePlain(let url):
+            let id = model.state.resolveID(for: url) ?? LightTableItemID(url: url)
+            model.activatePlain(id)
+            return true
+        case .beginDrag(let anchorURL):
+            let anchorID = model.state.resolveID(for: anchorURL) ?? LightTableItemID(url: anchorURL)
+            let movingItems: [LightTableItem]
+            if model.state.selectedIDs.contains(anchorID) {
+                movingItems = items.filter { model.state.selectedIDs.contains($0.id) }
+            } else if let single = items.first(where: { $0.id == anchorID }) {
+                movingItems = [single]
+            } else {
+                return false
+            }
+            guard !movingItems.isEmpty else { return false }
+            let fileURLs = model.transferURLs(for: movingItems)
+            return dragSource.begin(
+                movingItems: movingItems,
+                fileURLs: fileURLs,
+                event: event,
+                in: view
+            ) { [weak self] item in
+                self?.dragThumbnail(for: item)
+            }
+        }
+    }
+
     private func menu(for id: LightTableItemID) -> NSMenu? {
         if !model.state.selectedIDs.contains(id) {
-            model.click(id, mode: .replace)
+            model.activatePlain(id)
         }
         let builder = contextMenu ?? LightTableContextMenu(model: model)
         contextMenu = builder
@@ -376,41 +655,11 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
 
     // MARK: - Drag-and-Drop Reorder & External Insert
 
-    func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool {
-        !indexPaths.isEmpty
-    }
-
-    func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> (any NSPasteboardWriting)? {
-        guard items.indices.contains(indexPath.item) else { return nil }
-        let item = items[indexPath.item]
-        let pb = NSPasteboardItem()
-        pb.setString(item.id.canonicalPath, forType: .lightTableReorder)
-        if item.availability == .available {
-            pb.setString(item.primaryURL.absoluteString, forType: .fileURL)
+    private func validateDrop(_ draggingInfo: any NSDraggingInfo) -> NSDragOperation {
+        guard let collectionView = attached?.collectionView else {
+            hideDropIndicator()
+            return []
         }
-        return pb
-    }
-
-    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
-        let paths = indexPaths.compactMap { items.indices.contains($0.item) ? items[$0.item].id : nil }
-        if let first = paths.first, model.state.selectedIDs.contains(first) {
-            draggedIDs = items.filter { model.state.selectedIDs.contains($0.id) }.map(\.id)
-        } else {
-            draggedIDs = paths
-        }
-    }
-
-    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
-        draggedIDs = []
-        hideDropIndicator()
-    }
-
-    func collectionView(
-        _ collectionView: NSCollectionView,
-        validateDrop draggingInfo: any NSDraggingInfo,
-        proposedIndexPath proposedDropIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
-        dropOperation proposedDropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>
-    ) -> NSDragOperation {
         let pasteboard = draggingInfo.draggingPasteboard
         let isReorder = pasteboard.types?.contains(.lightTableReorder) == true
         let isPhotoDrag = pasteboard.types?.contains(PhotoDragSource.lightTablePhotoType) == true
@@ -423,28 +672,23 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource, NSCo
         let point = collectionView.convert(draggingInfo.draggingLocation, from: nil)
         let slot = layout.geometry.dropIndex(at: point, count: items.count)
         showDropIndicator(at: slot)
-        proposedDropOperation.pointee = .before
-        if slot < items.count {
-            proposedDropIndexPath.pointee = IndexPath(item: slot, section: 0) as NSIndexPath
-        }
         return isReorder ? .move : .copy
     }
 
-    func collectionView(
-        _ collectionView: NSCollectionView,
-        acceptDrop draggingInfo: any NSDraggingInfo,
-        indexPath: IndexPath,
-        dropOperation: NSCollectionView.DropOperation
-    ) -> Bool {
+    private func performDrop(_ draggingInfo: any NSDraggingInfo) -> Bool {
         defer { hideDropIndicator() }
+        guard let collectionView = attached?.collectionView else { return false }
         let point = collectionView.convert(draggingInfo.draggingLocation, from: nil)
         let slot = layout.geometry.dropIndex(at: point, count: items.count)
         let pasteboard = draggingInfo.draggingPasteboard
 
         if pasteboard.types?.contains(.lightTableReorder) == true {
-            var moving = draggedIDs
-            if moving.isEmpty, let raw = pasteboard.string(forType: .lightTableReorder),
-               let id = LightTableItemID(canonicalPath: raw) {
+            var moving: [LightTableItemID] = []
+            if let data = pasteboard.data(forType: .lightTableReorder),
+               let paths = try? JSONDecoder().decode([String].self, from: data) {
+                moving = paths.compactMap(LightTableItemID.init(canonicalPath:))
+            } else if let raw = pasteboard.string(forType: .lightTableReorder),
+                      let id = LightTableItemID(canonicalPath: raw) {
                 moving = [id]
             }
             guard !moving.isEmpty else { return false }
@@ -565,6 +809,18 @@ private final class LightTableContextMenu: NSObject {
         reveal.isEnabled = !model.availableActionItems.isEmpty
         menu.addItem(reveal)
 
+        let copyOriginals = NSMenuItem(title: "Copy Originals", action: #selector(copyOriginals), keyEquivalent: "")
+        copyOriginals.target = self
+        copyOriginals.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
+        copyOriginals.isEnabled = !model.availableActionItems.isEmpty
+        menu.addItem(copyOriginals)
+
+        let copyPath = NSMenuItem(title: "Copy Path", action: #selector(copyPath), keyEquivalent: "")
+        copyPath.target = self
+        copyPath.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
+        copyPath.isEnabled = !model.availableActionItems.isEmpty
+        menu.addItem(copyPath)
+
         let editItem = NSMenuItem(
             title: SessionCommandRules.editInDefaultTitle(editorName: model.editors.defaultEditor?.name),
             action: #selector(editDefault),
@@ -602,6 +858,8 @@ private final class LightTableContextMenu: NSObject {
     @objc private func moveBackward() { model.nudge(.backward) }
     @objc private func moveForward() { model.nudge(.forward) }
     @objc private func reveal() { model.revealInFinder() }
+    @objc private func copyOriginals() { model.copyOriginals() }
+    @objc private func copyPath() { model.copyPath() }
     @objc private func editDefault() {
         if let editor = model.editors.defaultEditor { model.edit(in: editor) }
     }

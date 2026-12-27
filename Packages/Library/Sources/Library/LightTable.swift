@@ -436,6 +436,7 @@ public struct LightTableState: Sendable, Equatable {
         self.activeID = nil
         self.selectionAnchorID = nil
         self.memberIndex = index
+        self.activeID = self.displayedIDs.first
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -642,6 +643,9 @@ public struct LightTableState: Sendable, Equatable {
                 next.memberIndex[member] = item.id
             }
         }
+        if next.activeID == nil {
+            next.activeID = next.displayedIDs.first
+        }
         let step = LightTableUndoStep(name: "Add to Light Table", before: before, after: next.undoSnapshot)
         return LightTableTransition(state: next, undoStep: step)
     }
@@ -681,6 +685,9 @@ public struct LightTableState: Sendable, Equatable {
             for member in item.memberIDs {
                 next.memberIndex[member] = item.id
             }
+        }
+        if next.activeID == nil {
+            next.activeID = next.displayedIDs.first
         }
 
         let step = LightTableUndoStep(name: "Add to Light Table", before: before, after: next.undoSnapshot)
@@ -833,6 +840,18 @@ public struct LightTableState: Sendable, Equatable {
         return next
     }
 
+    /// Sets the active item without adding it to `selectedIDs`. Optionally clears any existing multi-selection.
+    public func activating(_ id: LightTableItemID, clearSelection: Bool = false) -> LightTableState {
+        guard itemsByID[id] != nil else { return self }
+        var next = self
+        next.activeID = id
+        if clearSelection {
+            next.selectedIDs = []
+            next.selectionAnchorID = nil
+        }
+        return next
+    }
+
     /// Applies a plain, `⌘`, or `⇧` click in the Light Table grid using display order.
     public func clicking(_ id: LightTableItemID, mode: FolderModel.ClickMode) -> LightTableState {
         guard itemsByID[id] != nil else { return self }
@@ -840,9 +859,7 @@ public struct LightTableState: Sendable, Equatable {
         let displayed = displayedIDs
         switch mode {
         case .replace:
-            next.selectedIDs = [id]
-            next.activeID = id
-            next.selectionAnchorID = id
+            return activating(id, clearSelection: true)
         case .toggle:
             if !next.selectedIDs.insert(id).inserted {
                 next.selectedIDs.remove(id)
@@ -882,7 +899,7 @@ public struct LightTableState: Sendable, Equatable {
 
     private mutating func pruneSelection() {
         selectedIDs = selectedIDs.filter { itemsByID[$0] != nil }
-        if let active = activeID, itemsByID[active] == nil {
+        if activeID.flatMap({ itemsByID[$0] }) == nil {
             activeID = displayedIDs.first
         }
         if let anchor = selectionAnchorID, itemsByID[anchor] == nil {

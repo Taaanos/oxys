@@ -236,4 +236,80 @@ struct LightTableB50Tests {
             #expect(!fm.fileExists(atPath: closedSidecar.path))
         }
     }
+
+    @Test func plainActivationSeparatesActiveFromMultiSelectionAndInitializesFirstDisplayed() {
+        let dir = URL(fileURLWithPath: "/tmp/oxys-lt-active", isDirectory: true)
+        let c = makeB50Item("C.JPG", folder: dir)
+        let a = makeB50Item("A.JPG", folder: dir)
+        let b = makeB50Item("B.JPG", folder: dir)
+
+        let sorted = LightTableState(items: [c, a, b], sort: LightTableSort(field: .filename, direction: .ascending))
+        #expect(sorted.activeID == a.id)
+        #expect(sorted.selectedIDs.isEmpty)
+
+        var state = LightTableState()
+        #expect(state.activeID == nil)
+        state = state.applying(.toggle([c, a, b])).state
+        #expect(state.activeID == c.id)
+        #expect(state.selectedIDs.isEmpty)
+
+        // Plain click clears multi-selection and moves active without selecting.
+        state = state.clicking(a.id, mode: .toggle)
+        state = state.clicking(b.id, mode: .toggle)
+        #expect(state.selectedIDs == [a.id, b.id])
+        #expect(state.activeID == b.id)
+
+        state = state.activating(c.id, clearSelection: false)
+        #expect(state.activeID == c.id)
+        #expect(state.selectedIDs == [a.id, b.id])
+
+        state = state.clicking(b.id, mode: .replace)
+        #expect(state.activeID == b.id)
+        #expect(state.selectedIDs.isEmpty)
+        #expect(state.selectionAnchorID == nil)
+    }
+
+    @Test func oneColumnDropHitTestAndIndicatorAreVertical() {
+        let one = LightTableLayoutGeometry(columnsMode: .one, step: 3, width: 900)
+        let f0 = one.frame(of: 0)
+        let f1 = one.frame(of: 1)
+
+        #expect(one.dropIndex(at: CGPoint(x: f0.midX, y: f0.minY + 4), count: 3) == 0)
+        #expect(one.dropIndex(at: CGPoint(x: f0.midX, y: f0.maxY - 4), count: 3) == 1)
+        #expect(one.dropIndex(at: CGPoint(x: f1.midX, y: f1.minY + 4), count: 3) == 1)
+        #expect(one.dropIndex(at: CGPoint(x: f1.midX, y: f1.maxY - 4), count: 3) == 2)
+        #expect(one.dropIndex(at: CGPoint(x: f0.midX, y: 10_000), count: 3) == 3)
+
+        for slot in 0...3 {
+            let bar = one.dropIndicatorFrame(for: slot, count: 3)
+            #expect(bar.width == one.itemSize)
+            #expect(bar.height == 3)
+            #expect(bar.minX == f0.minX)
+        }
+        #expect(one.dropIndicatorFrame(for: 0, count: 3).midY < f0.minY)
+        #expect(one.dropIndicatorFrame(for: 1, count: 3).midY > f0.maxY)
+        #expect(one.dropIndicatorFrame(for: 1, count: 3).midY < f1.minY)
+        #expect(one.dropIndicatorFrame(for: 3, count: 3).midY > one.frame(of: 2).maxY)
+    }
+
+    @MainActor @Test func sidecarBridgeTransferURLsCollectPairsAndSidecarsAndSkipMissing() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("oxys-lt-transfer-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let rawURL = root.appendingPathComponent("DSC_0001.ARW")
+        let jpgURL = root.appendingPathComponent("DSC_0001.JPG")
+        let xmpURL = root.appendingPathComponent("DSC_0001.xmp")
+        try Data("raw".utf8).write(to: rawURL)
+        try Data("jpg".utf8).write(to: jpgURL)
+        try Data("<x:xmpmeta/>".utf8).write(to: xmpURL)
+
+        let pairItem = LightTableItem(primaryURL: rawURL, companionURL: jpgURL, format: .arw)
+        let missingItem = makeB50Item("MISSING.ARW", folder: root, format: .arw, availability: .missing)
+
+        let bridge = LightTableSidecarBridge(registry: FolderSourceRegistry())
+        let urls = bridge.transferURLs(for: [pairItem, missingItem], naming: .stem)
+        #expect(Set(urls.map(\.lastPathComponent)) == ["DSC_0001.ARW", "DSC_0001.JPG", "DSC_0001.xmp"])
+    }
 }

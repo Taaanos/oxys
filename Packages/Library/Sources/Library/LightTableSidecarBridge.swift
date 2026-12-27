@@ -184,6 +184,51 @@ public final class LightTableSidecarBridge {
         return result
     }
 
+    /// Flushes pending standalone sidecar writes and returns all existing files on disk belonging to `items`:
+    /// each available item's primary, companion, Live Photo movie, and existing `.xmp` sidecar(s), deduplicated.
+    public func transferURLs(for items: [LightTableItem], naming: SidecarNaming) -> [URL] {
+        guard !items.isEmpty else { return [] }
+        flushSidecarWrites()
+        let fm = FileManager.default
+        var result: [URL] = []
+        var seen = Set<String>()
+
+        func appendIfPresent(_ url: URL) {
+            guard fm.fileExists(atPath: url.path) else { return }
+            let key = url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
+            if seen.insert(key).inserted {
+                result.append(url)
+            }
+        }
+
+        for item in items where item.availability == .available {
+            let folderURL = item.primaryURL.deletingLastPathComponent()
+            appendIfPresent(item.primaryURL)
+            if let companion = item.companionURL {
+                appendIfPresent(companion)
+            }
+            if let liveVideo = item.livePhotoVideoURL {
+                appendIfPresent(liveVideo)
+            }
+
+            if let liveSource = registry.existingSource(for: folderURL),
+               let photo = liveSource.photo(for: item.primaryURL),
+               let sidecar = photo.sidecar.file {
+                appendIfPresent(sidecar)
+            } else {
+                appendIfPresent(folderURL.appendingPathComponent(naming.fileName(for: item.fileName)))
+                appendIfPresent(folderURL.appendingPathComponent(naming.other.fileName(for: item.fileName)))
+            }
+
+            if let companion = item.companionURL {
+                let companionName = companion.lastPathComponent
+                appendIfPresent(folderURL.appendingPathComponent(naming.fileName(for: companionName)))
+                appendIfPresent(folderURL.appendingPathComponent(naming.other.fileName(for: companionName)))
+            }
+        }
+        return result
+    }
+
     /// Primary file URLs to open in external editors (skips missing files).
     public static func editorURLs(for items: [LightTableItem]) -> [URL] {
         let fm = FileManager.default

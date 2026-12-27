@@ -167,9 +167,12 @@ public struct LightTableLayoutGeometry: Sendable, Equatable {
         let rowCount = rows(count: count)
         if rawRow >= rowCount { return count }
 
+        if colCount == 1 {
+            return point.y < frame(of: rawRow).midY ? rawRow : min(rawRow + 1, count)
+        }
+
         let rowStart = rawRow * colCount
         let rowEnd = min(rowStart + colCount, count)
-        let stepX = itemSize + effectiveSpacing
         let relativeX = point.x - originX
 
         if relativeX <= 0 { return rowStart }
@@ -180,26 +183,44 @@ public struct LightTableLayoutGeometry: Sendable, Equatable {
             }
         }
         // Dropping past the last cell in a row inserts after that cell (or right before the next row).
-        _ = stepX
         return rowEnd
     }
 
-    /// Frame of the vertical drop-indicator bar for insertion slot `slot` in `0...count`.
+    /// Frame of the drop-indicator bar for insertion slot `slot` in `0...count`.
+    /// Uses a horizontal bar in 1-column mode and a vertical bar in multi-column modes.
     public func dropIndicatorFrame(for slot: Int, count: Int) -> CGRect {
         let clamped = min(max(slot, 0), count)
-        let barWidth: CGFloat = 3
+        let barThickness: CGFloat = 3
         let size = itemSize
         let gap = effectiveSpacing
+        if columns == 1 {
+            if count == 0 {
+                return CGRect(x: originX, y: effectiveInsetTop, width: size, height: barThickness)
+            }
+            if clamped == 0 {
+                let first = frame(of: 0)
+                let y = max(2, first.minY - min(effectiveRowSpacing / 2, 6) - barThickness / 2)
+                return CGRect(x: first.minX, y: y, width: size, height: barThickness)
+            }
+            if clamped == count {
+                let last = frame(of: count - 1)
+                let y = last.maxY + effectiveRowSpacing / 2 - barThickness / 2
+                return CGRect(x: last.minX, y: y, width: size, height: barThickness)
+            }
+            let target = frame(of: clamped)
+            let y = target.minY - effectiveRowSpacing / 2 - barThickness / 2
+            return CGRect(x: target.minX, y: max(2, y), width: size, height: barThickness)
+        }
         if count == 0 {
-            return CGRect(x: originX, y: effectiveInsetTop, width: barWidth, height: size)
+            return CGRect(x: originX, y: effectiveInsetTop, width: barThickness, height: size)
         }
         if clamped == count {
             let last = frame(of: count - 1)
-            return CGRect(x: last.maxX + gap / 2 - barWidth / 2, y: last.minY, width: barWidth, height: size)
+            return CGRect(x: last.maxX + gap / 2 - barThickness / 2, y: last.minY, width: barThickness, height: size)
         }
         let target = frame(of: clamped)
         let col = clamped % columns
-        let x = col == 0 ? target.minX - min(gap / 2, 6) - barWidth / 2 : target.minX - gap / 2 - barWidth / 2
-        return CGRect(x: max(2, x), y: target.minY, width: barWidth, height: size)
+        let x = col == 0 ? target.minX - min(gap / 2, 6) - barThickness / 2 : target.minX - gap / 2 - barThickness / 2
+        return CGRect(x: max(2, x), y: target.minY, width: barThickness, height: size)
     }
 }

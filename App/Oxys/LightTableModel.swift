@@ -75,6 +75,9 @@ final class LightTableModel {
         attachedWindow = window
         window.tabbingMode = .disallowed
         commands.mainWindowOpen = true
+        if state.activeID == nil, let first = state.displayedIDs.first {
+            state = state.activating(first, clearSelection: false)
+        }
         reconcileAvailability()
     }
 
@@ -385,9 +388,15 @@ final class LightTableModel {
         guard next != thumbnailStep else { return }
         thumbnailStep = next
         UserDefaults.standard.set(next, forKey: "lightTableThumbnailStep")
+        let nextGeometry = LightTableLayoutGeometry(columnsMode: state.columns, step: next, width: currentGridGeometry.width)
+        announce("\(Int(nextGeometry.itemSize)) point thumbnails, \(nextGeometry.columns) per row")
     }
 
     // MARK: - Selection & Navigation
+
+    func activatePlain(_ id: LightTableItemID) {
+        state = state.activating(id, clearSelection: true)
+    }
 
     func click(_ id: LightTableItemID, mode: FolderModel.ClickMode) {
         state = state.clicking(id, mode: mode)
@@ -423,7 +432,7 @@ final class LightTableModel {
         let currentIndex = state.activeID.flatMap { ids.firstIndex(of: $0) } ?? 0
         let targetIndex = currentGridGeometry.moved(from: currentIndex, move, count: ids.count)
         let targetID = ids[targetIndex]
-        state = state.selecting([targetID], active: targetID, anchor: targetID)
+        state = state.activating(targetID, clearSelection: false)
     }
 
     func extendGrid(_ move: GridGeometry.Move) {
@@ -440,7 +449,7 @@ final class LightTableModel {
     func stepGridEdge(first: Bool) {
         let ids = state.displayedIDs
         guard let target = first ? ids.first : ids.last else { return }
-        state = state.selecting([target], active: target, anchor: target)
+        state = state.activating(target, clearSelection: false)
     }
 
     // MARK: - Sequence Preview
@@ -450,7 +459,7 @@ final class LightTableModel {
         guard !ids.isEmpty else { return }
         let target = id ?? state.activeID ?? ids[0]
         guard state.itemsByID[target] != nil else { return }
-        state = state.selecting(state.selectedIDs, active: target, anchor: state.selectionAnchorID ?? target)
+        state = state.activating(target, clearSelection: false)
         previewItemID = target
         commands.mode = .loupe
     }
@@ -469,14 +478,14 @@ final class LightTableModel {
         let target = ids[nextIndex]
         guard target != previewItemID else { return }
         previewItemID = target
-        state = state.selecting([target], active: target, anchor: target)
+        state = state.activating(target, clearSelection: false)
     }
 
     func jumpPreview(first: Bool) {
         let ids = state.displayedIDs
         guard let target = first ? ids.first : ids.last else { return }
         previewItemID = target
-        state = state.selecting([target], active: target, anchor: target)
+        state = state.activating(target, clearSelection: false)
     }
 
     func cacheVideoDuration(_ duration: VideoDuration, for id: LightTableItemID) {
@@ -580,6 +589,33 @@ final class LightTableModel {
         guard !urls.isEmpty else { return }
         NSWorkspace.shared.activateFileViewerSelecting(urls)
         announce(urls.count == 1 ? "Revealed 1 file in Finder" : "Revealed \(urls.count.formatted()) files in Finder")
+    }
+
+    func transferURLs(for items: [LightTableItem]) -> [URL] {
+        guard !items.isEmpty else { return [] }
+        for source in folderRegistry.activeSources { source.flushSidecarWrites() }
+        return sidecarBridge.transferURLs(for: items, naming: SessionModel.configuredNaming)
+    }
+
+    func copyOriginals() {
+        let targets = availableActionItems
+        let urls = transferURLs(for: targets)
+        guard !urls.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(urls as [NSURL])
+        let phrase = targets.count == 1 ? "Copied original" : "Copied \(targets.count.formatted()) originals"
+        HUD.shared.show(phrase)
+        announce(phrase)
+    }
+
+    func copyPath() {
+        let paths = availableActionItems.map(\.primaryURL.path)
+        guard !paths.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
+        let phrase = paths.count == 1 ? "Copied path" : "Copied \(paths.count.formatted()) paths"
+        HUD.shared.show(phrase)
+        announce(phrase)
     }
 
     func edit(in editor: ExternalEditor) {
@@ -712,7 +748,14 @@ final class LightTableModel {
                 return false
             }
             if responder is NSControl {
-                return false
+                if event.type == .keyDown, !event.isARepeat,
+                   input.modifiers.isEmpty, PhysicalKey(rawValue: input.keyCode) == .escape {
+                    window.makeFirstResponder(nil)
+                    return true
+                }
+                if input.modifiers.isDisjoint(with: [.command, .option]) {
+                    return false
+                }
             }
         }
 
@@ -721,6 +764,10 @@ final class LightTableModel {
                 if input.modifiers == [.option] {
                     if physical == .leftArrow { nudge(.backward); return true }
                     if physical == .rightArrow { nudge(.forward); return true }
+                    if state.columns == .one {
+                        if physical == .upArrow { nudge(.backward); return true }
+                        if physical == .downArrow { nudge(.forward); return true }
+                    }
                 }
                 if input.modifiers == [.command], !event.isARepeat {
                     switch physical {
@@ -842,13 +889,35 @@ final class LightTableModel {
             ("cull.label.purple", .toggleLabel(.purple)),
         ]
         for (id, action) in cullActions {
-            commands.register(CommandID(rawValue: id), isAvailable: { [unowned self] in !availableActionItems.isEmpty }) { [unowned self] _ in
+            commands.register(CommandID(rawValue: id), isAvailable: { [unowned self] in !availableActionItems.isEmpty }) { [unowned self] phase in
                 applyCull(action)
+                if phase == .performAdvancing {
+                    if previewItemID != nil {
+                        stepPreview(by: 1)
+                    } else if state.selectedIDs.isEmpty {
+                        stepGrid(.right)
+                    }
+                }
             }
         }
 
         commands.register("file.reveal", isAvailable: { [unowned self] in !availableActionItems.isEmpty }) { [unowned self] _ in
             revealInFinder()
+        }
+        commands.register("file.copyOriginals", isAvailable: { [unowned self] in !availableActionItems.isEmpty }) { [unowned self] _ in
+            copyOriginals()
+        }
+        commands.register("file.copyPath", isAvailable: { [unowned self] in !availableActionItems.isEmpty }) { [unowned self] _ in
+            copyPath()
+        }
+        commands.register(
+            "view.fullscreen",
+            isAvailable: { [unowned self] in attachedWindow != nil },
+            title: { [unowned self] in
+                SessionCommandRules.fullScreenTitle(isFullScreen: attachedWindow?.styleMask.contains(.fullScreen) == true)
+            }
+        ) { [unowned self] _ in
+            attachedWindow?.toggleFullScreen(nil)
         }
         commands.register(
             "file.edit",

@@ -6,15 +6,16 @@ final class LightTableGridItem: NSCollectionViewItem {
     override func loadView() { view = LightTableCellView() }
 }
 
-/// One tile in the Light Table grid: thumbnail, sequence index badge, optional video duration badge,
-/// decision marks capsule, active ring, selection checkmark, and missing-file placeholder.
+/// One tile in the Light Table grid: thumbnail, active glass lens (D-13), sequence index badge, optional
+/// Live Photo and video duration badges, decision marks capsule, selection checkmark, and missing-file placeholder.
 @MainActor
 final class LightTableCellView: NSView {
     struct Content {
         let item: LightTableItem
         let sequenceIndex: Int
         let totalCount: Int
-        let image: CGImage?
+        let surface: GridCellView.Surface
+        let isFailed: Bool
         let videoDuration: VideoDuration?
         let isActive: Bool
         let isSelected: Bool
@@ -25,24 +26,26 @@ final class LightTableCellView: NSView {
     private let tintLayer = CALayer()
     private let checkLayer = CATextLayer()
     private let indexPill = SequenceIndexPillView()
+    private let livePhotoBadge = LivePhotoBadgeView()
     private let videoBadge = VideoBadgeView()
     private let badges = GridBadgeView()
     private let missingView = MissingPlaceholderView()
 
     private(set) var itemID: LightTableItemID?
+    private var primaryURL: URL?
+    private var pointerTracker = GridPointerTracker()
     private var isCellSelected = false
-    private var onClick: ((LightTableItemID, FolderModel.ClickMode) -> Void)?
-    private var onDoubleClick: ((LightTableItemID) -> Void)?
+    private var onPointerAction: ((GridPointerTracker.Action, NSEvent, NSView) -> Bool)?
     private var onContextMenu: ((LightTableItemID) -> NSMenu?)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 3
         layer?.masksToBounds = true
         layer?.backgroundColor = NSColor(white: GridCellView.tileGray, alpha: 1).cgColor
 
-        tileLayer.cornerRadius = 6
+        tileLayer.cornerRadius = 3
         tileLayer.masksToBounds = true
         tileLayer.backgroundColor = NSColor(white: GridCellView.tileGray, alpha: 1).cgColor
         layer?.addSublayer(tileLayer)
@@ -68,6 +71,9 @@ final class LightTableCellView: NSView {
         missingView.isHidden = true
         addSubview(missingView)
         addSubview(indexPill)
+        livePhotoBadge.isHidden = true
+        livePhotoBadge.onPress = nil
+        addSubview(livePhotoBadge)
         videoBadge.isHidden = true
         addSubview(videoBadge)
         addSubview(badges)
@@ -92,7 +98,7 @@ final class LightTableCellView: NSView {
         missingView.frame = bounds
         badges.frame = NSRect(x: 0, y: GridBadgeView.lift, width: bounds.width, height: GridBadgeView.height)
 
-        let pad: CGFloat = 6
+        let pad: CGFloat = 5
         let indexSize = indexPill.intrinsicContentSize
         indexPill.frame = NSRect(
             x: pad,
@@ -100,10 +106,21 @@ final class LightTableCellView: NSView {
             width: indexSize.width,
             height: indexSize.height
         )
+        var topLeftX = indexPill.frame.maxX + 4
+        if !livePhotoBadge.isHidden {
+            let liveSize = livePhotoBadge.intrinsicContentSize
+            livePhotoBadge.frame = NSRect(
+                x: topLeftX,
+                y: bounds.maxY - liveSize.height - pad,
+                width: liveSize.width,
+                height: liveSize.height
+            )
+            topLeftX = livePhotoBadge.frame.maxX + 4
+        }
         if !videoBadge.isHidden {
             let videoSize = videoBadge.intrinsicContentSize
             videoBadge.frame = NSRect(
-                x: indexPill.frame.maxX + 4,
+                x: topLeftX,
                 y: bounds.maxY - videoSize.height - pad,
                 width: videoSize.width,
                 height: videoSize.height
@@ -118,34 +135,49 @@ final class LightTableCellView: NSView {
 
     func configure(
         _ content: Content,
-        onClick: @escaping (LightTableItemID, FolderModel.ClickMode) -> Void,
-        onDoubleClick: @escaping (LightTableItemID) -> Void,
+        onPointerAction: @escaping (GridPointerTracker.Action, NSEvent, NSView) -> Bool,
         onContextMenu: @escaping (LightTableItemID) -> NSMenu?
     ) {
+        if itemID != content.item.id { pointerTracker.cancel() }
         self.itemID = content.item.id
+        self.primaryURL = content.item.primaryURL
         self.isCellSelected = content.isSelected
-        self.onClick = onClick
-        self.onDoubleClick = onDoubleClick
+        self.onPointerAction = onPointerAction
         self.onContextMenu = onContextMenu
 
         let isMissing = content.item.availability == .missing
+        let isGlass = content.surface.isGlass
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageLayer.contents = isMissing ? nil : content.image
-        imageLayer.opacity = content.item.decision.isReject ? 0.35 : 1.0
+        imageLayer.contents = isMissing && !isGlass ? nil : content.surface.image
+        // A reject is dimmed; on the lens the bitmap carries the dimming with the marks.
+        imageLayer.opacity = (content.item.decision.isReject && !isGlass) ? 0.35 : 1.0
         imageLayer.contentsScale = window?.backingScaleFactor ?? 2
-        tintLayer.isHidden = !content.isSelected
+        layer?.backgroundColor = isGlass ? nil : NSColor(white: GridCellView.tileGray, alpha: 1).cgColor
+        layer?.cornerRadius = content.surface.corner
+        tileLayer.backgroundColor = isGlass ? nil : NSColor(white: GridCellView.tileGray, alpha: 1).cgColor
+        tileLayer.cornerRadius = content.surface.corner
+        // On the lens the tint is baked into the bitmap under the glass bevel.
+        tintLayer.isHidden = !content.isSelected || isGlass
         checkLayer.isHidden = !content.isSelected
-        layer?.borderColor = content.isActive ? NSColor.controlAccentColor.cgColor : NSColor.clear.cgColor
-        layer?.borderWidth = content.isActive ? 2.5 : 0
         CATransaction.commit()
 
         missingView.isHidden = !isMissing
+        missingView.showsDashedBorder = !isGlass
         if isMissing {
             missingView.configure(fileName: content.item.fileName)
         }
 
         indexPill.configure(index: content.sequenceIndex + 1)
+
+        if content.item.isLivePhoto && !isMissing {
+            livePhotoBadge.isHidden = false
+            livePhotoBadge.onPress = nil
+            livePhotoBadge.configure(state: .collapsed(stillURL: content.item.primaryURL), compact: true)
+        } else {
+            livePhotoBadge.isHidden = true
+            livePhotoBadge.onPress = nil
+        }
 
         if content.item.isVideo && !isMissing {
             videoBadge.isHidden = false
@@ -156,8 +188,11 @@ final class LightTableCellView: NSView {
 
         if isMissing {
             badges.isHidden = true
-        } else {
+        } else if content.isFailed {
             badges.isHidden = false
+            badges.content = .failed
+        } else {
+            badges.isHidden = isGlass
             badges.content = .badges(decision: content.item.decision, isPair: content.item.isPair, isOnLightTable: false)
         }
 
@@ -166,6 +201,7 @@ final class LightTableCellView: NSView {
             positionText,
             content.item.fileName,
             isMissing ? "missing file" : nil,
+            !isMissing && content.isFailed ? "no preview" : nil,
             content.item.isVideo ? "video" : nil,
             content.item.isVideo ? content.videoDuration?.spokenSummary : nil,
             content.item.isPair ? "RAW and JPEG" : nil,
@@ -178,30 +214,58 @@ final class LightTableCellView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        // Keep NSCollectionView drag-and-drop functional by calling super for drags, while handling clicks cleanly.
-        super.mouseDown(with: event)
-        guard let itemID else { return }
-        if event.clickCount == 2 {
-            onDoubleClick?(itemID)
-            return
+        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
+            window?.makeFirstResponder(nil)
+        } else if window?.firstResponder is NSControl {
+            window?.makeFirstResponder(nil)
         }
-        if event.modifierFlags.contains(.command) {
-            onClick?(itemID, .toggle)
-        } else if event.modifierFlags.contains(.shift) {
-            onClick?(itemID, .range)
-        } else {
-            onClick?(itemID, .replace)
+        guard let primaryURL else { return }
+        var modifiers: GridPointerTracker.Modifiers = []
+        if event.modifierFlags.contains(.shift) { modifiers.insert(.shift) }
+        if event.modifierFlags.contains(.command) { modifiers.insert(.command) }
+        let point = convert(event.locationInWindow, from: nil)
+        let actions = pointerTracker.mouseDown(
+            url: primaryURL,
+            clickCount: event.clickCount,
+            modifiers: modifiers,
+            isSelected: isCellSelected,
+            at: point
+        )
+        applyPointerActions(actions, event: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        applyPointerActions(pointerTracker.mouseDragged(to: point), event: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        applyPointerActions(pointerTracker.mouseUp(), event: event)
+    }
+
+    private func applyPointerActions(_ actions: [GridPointerTracker.Action], event: NSEvent) {
+        for action in actions {
+            let handled = onPointerAction?(action, event, self) ?? false
+            if case .beginDrag = action, !handled {
+                pointerTracker.cancel()
+            }
         }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        pointerTracker.cancel()
+        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
+            window?.makeFirstResponder(nil)
+        } else if window?.firstResponder is NSControl {
+            window?.makeFirstResponder(nil)
+        }
         guard let itemID else { return nil }
         return onContextMenu?(itemID)
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard let itemID else { return false }
-        onDoubleClick?(itemID)
+        guard let primaryURL else { return false }
+        _ = onPointerAction?(.open(primaryURL), NSApp.currentEvent ?? NSEvent(), self)
         return true
     }
 }
@@ -250,6 +314,9 @@ private final class SequenceIndexPillView: NSView {
 
 @MainActor
 private final class MissingPlaceholderView: NSView {
+    var showsDashedBorder = true {
+        didSet { if showsDashedBorder != oldValue { needsDisplay = true } }
+    }
     private let iconView = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let hintLabel = NSTextField(labelWithString: "Missing or offline")
@@ -290,6 +357,7 @@ private final class MissingPlaceholderView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard showsDashedBorder else { return }
         let inset = bounds.insetBy(dx: 4, dy: 4)
         let border = NSBezierPath(roundedRect: inset, xRadius: 5, yRadius: 5)
         border.setLineDash([4, 3], count: 2, phase: 0)

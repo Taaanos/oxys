@@ -24,7 +24,7 @@ struct LightTablePreviewView: View {
                 if item.availability == .missing {
                     ErrorTile(name: item.fileName, message: "This file is missing or offline.")
                 } else if item.isVideo {
-                    LightTableVideoStage(item: item, video: model.video)
+                    LightTableVideoStage(item: item, video: model.video, model: model)
                 } else if let previewImage, loadedItemID == item.id {
                     Image(decorative: previewImage, scale: 1)
                         .resizable()
@@ -203,6 +203,7 @@ struct LightTablePreviewView: View {
 private struct LightTableVideoStage: View {
     let item: LightTableItem
     let video: LoupeVideoController
+    let model: LightTableModel
 
     var body: some View {
         let photo = Photo(
@@ -216,8 +217,8 @@ private struct LightTableVideoStage: View {
             video: video,
             onContextMenu: { nil },
             onBeginFileDrag: { _, _ in false },
-            onSwipe: { _ in },
-            onPinchToGrid: {}
+            onSwipe: { delta in model.stepPreview(by: delta > 0 ? 1 : -1) },
+            onPinchToGrid: { model.closePreview() }
         )
     }
 }

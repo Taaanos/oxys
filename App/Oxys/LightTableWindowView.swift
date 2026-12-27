@@ -22,6 +22,12 @@ struct LightTableWindowView: View {
                     Text("Press \(keyPhrase) in Grid, Loupe, or Compare, or drag photos and videos here to build a sequence.")
                 }
                 .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard !urls.isEmpty else { return false }
+                    model.insert(urls: urls, at: nil)
+                    return true
+                }
             } else if model.previewItemID != nil {
                 LightTablePreviewView(model: model)
             } else {
@@ -49,11 +55,6 @@ struct LightTableWindowView: View {
         .navigationTitle("Light Table")
         .navigationSubtitle(subtitle)
         .focusedSceneValue(\.activeLightTable, model)
-        .dropDestination(for: URL.self) { urls, _ in
-            guard !urls.isEmpty else { return false }
-            model.insert(urls: urls, at: nil)
-            return true
-        }
     }
 
     private var subtitle: String {
