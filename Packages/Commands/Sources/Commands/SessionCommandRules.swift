@@ -98,6 +98,21 @@ public enum SessionCommandRules: Sendable {
         hasFileTargets && isServiceAvailable
     }
 
+    public static func allowsLocalSend(
+        isShareRunning: Bool,
+        hasFileTargets: Bool,
+        isInstalled: Bool
+    ) -> Bool {
+        !isShareRunning && hasFileTargets && isInstalled
+    }
+
+    public static func allowsLocalSendOriginals(
+        hasFileTargets: Bool,
+        isInstalled: Bool
+    ) -> Bool {
+        hasFileTargets && isInstalled
+    }
+
     public static func allowsExternalEdit(hasFileTargets: Bool, hasDefaultEditor: Bool) -> Bool {
         hasFileTargets && hasDefaultEditor
     }
@@ -197,15 +212,20 @@ public enum SessionCommandRules: Sendable {
         hasRawTarget ? "AirDrop \(formatTitle)…" : "AirDrop…"
     }
 
+    public static func localSendTitle(formatTitle: String, hasRawTarget: Bool) -> String {
+        hasRawTarget ? "LocalSend \(formatTitle)…" : "LocalSend…"
+    }
+
     public static func backgroundCancelTitle(
         isAirDropRunning: Bool,
         isAirDropShowing: Bool,
+        shareDestinationName: String = "AirDrop",
         isExportRunning: Bool
     ) -> String {
         if isAirDropRunning {
-            "Cancel AirDrop"
+            "Cancel \(shareDestinationName)"
         } else if isAirDropShowing {
-            "Close AirDrop Notice"
+            "Close \(shareDestinationName) Notice"
         } else if isExportRunning {
             "Cancel Export"
         } else {

@@ -4,11 +4,12 @@ import Observation
 import Synchronization
 import SwiftUI
 
-/// Coordinates background RAW preparation, session caching, and `NSSharingService(.sendViaAirDrop)` presentation (ADR-022).
+/// Coordinates background RAW preparation, session caching, and direct-share delivery (ADR-022, ADR-023).
 @MainActor
 @Observable
 final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
     private let cache: AirDropShareCache
+    private let localSend: LocalSendSupport
     private(set) var state: AirDropShareState = .idle
     @ObservationIgnored private let cancelFlag = Flag()
     @ObservationIgnored private var activeService: NSSharingService?
@@ -22,8 +23,9 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
         func set(_ on: Bool) { value.withLock { $0 = on } }
     }
 
-    init(cache: AirDropShareCache) {
+    init(cache: AirDropShareCache, localSend: LocalSendSupport) {
         self.cache = cache
+        self.localSend = localSend
     }
 
     static var isServiceAvailable: Bool {
@@ -33,26 +35,32 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
     var isRunning: Bool { state.isPreparing }
     var isShowing: Bool { state.isShowing }
 
-    func shareOriginals(_ urls: [URL], window: NSWindow?, announce: @escaping @MainActor (String) -> Void) {
+    func shareOriginals(
+        _ urls: [URL],
+        destination: ShareDestination = .airDrop,
+        window: NSWindow?,
+        announce: @escaping @MainActor (String) -> Void
+    ) {
         guard !urls.isEmpty else { return }
-        presentAirDrop(urls: urls, window: window, announce: announce)
+        present(urls: urls, destination: destination, window: window, announce: announce)
     }
 
     func start(
         items: [AirDropShareItem],
         options: AirDropShareOptions,
+        destination: ShareDestination = .airDrop,
         window: NSWindow?,
         announce: @escaping @MainActor (String) -> Void
     ) {
         guard !isRunning, !items.isEmpty else { return }
         if let ready = AirDropSharePreparer.resolveImmediate(items: items, options: options, cache: cache) {
-            presentAirDrop(urls: ready, window: window, announce: announce)
+            present(urls: ready, destination: destination, window: window, announce: announce)
             return
         }
 
         cancelFlag.set(false)
-        state = .preparing(format: options.format, done: 0, total: items.count)
-        announce(Self.startingPhrase(count: items.count, format: options.format))
+        state = .preparing(destination: destination, format: options.format, done: 0, total: items.count)
+        announce(Self.startingPhrase(count: items.count, format: options.format, destination: destination))
         let flag = cancelFlag
         let cache = self.cache
 
@@ -77,7 +85,7 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
                 isCancelled: { flag.isSet }
             )
             await MainActor.run {
-                self?.finish(result, window: window, announce: announce)
+                self?.finish(result, destination: destination, window: window, announce: announce)
             }
         }
     }
@@ -93,33 +101,49 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
     }
 
     private func report(done: Int, total: Int) {
-        guard case .preparing(let format, _, _) = state else { return }
-        state = .preparing(format: format, done: done, total: total)
+        guard case .preparing(let destination, let format, _, _) = state else { return }
+        state = .preparing(destination: destination, format: format, done: done, total: total)
     }
 
     private func finish(
         _ result: AirDropPreparationResult,
+        destination: ShareDestination,
         window: NSWindow?,
         announce: @escaping @MainActor (String) -> Void
     ) {
+        let name = destination.displayName
         if result.cancelled {
             state = .idle
-            announce("AirDrop canceled")
+            announce("\(name) canceled")
             return
         }
         guard !result.outputURLs.isEmpty else {
-            state = .failed(message: "No photos could be prepared for AirDrop.", details: result.failed)
-            announce("AirDrop failed")
+            state = .failed(destination: destination, message: "No photos could be prepared for \(name).", details: result.failed)
+            announce("\(name) failed")
             return
         }
         state = .idle
         if !result.failed.isEmpty {
             let count = result.failed.count
-            let phrase = count == 1 ? "AirDrop ready (1 skipped)" : "AirDrop ready (\(count.formatted()) skipped)"
+            let phrase = count == 1 ? "\(name) ready (1 skipped)" : "\(name) ready (\(count.formatted()) skipped)"
             HUD.shared.show(phrase)
             announce(phrase)
         }
-        presentAirDrop(urls: result.outputURLs, window: window, announce: announce)
+        present(urls: result.outputURLs, destination: destination, window: window, announce: announce)
+    }
+
+    private func present(
+        urls: [URL],
+        destination: ShareDestination,
+        window: NSWindow?,
+        announce: @escaping @MainActor (String) -> Void
+    ) {
+        switch destination {
+        case .airDrop:
+            presentAirDrop(urls: urls, window: window, announce: announce)
+        case .localSend:
+            presentLocalSend(urls: urls, announce: announce)
+        }
     }
 
     private func presentAirDrop(
@@ -130,7 +154,7 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
         guard let service = NSSharingService(named: .sendViaAirDrop),
               service.canPerform(withItems: urls)
         else {
-            state = .failed(message: "AirDrop isn’t available for these files.", details: [])
+            state = .failed(destination: .airDrop, message: "AirDrop isn’t available for these files.", details: [])
             announce("AirDrop isn’t available for these files")
             return
         }
@@ -139,6 +163,17 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
         activeService = service
         service.delegate = self
         service.perform(withItems: urls)
+    }
+
+    private func presentLocalSend(
+        urls: [URL],
+        announce: @escaping @MainActor (String) -> Void
+    ) {
+        localSend.send(urls) { [weak self] errorText in
+            guard let errorText else { return }
+            self?.state = .failed(destination: .localSend, message: errorText, details: [])
+            announce("LocalSend failed: \(errorText)")
+        }
     }
 
     func sharingService(
@@ -163,7 +198,7 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
         if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
             return
         }
-        state = .failed(message: error.localizedDescription, details: [])
+        state = .failed(destination: .airDrop, message: error.localizedDescription, details: [])
         handler?("AirDrop failed: \(error.localizedDescription)")
     }
 
@@ -172,13 +207,14 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
         return plural ? name + "s" : name
     }
 
-    private static func startingPhrase(count: Int, format: ExportFormat) -> String {
+    private static func startingPhrase(count: Int, format: ExportFormat, destination: ShareDestination) -> String {
         let label = noun(format, plural: count != 1)
-        return count == 1 ? "Preparing 1 \(label) for AirDrop" : "Preparing \(count.formatted()) \(label) for AirDrop"
+        let name = destination.displayName
+        return count == 1 ? "Preparing 1 \(label) for \(name)" : "Preparing \(count.formatted()) \(label) for \(name)"
     }
 }
 
-/// Non-modal progress and failure plate shown at the bottom left while preparing AirDrop items (ADR-022).
+/// Non-modal progress and failure plate shown at the bottom left while preparing direct-share items (ADR-022, ADR-023).
 struct AirDropPlate: View {
     let job: AirDropShareJob
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -190,13 +226,13 @@ struct AirDropPlate: View {
                 switch job.state {
                 case .idle:
                     EmptyView()
-                case .preparing(let format, let done, let total):
+                case .preparing(let destination, let format, let done, let total):
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Preparing \(AirDropShareJob.noun(format, plural: total != 1)) for AirDrop")
+                        Text("Preparing \(AirDropShareJob.noun(format, plural: total != 1)) for \(destination.displayName)")
                             .font(.callout.weight(.semibold))
                         ProgressView(value: Double(done), total: Double(max(total, 1)))
                             .tint(.white)
-                            .accessibilityLabel("AirDrop preparation progress")
+                            .accessibilityLabel("\(destination.displayName) preparation progress")
                             .accessibilityValue("\(done.formatted()) of \(total.formatted()) files")
                         HStack {
                             Text("\(done.formatted()) of \(total.formatted())")
@@ -207,9 +243,9 @@ struct AirDropPlate: View {
                         }
                         .font(.callout)
                     }
-                case .failed(let message, let details):
+                case .failed(let destination, let message, let details):
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("AirDrop Failed")
+                        Text("\(destination.displayName) Failed")
                             .font(.callout.weight(.semibold))
                             .accessibilityAddTraits(.isHeader)
                         Text(message)

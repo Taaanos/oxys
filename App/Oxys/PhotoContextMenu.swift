@@ -132,6 +132,24 @@ final class PhotoContextMenu: NSObject {
         }
         menu.addItem(airDropOriginalsItem)
 
+        if model.store.localSend.isInstalled {
+            let localSendItem = commandItem("file.localSend")
+            // AppKit defaults NSMenuItem(keyEquivalent: "") to [.command], which prevents Option alternates from activating.
+            localSendItem.keyEquivalentModifierMask = []
+            if localSendItem.image == nil {
+                localSendItem.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: nil)
+            }
+            menu.addItem(localSendItem)
+
+            let localSendOriginalsItem = commandItem("file.localSendOriginals")
+            localSendOriginalsItem.isAlternate = true
+            localSendOriginalsItem.keyEquivalentModifierMask = [.option]
+            if localSendOriginalsItem.image == nil {
+                localSendOriginalsItem.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: nil)
+            }
+            menu.addItem(localSendOriginalsItem)
+        }
+
         if targets.isEmpty {
             sharePicker = nil
             let shareItem = NSMenuItem(title: "Share", action: nil, keyEquivalent: "")

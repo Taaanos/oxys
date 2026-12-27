@@ -342,3 +342,33 @@ private func writeFile(_ url: URL, contents: Data, modified: Date) throws {
         }
     }
 }
+
+@Test func shareDestinationAndStateProperties() {
+    #expect(ShareDestination.airDrop.displayName == "AirDrop")
+    #expect(ShareDestination.localSend.displayName == "LocalSend")
+
+    let idle = AirDropShareState.idle
+    #expect(!idle.isPreparing)
+    #expect(!idle.isShowing)
+    #expect(idle.destination == nil)
+
+    let airDropPreparing = AirDropShareState.preparing(destination: .airDrop, format: .developedHEIC, done: 1, total: 3)
+    #expect(airDropPreparing.isPreparing)
+    #expect(airDropPreparing.isShowing)
+    #expect(airDropPreparing.destination == .airDrop)
+
+    let localSendPreparing = AirDropShareState.preparing(destination: .localSend, format: .developedJPEG, done: 2, total: 4)
+    #expect(localSendPreparing.isPreparing)
+    #expect(localSendPreparing.isShowing)
+    #expect(localSendPreparing.destination == .localSend)
+
+    let airDropFailed = AirDropShareState.failed(destination: .airDrop, message: "err", details: [])
+    #expect(!airDropFailed.isPreparing)
+    #expect(airDropFailed.isShowing)
+    #expect(airDropFailed.destination == .airDrop)
+
+    let localSendFailed = AirDropShareState.failed(destination: .localSend, message: "missing", details: [])
+    #expect(!localSendFailed.isPreparing)
+    #expect(localSendFailed.isShowing)
+    #expect(localSendFailed.destination == .localSend)
+}

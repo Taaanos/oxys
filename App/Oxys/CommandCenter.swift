@@ -63,6 +63,7 @@ final class CommandCenter {
     @ObservationIgnored private var handlers: [CommandID: Handler] = [:]
     @ObservationIgnored private var states: [CommandID: @MainActor () -> Bool] = [:]
     @ObservationIgnored private var availability: [CommandID: @MainActor () -> Bool] = [:]
+    @ObservationIgnored private var visibility: [CommandID: @MainActor () -> Bool] = [:]
     @ObservationIgnored private var titles: [CommandID: @MainActor () -> String] = [:]
     @ObservationIgnored private var monitor: Any?
     @ObservationIgnored private var observers: [Any] = []
@@ -90,13 +91,20 @@ final class CommandCenter {
     // MARK: registration
 
     /// Connects a command to its handler. `isOn` supplies the checkmark of a toggle, `isAvailable` an extra
-    /// condition for enabling it (nothing to undo), `title` a menu title that follows state ("Undo Reject").
+    /// condition for enabling it (nothing to undo), `isVisible` hides it from menus and the command bar when false,
+    /// `title` a menu title that follows state ("Undo Reject").
     func register(_ id: CommandID, isOn: (@MainActor () -> Bool)? = nil, isAvailable: (@MainActor () -> Bool)? = nil,
-                  title: (@MainActor () -> String)? = nil, _ handler: @escaping Handler) {
+                  isVisible: (@MainActor () -> Bool)? = nil, title: (@MainActor () -> String)? = nil,
+                  _ handler: @escaping Handler) {
         handlers[id] = handler
         states[id] = isOn
         availability[id] = isAvailable
+        if let isVisible { visibility[id] = isVisible }
         titles[id] = title
+    }
+
+    func setVisibility(_ id: CommandID, _ predicate: @escaping @MainActor () -> Bool) {
+        visibility[id] = predicate
     }
 
     // MARK: menu bar
@@ -105,6 +113,10 @@ final class CommandCenter {
 
     var context: CommandContext {
         CommandContext(mode: mode, hasPhotos: folder?.content == .photos, hasWindow: mainWindowOpen, hasModal: isModalActive)
+    }
+
+    func isVisible(_ command: Command) -> Bool {
+        visibility[command.id]?() ?? true
     }
 
     func isEnabled(_ command: Command, ignoringModal: Bool = false) -> Bool {

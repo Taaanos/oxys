@@ -458,6 +458,11 @@ public struct CommandTable: Sendable {
                 symbol: "square.and.arrow.up", aliases: ["airdrop", "share", "send", "heic", "jpeg", "iphone", "ipad", "transfer"]),
         Command("file.airDropOriginals", "AirDrop Originals…", menu: .init(.photo, group: 4), requires: .photos,
                 symbol: "square.and.arrow.up", aliases: ["airdrop", "share", "send", "raw", "original", "originals", "ipad", "transfer"]),
+        // LocalSend (ADR-023): reuses the direct-share session cache; hidden from menus when LocalSend is not installed.
+        Command("file.localSend", "LocalSend…", menu: .init(.photo, group: 4), requires: .photos,
+                symbol: "paperplane", aliases: ["localsend", "share", "send", "lan", "wifi", "heic", "jpeg", "transfer", "android", "windows", "linux"]),
+        Command("file.localSendOriginals", "LocalSend Originals…", menu: .init(.photo, group: 4), requires: .photos,
+                symbol: "paperplane", aliases: ["localsend", "share", "send", "lan", "raw", "original", "originals", "transfer"]),
 
         // Export (V-13, V-21): `⇧⌘E` picks a folder and a format (the embedded JPEG, or the RAW developed to JPEG or HEIC)
         // and runs in the background; `⌘.` cancels it or closes its summary.

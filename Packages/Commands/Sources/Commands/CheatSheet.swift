@@ -86,9 +86,10 @@ public enum CheatSheet {
         mode: ViewMode,
         title: (Command) -> String = \.title,
         isEnabled: (Command) -> Bool = { _ in true },
-        isOn: (Command) -> Bool = { _ in false }
+        isOn: (Command) -> Bool = { _ in false },
+        isIncluded: (Command) -> Bool = { _ in true }
     ) -> [CheatSection] {
-        let relevant = table.commands.filter { $0.modes.isEmpty || $0.modes.contains(mode) }
+        let relevant = table.commands.filter { ($0.modes.isEmpty || $0.modes.contains(mode)) && isIncluded($0) }
         return CheatGroup.allCases.compactMap { group in
             let entries = relevant.filter { $0.cheatGroup == group }.map { command in
                 CheatSection.Entry(

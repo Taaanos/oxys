@@ -165,9 +165,9 @@ private struct SharingPane: View {
                 }
                 Toggle("Remove location and serial numbers", isOn: $removePrivate)
             } header: {
-                Text("AirDrop")
+                Text("Direct Sharing")
             } footer: {
-                footerNote("RAW files (including RAW+JPEG pairs) develop to this format and stay cached for the session. Non-RAW photos and videos send unchanged. The privacy switch shares its setting with Export.")
+                footerNote("RAW files (including RAW+JPEG pairs) develop to this format and stay cached for the session. Non-RAW photos and videos send unchanged. These settings apply to AirDrop and LocalSend when installed. The privacy switch shares its setting with Export.")
             }
         }
         .formStyle(.grouped)
@@ -403,12 +403,12 @@ private struct MemoryPane: View {
                             .disabled((featurePrintBytes ?? 0) == 0)
                     }
                 }
-                LabeledContent("AirDrop cache") {
+                LabeledContent("Share cache") {
                     HStack {
                         Text(airDropBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
                             .monospacedDigit()
-                            .accessibilityLabel("AirDrop cache size")
-                        Button("Clear AirDrop Cache") { clearAirDropCache() }
+                            .accessibilityLabel("Share cache size")
+                        Button("Clear Share Cache") { clearAirDropCache() }
                             .disabled((airDropBytes ?? 0) == 0)
                     }
                 }
@@ -420,7 +420,7 @@ private struct MemoryPane: View {
             } header: {
                 Text("Disk Caches")
             } footer: {
-                footerNote("Thumbnails are cached (up to 2 GB) so Grid opens quickly. Feature prints are cached (up to 256 MB) so Similar Photos reopens quickly. AirDrop files are cached for the session (up to 512 MB) so repeat shares send immediately. Clearing removes only cached data, which is recreated as needed. Your photos, decisions, and recent folders aren’t affected.")
+                footerNote("Thumbnails are cached (up to 2 GB) so Grid opens quickly. Feature prints are cached (up to 256 MB) so Similar Photos reopens quickly. Direct share files are cached for the session (up to 512 MB) so repeat shares send immediately. Clearing removes only cached data, which is recreated as needed. Your photos, decisions, and recent folders aren’t affected.")
             }
         }
         .formStyle(.grouped)
@@ -489,8 +489,8 @@ private struct MemoryPane: View {
             await MainActor.run {
                 airDropBytes = remaining
                 let phrase = freed > 0
-                    ? "Cleared \(freed.formatted(.byteCount(style: .file))) from AirDrop cache."
-                    : "AirDrop cache cleared."
+                    ? "Cleared \(freed.formatted(.byteCount(style: .file))) from share cache."
+                    : "Share cache cleared."
                 cacheClearNote = phrase
                 NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                      userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])

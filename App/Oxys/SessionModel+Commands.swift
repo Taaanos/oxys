@@ -205,6 +205,41 @@ extension SessionModel {
         ) { [unowned self] _ in
             airDropOriginals()
         }
+        commands.register(
+            "file.localSend",
+            isAvailable: { [unowned self] in
+                SessionCommandRules.allowsLocalSend(
+                    isShareRunning: airDrop.isRunning,
+                    hasFileTargets: !fileActionTargets.isEmpty,
+                    isInstalled: store.localSend.isInstalled
+                )
+            },
+            isVisible: { [unowned self] in
+                store.localSend.isInstalled
+            },
+            title: { [unowned self] in
+                SessionCommandRules.localSendTitle(
+                    formatTitle: AirDropSettings.menuFormatTitle(for: AirDropSettings.resolvedFormat()),
+                    hasRawTarget: hasRawAirDropTarget
+                )
+            }
+        ) { [unowned self] _ in
+            localSendPhotos()
+        }
+        commands.register(
+            "file.localSendOriginals",
+            isAvailable: { [unowned self] in
+                SessionCommandRules.allowsLocalSendOriginals(
+                    hasFileTargets: !fileActionTargets.isEmpty,
+                    isInstalled: store.localSend.isInstalled
+                )
+            },
+            isVisible: { [unowned self] in
+                store.localSend.isInstalled
+            }
+        ) { [unowned self] _ in
+            localSendOriginals()
+        }
         commands.register("file.extract", isAvailable: { [unowned self] in
             SessionCommandRules.allowsExport(
                 isExportRunning: extract.isRunning,
@@ -223,6 +258,7 @@ extension SessionModel {
                 SessionCommandRules.backgroundCancelTitle(
                     isAirDropRunning: airDrop.isRunning,
                     isAirDropShowing: airDrop.isShowing,
+                    shareDestinationName: airDrop.state.destination?.displayName ?? ShareDestination.airDrop.displayName,
                     isExportRunning: extract.isRunning
                 )
             }

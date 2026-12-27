@@ -126,6 +126,7 @@ final class AppStore {
     let commandSearch = CommandSearchEngine(embedding: SystemWordEmbedding())
     let keysModel: KeysModel
     let editors = EditorStore()
+    let localSend = LocalSendSupport()
     let fallbackCommands: CommandCenter
 
     private(set) var recentFolders: [URL] = NSDocumentController.shared.recentDocumentURLs
@@ -463,6 +464,8 @@ final class AppStore {
         }
         fallbackCommands.register("file.saveDecisions", isAvailable: { false }) { _ in }
         fallbackCommands.register("help.cheatsheet") { _ in }
+        fallbackCommands.setVisibility("file.localSend") { [unowned self] in localSend.isInstalled }
+        fallbackCommands.setVisibility("file.localSendOriginals") { [unowned self] in localSend.isInstalled }
     }
 
     // MARK: app lifecycle

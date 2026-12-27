@@ -182,7 +182,7 @@ final class SessionModel: Identifiable {
 
     init(store: AppStore) {
         self.store = store
-        self.airDrop = AirDropShareJob(cache: store.airDropCache)
+        self.airDrop = AirDropShareJob(cache: store.airDropCache, localSend: store.localSend)
         self.folder = FolderModel(registry: store.folderRegistry)
         self.loupe = LoupeController(cache: store.imageCache)
         let commands = CommandCenter(folder: folder, keymap: store.keymapStore.resolved)
@@ -664,7 +664,8 @@ final class SessionModel: Identifiable {
             mode: commands.mode,
             title: { commands.title(for: $0) },
             isEnabled: { commands.isEnabled($0, ignoringModal: true) },
-            isOn: { commands.isOn($0) }
+            isOn: { commands.isOn($0) },
+            isIncluded: { commands.isVisible($0) }
         )
     }
 

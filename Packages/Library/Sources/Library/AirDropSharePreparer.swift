@@ -40,11 +40,24 @@ public struct AirDropPreparationResult: Equatable, Sendable {
     }
 }
 
-/// UI state machine for an AirDrop preparation job.
+/// Direct-share transport backed by the session preparation cache (ADR-022, ADR-023).
+public enum ShareDestination: String, Equatable, Hashable, Sendable {
+    case airDrop
+    case localSend
+
+    public var displayName: String {
+        switch self {
+        case .airDrop: "AirDrop"
+        case .localSend: "LocalSend"
+        }
+    }
+}
+
+/// UI state machine for a direct-share preparation job.
 public enum AirDropShareState: Equatable, Sendable {
     case idle
-    case preparing(format: ExportFormat, done: Int, total: Int)
-    case failed(message: String, details: [ExportSummary.Item])
+    case preparing(destination: ShareDestination, format: ExportFormat, done: Int, total: Int)
+    case failed(destination: ShareDestination, message: String, details: [ExportSummary.Item])
 
     public var isPreparing: Bool {
         if case .preparing = self { true } else { false }
@@ -52,6 +65,14 @@ public enum AirDropShareState: Equatable, Sendable {
 
     public var isShowing: Bool {
         if case .idle = self { false } else { true }
+    }
+
+    public var destination: ShareDestination? {
+        switch self {
+        case .idle: nil
+        case .preparing(let destination, _, _, _): destination
+        case .failed(let destination, _, _): destination
+        }
     }
 }
 

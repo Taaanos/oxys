@@ -51,7 +51,7 @@ private struct TableItems: View {
     let menu: AppMenu
 
     var body: some View {
-        let groups = center.table.menuNodes(in: menu)
+        let groups = filteredGroups
         ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
             if index > 0 { Divider() }
             ForEach(Array(group.enumerated()), id: \.offset) { _, node in
@@ -67,6 +67,24 @@ private struct TableItems: View {
                     }
                 }
             }
+        }
+    }
+
+    private var filteredGroups: [[CommandTable.MenuNode]] {
+        center.table.menuNodes(in: menu).compactMap { group in
+            let visibleNodes: [CommandTable.MenuNode] = group.compactMap { node in
+                switch node {
+                case .item(let command):
+                    return center.isVisible(command) ? node : nil
+                case .submenu(let title, let subGroups):
+                    let visibleSubGroups = subGroups.compactMap { subGroup -> [Command]? in
+                        let filtered = subGroup.filter { center.isVisible($0) }
+                        return filtered.isEmpty ? nil : filtered
+                    }
+                    return visibleSubGroups.isEmpty ? nil : .submenu(title: title, groups: visibleSubGroups)
+                }
+            }
+            return visibleNodes.isEmpty ? nil : visibleNodes
         }
     }
 
