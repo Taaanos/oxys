@@ -88,10 +88,34 @@ private func edge(_ a: Int, _ b: Int, _ sim: Float) -> SimilarityEdge {
         #expect(SimilarityThreshold(.nan).rawValue == SimilarityThreshold.balanced.rawValue)
         #expect(SimilarityThreshold(.infinity).rawValue == SimilarityThreshold.balanced.rawValue)
         #expect(SimilarityThreshold.tight.preset == .tight)
+        #expect(SimilarityThreshold.tight.percentage == 90)
+        #expect(SimilarityThreshold.tight.title == "Tight · 90%")
         #expect(SimilarityThreshold.balanced.preset == .balanced)
+        #expect(SimilarityThreshold.balanced.percentage == 84)
+        #expect(SimilarityThreshold.balanced.title == "Balanced · 84%")
         #expect(SimilarityThreshold.loose.preset == .loose)
+        #expect(SimilarityThreshold.loose.percentage == 78)
+        #expect(SimilarityThreshold.loose.title == "Loose · 78%")
         #expect(SimilarityThreshold.custom(0.81).preset == .custom)
+        #expect(SimilarityThreshold.custom(0.81).percentage == 81)
         #expect(SimilarityThreshold.custom(0.81).title == "81%")
+    }
+
+    @Test func sliderRangeTitlesAlwaysIncludePercentage() {
+        for pct in 72...96 {
+            let threshold = SimilarityThreshold(Float(pct) / 100.0)
+            #expect(threshold.percentage == pct)
+            switch pct {
+            case 78:
+                #expect(threshold.title == "Loose · 78%")
+            case 84:
+                #expect(threshold.title == "Balanced · 84%")
+            case 90:
+                #expect(threshold.title == "Tight · 90%")
+            default:
+                #expect(threshold.title == "\(pct)%")
+            }
+        }
     }
 
     @Test func codableClampsDecodedValues() throws {

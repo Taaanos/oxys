@@ -58,10 +58,14 @@ public struct SimilarityThreshold: Hashable, Comparable, Sendable, Codable {
         return .custom
     }
 
+    public var percentage: Int {
+        Int((rawValue * 100).rounded())
+    }
+
     public var title: String {
         switch preset {
-        case .tight, .balanced, .loose: preset.title
-        case .custom: "\(Int((rawValue * 100).rounded()))%"
+        case .tight, .balanced, .loose: "\(preset.title) · \(percentage)%"
+        case .custom: "\(percentage)%"
         }
     }
 

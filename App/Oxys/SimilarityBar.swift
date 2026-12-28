@@ -80,35 +80,45 @@ struct SimilarityBar: View {
             skippedVideosLabel(snapshot.skippedVideoCount)
         }
 
-        HStack(spacing: 6) {
-            Text("Loose")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Slider(
-                value: Binding(
-                    get: { Double(snapshot.threshold.rawValue) },
-                    set: { value in model.similarity.setThreshold(SimilarityThreshold(Float(value))) }
-                ),
-                in: Self.sliderRange,
-                step: 0.01,
-                onEditingChanged: { editing in
-                    if !editing {
-                        model.releaseControlFocus()
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Loose")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Slider(
+                    value: Binding(
+                        get: { Double(snapshot.threshold.rawValue) },
+                        set: { value in model.similarity.setThreshold(SimilarityThreshold(Float(value))) }
+                    ),
+                    in: Self.sliderRange,
+                    step: 0.01,
+                    onEditingChanged: { editing in
+                        if !editing {
+                            model.releaseControlFocus()
+                        }
                     }
-                }
-            )
-            .frame(width: 120)
-            .help(Self.thresholdHelpText)
-            .accessibilityLabel("Similarity threshold")
-            .accessibilityValue(snapshot.threshold.title)
-            Text("Tight")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                )
+                .frame(width: 120)
+                .help(Self.thresholdHelpText)
+                .accessibilityLabel("Similarity threshold")
+                .accessibilityValue(snapshot.threshold.title)
+                Text("Tight")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
             Text(snapshot.threshold.title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
                 .monospacedDigit()
-                .frame(minWidth: 56, alignment: .leading)
+                .lineLimit(1)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.quaternary, lineWidth: 0.5))
+                .frame(minWidth: 96, alignment: .leading)
+                .accessibilityHidden(true)
         }
 
         Picker(
