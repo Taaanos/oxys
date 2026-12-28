@@ -732,6 +732,8 @@ final class GridController: NSObject, NSCollectionViewDataSource {
 
     func restoreIfNeeded() {
         isDecodingAllowed = true
+        loader.flushPendingIfNeeded()
+        videoLoader.flushPendingIfNeeded()
         viewportChanged(force: true)
         refreshAllVisible()
     }

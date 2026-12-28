@@ -162,6 +162,9 @@ final class SessionModel: Identifiable {
     @ObservationIgnored private var contextMenu: PhotoContextMenu?
     @ObservationIgnored private let dragSource = PhotoDragSource()
     @ObservationIgnored weak var attachedWindow: NSWindow?
+    @ObservationIgnored private weak var observedTabGroup: NSWindowTabGroup?
+    @ObservationIgnored private var selectedWindowObservation: NSKeyValueObservation?
+    @ObservationIgnored private var visibilityReconcileTask: Task<Void, Never>?
     @ObservationIgnored private var windowObservers: [Any] = []
     @ObservationIgnored private var defaultsObserver: Any?
     @ObservationIgnored private var lastSavedSession: SessionState?
@@ -271,6 +274,57 @@ final class SessionModel: Identifiable {
         if isTabBarVisible != visible {
             isTabBarVisible = visible
         }
+        if let window = attachedWindow {
+            syncTabGroupObserver(for: window)
+        }
+    }
+
+    private func syncTabGroupObserver(for window: NSWindow) {
+        let tabGroup = window.tabGroup
+        if tabGroup === observedTabGroup {
+            return
+        }
+        selectedWindowObservation?.invalidate()
+        selectedWindowObservation = nil
+        observedTabGroup = tabGroup
+        if let tabGroup {
+            selectedWindowObservation = tabGroup.observe(\.selectedWindow, options: [.new]) { [weak self, weak window] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window, !self.isClosed else { return }
+                    self.store.syncTabBarVisibility()
+                    self.reconcileWindowVisibility(for: window)
+                    self.scheduleDeferredVisibilityReconcile()
+                }
+            }
+        }
+    }
+
+    func reconcileWindowVisibility() {
+        guard !isClosed, let window = attachedWindow else { return }
+        reconcileWindowVisibility(for: window)
+    }
+
+    func scheduleDeferredVisibilityReconcile() {
+        visibilityReconcileTask?.cancel()
+        visibilityReconcileTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, !Task.isCancelled, !self.isClosed else { return }
+            self.visibilityReconcileTask = nil
+            self.reconcileWindowVisibility()
+        }
+    }
+
+    private func reconcileWindowVisibility(for window: NSWindow) {
+        guard !isClosed else { return }
+        let snapshot = SessionMemoryLifecycle.VisibilitySnapshot(
+            isMiniaturized: window.isMiniaturized,
+            isSelectedTab: window.tabGroup == nil || window.tabGroup?.selectedWindow === window,
+            isOcclusionVisible: window.occlusionState.contains(.visible),
+            isActiveWindow: window.isKeyWindow || window.isMainWindow,
+            isOnActiveSpace: window.isOnActiveSpace
+        )
+        let effect = memoryLifecycle.reconcile(snapshot)
+        applyMemoryEffect(effect, description: "snapshot=\(String(describing: snapshot))")
     }
 
     func presentWindow(activateApp: Bool) {
@@ -298,6 +352,11 @@ final class SessionModel: Identifiable {
             center.removeObserver(observer)
         }
         windowObservers.removeAll()
+        selectedWindowObservation?.invalidate()
+        selectedWindowObservation = nil
+        observedTabGroup = nil
+        visibilityReconcileTask?.cancel()
+        visibilityReconcileTask = nil
 
         attachedWindow = window
         window.tabbingMode = .preferred
@@ -336,32 +395,23 @@ final class SessionModel: Identifiable {
                 MainActor.assumeIsolated { self?.windowWillClose() }
             }
         )
-        windowObservers.append(
-            center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let window else { return }
-                    self.store.syncTabBarVisibility()
-                    guard !window.isMiniaturized else { return }
-                    let visible = window.occlusionState.contains(.visible)
-                    self.handleMemoryEvent(visible ? .becameVisible : .becameOccluded)
+        for name in [
+            NSWindow.didChangeOcclusionStateNotification,
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification,
+            NSWindow.didResignKeyNotification,
+            NSWindow.didResignMainNotification,
+        ] {
+            windowObservers.append(
+                center.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let window else { return }
+                        self.store.syncTabBarVisibility()
+                        self.reconcileWindowVisibility(for: window)
+                    }
                 }
-            }
-        )
-        windowObservers.append(
-            center.addObserver(forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.handleMemoryEvent(.didMiniaturize)
-                }
-            }
-        )
-        windowObservers.append(
-            center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let window else { return }
-                    self.handleMemoryEvent(.didDeminiaturize(isVisible: window.occlusionState.contains(.visible)))
-                }
-            }
-        )
+            )
+        }
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
             windowObservers.append(
                 center.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
@@ -369,14 +419,13 @@ final class SessionModel: Identifiable {
                         guard let self, let window else { return }
                         self.store.activeSession = self
                         self.store.syncTabBarVisibility()
-                        if !window.isMiniaturized,
-                           window.tabGroup == nil || window.tabGroup?.selectedWindow === window {
-                            self.handleMemoryEvent(.becameVisible)
-                        }
+                        self.reconcileWindowVisibility(for: window)
+                        self.scheduleDeferredVisibilityReconcile()
                     }
                 }
             )
         }
+        syncTabGroupObserver(for: window)
 
         let isInitiallyVisible = !window.isMiniaturized
             && (window.tabGroup == nil || window.tabGroup?.selectedWindow === window)
@@ -391,7 +440,11 @@ final class SessionModel: Identifiable {
 
     private func handleMemoryEvent(_ event: SessionMemoryLifecycle.Event) {
         let effect = memoryLifecycle.handle(event)
-        OxysLog.navigation.info("memory lifecycle event=\(String(describing: event), privacy: .public) effect=\(String(describing: effect), privacy: .public)")
+        applyMemoryEffect(effect, description: "event=\(String(describing: event))")
+    }
+
+    private func applyMemoryEffect(_ effect: SessionMemoryLifecycle.Effect, description: String) {
+        OxysLog.navigation.info("memory lifecycle \(description, privacy: .public) effect=\(String(describing: effect), privacy: .public)")
         switch effect {
         case .none:
             break
@@ -441,6 +494,11 @@ final class SessionModel: Identifiable {
             center.removeObserver(observer)
         }
         windowObservers.removeAll()
+        selectedWindowObservation?.invalidate()
+        selectedWindowObservation = nil
+        observedTabGroup = nil
+        visibilityReconcileTask?.cancel()
+        visibilityReconcileTask = nil
         attachedWindow = nil
         commands.mainWindowOpen = false
         commands.cancelHeldKeys()

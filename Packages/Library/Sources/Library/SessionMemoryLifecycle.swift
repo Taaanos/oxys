@@ -19,6 +19,33 @@ public struct SessionMemoryLifecycle: Sendable, Equatable {
         case shedBuffers
     }
 
+    public struct VisibilitySnapshot: Sendable, Equatable {
+        public let isMiniaturized: Bool
+        public let isSelectedTab: Bool
+        public let isOcclusionVisible: Bool
+        public let isActiveWindow: Bool
+        public let isOnActiveSpace: Bool
+
+        public init(
+            isMiniaturized: Bool,
+            isSelectedTab: Bool,
+            isOcclusionVisible: Bool,
+            isActiveWindow: Bool,
+            isOnActiveSpace: Bool
+        ) {
+            self.isMiniaturized = isMiniaturized
+            self.isSelectedTab = isSelectedTab
+            self.isOcclusionVisible = isOcclusionVisible
+            self.isActiveWindow = isActiveWindow
+            self.isOnActiveSpace = isOnActiveSpace
+        }
+
+        public var isEffectivelyVisible: Bool {
+            guard !isMiniaturized, isSelectedTab else { return false }
+            return isOcclusionVisible || (isActiveWindow && isOnActiveSpace)
+        }
+    }
+
     public private(set) var state: State
 
     public init(initialState: State = .hiddenInitial) {
@@ -27,6 +54,13 @@ public struct SessionMemoryLifecycle: Sendable, Equatable {
 
     public var allowsDecoding: Bool {
         state == .visible
+    }
+
+    public mutating func reconcile(_ snapshot: VisibilitySnapshot) -> Effect {
+        if snapshot.isMiniaturized {
+            return handle(.didMiniaturize)
+        }
+        return handle(snapshot.isEffectivelyVisible ? .becameVisible : .becameOccluded)
     }
 
     public mutating func handle(_ event: Event) -> Effect {

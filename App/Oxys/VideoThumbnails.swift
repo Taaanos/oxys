@@ -179,6 +179,11 @@ final class VideoThumbnailLoader {
         self.ticker = ticker
     }
 
+    func flushPendingIfNeeded() {
+        guard !pending.isEmpty else { return }
+        flush()
+    }
+
     private func flush() {
         ticker?.stop()
         ticker = nil

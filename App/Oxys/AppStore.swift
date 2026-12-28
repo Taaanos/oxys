@@ -272,6 +272,9 @@ final class AppStore {
             activeSession = openSessions.first { $0.attachedWindow?.isKeyWindow == true } ?? openSessions.first
         }
         syncTabBarVisibility()
+        for remaining in openSessions {
+            remaining.scheduleDeferredVisibilityReconcile()
+        }
     }
 
     func sessionDidAttach(_ session: SessionModel) {
@@ -535,6 +538,17 @@ final class AppStore {
                 self.lightTable.reconcileAvailability()
                 for source in self.folderRegistry.activeSources where source.unsavedCount > 0 {
                     source.retryUnsaved()
+                }
+                for session in self.openSessions {
+                    session.reconcileWindowVisibility()
+                }
+            }
+        })
+        observers.append(center.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for session in self.openSessions {
+                    session.reconcileWindowVisibility()
                 }
             }
         })

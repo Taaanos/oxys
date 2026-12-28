@@ -252,6 +252,11 @@ final class GridThumbnailLoader {
         self.ticker = ticker
     }
 
+    func flushPendingIfNeeded() {
+        guard !pending.isEmpty else { return }
+        flush()
+    }
+
     private func flush() {
         ticker?.stop()
         ticker = nil
@@ -361,24 +366,46 @@ final class GridThumbnailLoader {
 /// runs while no thumbnail is waiting (idle CPU stays at the P-09 value).
 @MainActor
 final class FlushTicker: NSObject {
+    private static let fallbackDelay: DispatchTimeInterval = .milliseconds(60)
     private let action: @MainActor () -> Void
     private var link: CADisplayLink?
+    private var fallback: DispatchWorkItem?
 
     init(action: @escaping @MainActor () -> Void) { self.action = action }
 
     /// False when the view has no window yet.
     func start(on view: NSView) -> Bool {
-        guard view.window != nil else { return false }
-        let link = view.displayLink(target: self, selector: #selector(tick))
-        link.add(to: .main, forMode: .common)
-        self.link = link
+        guard let window = view.window else { return false }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.fire() }
+        }
+        fallback = work
+        if window.isVisible, window.screen != nil, window.occlusionState.contains(.visible) {
+            let link = view.displayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+            // Guard against a display link stalling while a tab window transitions on screen.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.fallbackDelay, execute: work)
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
         return true
     }
 
     func stop() {
         link?.invalidate()
         link = nil
+        fallback?.cancel()
+        fallback = nil
     }
 
-    @objc private func tick() { action() }
+    @objc private func tick() {
+        stop()
+        action()
+    }
+
+    private func fire() {
+        stop()
+        action()
+    }
 }

@@ -90,4 +90,155 @@ private struct LifecycleRNG {
             }
         }
     }
+
+    @Test func tabSwitchRestoreIgnoresTransitionalOcclusion() {
+        var lifecycle = SessionMemoryLifecycle()
+        #expect(lifecycle.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: true,
+            isOcclusionVisible: true,
+            isActiveWindow: true,
+            isOnActiveSpace: true
+        )) == .loadOrRestore)
+        #expect(lifecycle.state == .visible)
+
+        #expect(lifecycle.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: false,
+            isOcclusionVisible: false,
+            isActiveWindow: false,
+            isOnActiveSpace: true
+        )) == .shedBuffers)
+        #expect(lifecycle.state == .shed)
+
+        // Switching back can report key/main before AppKit updates occlusionState.
+        #expect(lifecycle.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: true,
+            isOcclusionVisible: false,
+            isActiveWindow: true,
+            isOnActiveSpace: true
+        )) == .loadOrRestore)
+        #expect(lifecycle.state == .visible)
+
+        // A stale occlusion-off notification while still selected and active must not re-shed.
+        #expect(lifecycle.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: true,
+            isOcclusionVisible: false,
+            isActiveWindow: true,
+            isOnActiveSpace: true
+        )) == .none)
+        #expect(lifecycle.state == .visible)
+
+        #expect(lifecycle.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: true,
+            isOcclusionVisible: true,
+            isActiveWindow: true,
+            isOnActiveSpace: true
+        )) == .none)
+        #expect(lifecycle.state == .visible)
+    }
+
+    @Test func visibilitySnapshotBoundaries() {
+        // Unselected background tab with transient occlusion visible stays hidden.
+        var hidden = SessionMemoryLifecycle()
+        #expect(hidden.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: false,
+            isOcclusionVisible: true,
+            isActiveWindow: false,
+            isOnActiveSpace: true
+        )) == .none)
+        #expect(hidden.state == .hiddenInitial)
+
+        var shed = SessionMemoryLifecycle(initialState: .shed)
+        #expect(shed.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: false,
+            isOcclusionVisible: true,
+            isActiveWindow: false,
+            isOnActiveSpace: true
+        )) == .none)
+        #expect(shed.state == .shed)
+
+        // Active tab on another Space sheds.
+        var otherSpace = SessionMemoryLifecycle(initialState: .visible)
+        #expect(otherSpace.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: true,
+            isOcclusionVisible: false,
+            isActiveWindow: true,
+            isOnActiveSpace: false
+        )) == .shedBuffers)
+        #expect(otherSpace.state == .shed)
+
+        // Hidden or covered selected tab sheds.
+        var covered = SessionMemoryLifecycle(initialState: .visible)
+        #expect(covered.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: true,
+            isOcclusionVisible: false,
+            isActiveWindow: false,
+            isOnActiveSpace: true
+        )) == .shedBuffers)
+        #expect(covered.state == .shed)
+
+        // Partially visible unfocused tab restores and stays visible.
+        #expect(covered.reconcile(.init(
+            isMiniaturized: false,
+            isSelectedTab: true,
+            isOcclusionVisible: true,
+            isActiveWindow: false,
+            isOnActiveSpace: true
+        )) == .loadOrRestore)
+        #expect(covered.state == .visible)
+
+        // Miniaturized selected tab sheds.
+        #expect(covered.reconcile(.init(
+            isMiniaturized: true,
+            isSelectedTab: true,
+            isOcclusionVisible: true,
+            isActiveWindow: true,
+            isOnActiveSpace: true
+        )) == .shedBuffers)
+        #expect(covered.state == .shed)
+    }
+
+    @Test func seededPropertyReconcileInvariants() {
+        for seed in UInt64(1)...UInt64(64) {
+            var rng = LifecycleRNG(seed: seed)
+            var lifecycle = SessionMemoryLifecycle()
+
+            for step in 0..<50 {
+                let previous = lifecycle.state
+                let snapshot = SessionMemoryLifecycle.VisibilitySnapshot(
+                    isMiniaturized: (rng.next() & 1) == 1,
+                    isSelectedTab: (rng.next() & 1) == 1,
+                    isOcclusionVisible: (rng.next() & 1) == 1,
+                    isActiveWindow: (rng.next() & 1) == 1,
+                    isOnActiveSpace: (rng.next() & 1) == 1
+                )
+                let effect = lifecycle.reconcile(snapshot)
+                let next = lifecycle.state
+
+                #expect(lifecycle.allowsDecoding == (next == .visible), "seed=\(seed) step=\(step)")
+                if snapshot.isEffectivelyVisible {
+                    #expect(next == .visible, "seed=\(seed) step=\(step)")
+                } else {
+                    #expect(next != .visible, "seed=\(seed) step=\(step)")
+                }
+                if snapshot.isMiniaturized {
+                    #expect(next == .shed, "seed=\(seed) step=\(step)")
+                }
+                if effect == .shedBuffers {
+                    #expect(previous == .visible && next == .shed, "seed=\(seed) step=\(step)")
+                }
+                if effect == .loadOrRestore {
+                    #expect(previous != .visible && next == .visible, "seed=\(seed) step=\(step)")
+                }
+            }
+        }
+    }
 }
