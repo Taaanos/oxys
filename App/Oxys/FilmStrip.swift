@@ -269,6 +269,15 @@ final class FilmStripController: NSObject, NSCollectionViewDataSource {
         return photo.isVideo ? videoLoader.isResolved(k) : loader.isResolved(k)
     }
 
+    #if OXYS_DEV_HOOKS
+    var areVisibleThumbnailsReady: Bool {
+        guard attached != nil else { return false }
+        if photos.isEmpty { return true }
+        guard !wantedRange.isEmpty else { return loader.isIdle && videoLoader.isIdle }
+        return wantedRange.allSatisfy { isResolved(photos[$0]) }
+    }
+    #endif
+
     private func refreshWanted(force: Bool = false) {
         updateBurstBands()
         guard isDecodingAllowed, let scrollView = attached?.scrollView, !photos.isEmpty else { return }

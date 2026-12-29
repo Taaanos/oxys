@@ -9,6 +9,7 @@ import Observation
 final class HUD {
     struct Visible: Equatable {
         let phrase: String
+        let systemImage: String?
         let serial: Int
     }
 
@@ -29,10 +30,10 @@ final class HUD {
         return nil
     }
 
-    func show(_ phrase: String) {
+    func show(_ phrase: String, systemImage: String? = nil) {
         if case .showing(_, let timer) = display { timer.cancel() }
         nextSerial += 1
-        let item = Visible(phrase: phrase, serial: nextSerial)
+        let item = Visible(phrase: phrase, systemImage: systemImage, serial: nextSerial)
         let timer = Task { [weak self] in
             try? await Task.sleep(for: Self.duration)
             guard !Task.isCancelled else { return }
@@ -40,6 +41,13 @@ final class HUD {
         }
         display = .showing(item, timer)
     }
+
+    #if OXYS_DEV_HOOKS
+    func dismissImmediately() {
+        if case .showing(_, let timer) = display { timer.cancel() }
+        display = .hidden
+    }
+    #endif
 }
 
 /// The capsule at the top center of the canvas. It never takes focus or a click, and VoiceOver skips it: the
@@ -52,13 +60,20 @@ struct HUDView: View {
         ZStack {
             if let visible = hud.visible {
                 GlassEffectContainer {
-                    Text(visible.phrase)
-                        .font(.callout)
-                        .lineLimit(1)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .glassPlate()
-                        .contrastProbe("hud", .glass, shape: .capsule, uses: [.text(.white)])
+                    HStack(spacing: 6) {
+                        if let systemImage = visible.systemImage {
+                            Image(systemName: systemImage)
+                                .font(.callout.weight(.medium))
+                                .accessibilityHidden(true)
+                        }
+                        Text(visible.phrase)
+                            .font(.callout)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .glassPlate()
+                    .contrastProbe("hud", .glass, shape: .capsule, uses: [.text(.white)])
                 }
                 .id(visible.serial)
                 .transition(.asymmetric(insertion: .identity, removal: reduceMotion ? .identity : .opacity))

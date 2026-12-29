@@ -120,6 +120,10 @@ final class LoupeController {
             if presented.photo?.url != oldValue.photo?.url {
                 focusedExifField = nil
             }
+            if let pending = pendingUndoPulseURL, presented.photo?.url == pending {
+                pendingUndoPulseURL = nil
+                undoPulse += 1
+            }
         }
     }
     let video = LoupeVideoController()
@@ -137,6 +141,9 @@ final class LoupeController {
     /// EXIF of the photo on screen (M-16), formatted; nil while it is being read and for a file without any.
     private(set) var exif: ExifInfo?
     @ObservationIgnored private var exifLoaded = false
+    #if OXYS_DEV_HOOKS
+    var isExifLoaded: Bool { exifLoaded }
+    #endif
     @ObservationIgnored var compareExifLoaded: () -> Bool = { false }
     /// How much sits on the image (M-18): `I` steps through the levels. The histogram is not a level; `⇧I` owns it. Remembered across launches.
     /// Session-only peaking and clipping flags share this value type (V-06, V-07); their settings stay in UserDefaults.
@@ -426,6 +433,9 @@ final class LoupeController {
     /// Counts the cull keys that took effect. The rating glyphs bounce when it changes, so the cue sits where the
     /// rating is already drawn and nothing covers the photo.
     private(set) var cullPulse = 0
+    /// Counts undo/redo restores on the displayed photo so decision glyphs pulse even when clearing a rating (B-42).
+    private(set) var undoPulse = 0
+    @ObservationIgnored private var pendingUndoPulseURL: URL?
     /// `⌥I`: show the decision (stars, label, reject): in the info strip, or in the bottom-left corner when the strip is off or hidden by focus mode (V-24). On at first launch.
     private(set) var showDecision = UserDefaults.standard.object(forKey: "showDecision") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showDecision, forKey: "showDecision") }
@@ -1170,6 +1180,11 @@ final class LoupeController {
         }
     }
 
+    /// Jumps to the first photo after the current stack without skipping singletons (B-47).
+    func navigateAfterBurst(folder: FolderModel) {
+        navigateTimed(folder: folder) { folder.moveAfterBurst() }
+    }
+
     private func navigateTimed(folder: FolderModel, move: () -> Bool) {
         guard isActive, canvas?.window != nil else {
             _ = move()
@@ -1254,22 +1269,50 @@ final class LoupeController {
     }
 
     /// ⌘Z and ⇧⌘Z. The restored decision is saved like any other; the photo it belongs to is shown, so the
-    /// photographer sees what changed (M-09/Q2).
-    func undo(folder: FolderModel) {
-        guard let name = folder.undoName else { return }
-        restored("Undid \(name)", url: folder.undo(), folder: folder)
+    /// photographer sees what changed (M-09/Q2, B-42).
+    func undo(folder: FolderModel, decisionVisible: Bool = true) {
+        let previousURL = shown?.url ?? folder.currentURL
+        applyRestore(folder.undoRestore(), direction: .undo, previousURL: previousURL, folder: folder, decisionVisible: decisionVisible)
     }
 
-    func redo(folder: FolderModel) {
-        guard let name = folder.redoName else { return }
-        restored("Redid \(name)", url: folder.redo(), folder: folder)
+    func redo(folder: FolderModel, decisionVisible: Bool = true) {
+        let previousURL = shown?.url ?? folder.currentURL
+        applyRestore(folder.redoRestore(), direction: .redo, previousURL: previousURL, folder: folder, decisionVisible: decisionVisible)
     }
 
-    private func restored(_ verb: String, url: URL?, folder: FolderModel) {
-        guard let url, let photo = folder.photos.first(where: { $0.url == url }) else { return }
+    private func applyRestore(
+        _ result: UndoRestoreResult?,
+        direction: UndoDirection,
+        previousURL: URL?,
+        folder: FolderModel,
+        decisionVisible: Bool
+    ) {
+        guard let result, let photo = folder.photo(for: result.primaryURL) else { return }
         let token = Perf.begin(.cullFeedback)
-        // The current photo changed under the canvas; the view's load task follows `currentURL`.
-        confirm(phrase: "\(verb). \(photo.name), \(photo.decision.summary)", token: token)
+        let plan = UndoFeedbackPolicy.plan(
+            direction: direction,
+            mode: .loupe,
+            stepName: result.stepName,
+            affectedCount: result.count,
+            photoChanged: result.primaryURL != previousURL,
+            decisionVisible: decisionVisible,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            photoName: photo.name,
+            decisionSummary: photo.decision.summary
+        )
+        if plan.pulseInPlace {
+            if shown?.url == result.primaryURL {
+                cullPulse += 1
+                undoPulse += 1
+            } else {
+                pendingUndoPulseURL = result.primaryURL
+            }
+        }
+        if let hud = plan.hud {
+            HUD.shared.show(hud.phrase, systemImage: hud.systemImage)
+        }
+        FrameTicker.endAtNextDisplayFrame(token, on: host)
+        announce(plan.announcement)
     }
 
     private func confirm(phrase: String, token: Perf.Token) {

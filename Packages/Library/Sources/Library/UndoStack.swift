@@ -51,6 +51,28 @@ public struct UndoStep: Sendable, Hashable {
     }
 }
 
+/// Outcome of applying an undo or redo step to the live folder model (B-42).
+public struct UndoRestoreResult: Sendable, Hashable {
+    public enum Direction: Sendable, Hashable {
+        case undo
+        case redo
+    }
+
+    public let direction: Direction
+    public let stepName: String
+    public let primaryURL: URL
+    public let affectedURLs: [URL]
+
+    public var count: Int { affectedURLs.count }
+
+    public init(direction: Direction, stepName: String, primaryURL: URL, affectedURLs: [URL]) {
+        self.direction = direction
+        self.stepName = stepName
+        self.primaryURL = primaryURL
+        self.affectedURLs = affectedURLs
+    }
+}
+
 /// The undo and redo history of the open folder (M-09/Q3). Pure value logic; `FolderModel` applies the steps.
 public struct UndoStack: Sendable {
     private var history = HistoryStack<UndoStep>(limit: limit)

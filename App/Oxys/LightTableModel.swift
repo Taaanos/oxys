@@ -386,6 +386,21 @@ final class LightTableModel {
         announce("Cleared Light Table")
     }
 
+    #if OXYS_DEV_HOOKS
+    var areThumbnailsIdle: Bool { photoLoader.isIdle && videoLoader.isIdle }
+
+    func replaceItems(with photos: [Photo]) {
+        closePreview()
+        var next = state.applying(.clear).state
+        let items = photos.map { LightTableItem(photo: $0) }
+        if !items.isEmpty {
+            next = next.applying(.insert(items, at: nil)).state
+        }
+        state = next
+        bumpRevision()
+    }
+    #endif
+
     func setColumns(_ columns: LightTableColumns) {
         clearControlFocus()
         guard state.columns != columns else { return }

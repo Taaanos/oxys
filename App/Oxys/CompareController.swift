@@ -304,6 +304,7 @@ final class CompareController {
     let candidate = ComparePane(side: .candidate)
 
     private(set) var cullPulse = SidePulse()
+    private(set) var undoPulse = SidePulse()
 
     @ObservationIgnored private let folder: FolderModel
     @ObservationIgnored private let loupe: LoupeController
@@ -448,6 +449,27 @@ final class CompareController {
         }
     }
 
+    /// Jumps the active side to the first photo after its current stack without skipping singletons (B-47).
+    @discardableResult
+    func stepAfterBurst() -> Bool {
+        guard folder.isBurstGroupingEnabled, var next = pair else { return false }
+        let shown = folder.visible.filter { !$0.isVideo }
+        let urls = shown.map(\.url)
+        guard let from = urls.firstIndex(of: next.activeURL),
+              let to = BurstGrouping.indexAfterStack(in: shown, current: from,
+                                                     members: folder.burstMembers,
+                                                     avoiding: next.url(of: next.active.other)) else { return false }
+        let token = Perf.begin(.keyToFrame)
+        if next.show(urls[to], in: urls) {
+            direction = .forward
+            commit(next, token: token)
+            announceActive()
+            return true
+        }
+        Perf.end(token)
+        return false
+    }
+
     /// `⇥`.
     func switchSide() {
         guard var next = pair else { return }
@@ -508,24 +530,49 @@ final class CompareController {
         reconcile(next, announceActive: advance)
     }
 
-    /// ⌘Z and ⇧⌘Z. The restored photo is shown, as in Loupe: on its own side if it is on one, else on the active side.
-    func undo() {
-        guard let name = folder.undoName else { return }
-        restored("Undid \(name)", url: folder.undo())
+    /// ⌘Z and ⇧⌘Z. The restored photo is shown, as in Loupe: on its own side if it is on one, else on the active side (B-42).
+    func undo(decisionVisible: Bool = true) {
+        let previousActiveURL = pair?.activeURL
+        applyRestore(folder.undoRestore(), direction: .undo, previousActiveURL: previousActiveURL, decisionVisible: decisionVisible)
     }
 
-    func redo() {
-        guard let name = folder.redoName else { return }
-        restored("Redid \(name)", url: folder.redo())
+    func redo(decisionVisible: Bool = true) {
+        let previousActiveURL = pair?.activeURL
+        applyRestore(folder.redoRestore(), direction: .redo, previousActiveURL: previousActiveURL, decisionVisible: decisionVisible)
     }
 
-    private func restored(_ verb: String, url: URL?) {
-        guard let url, var next = pair, let photo = folder.photos.first(where: { $0.url == url }) else { return }
+    private func applyRestore(
+        _ result: UndoRestoreResult?,
+        direction: UndoDirection,
+        previousActiveURL: URL?,
+        decisionVisible: Bool
+    ) {
+        guard let result, var next = pair, let photo = folder.photo(for: result.primaryURL) else { return }
         let urls = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
-        if url == next.url(of: next.active.other) { next.switchSide() } else { next.show(url, in: urls) }
+        if result.primaryURL == next.url(of: next.active.other) { next.switchSide() } else { next.show(result.primaryURL, in: urls) }
         reconcile(next, announceActive: false)
-        confirm(side: next.active,
-                phrase: "\(verb). \(photo.name), \(photo.decision.summary)", token: Perf.begin(.cullFeedback))
+        let activeSide = pair?.active ?? next.active
+        let plan = UndoFeedbackPolicy.plan(
+            direction: direction,
+            mode: .compare,
+            stepName: result.stepName,
+            affectedCount: result.count,
+            photoChanged: result.primaryURL != previousActiveURL,
+            decisionVisible: decisionVisible,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            photoName: photo.name,
+            decisionSummary: photo.decision.summary
+        )
+        let token = Perf.begin(.cullFeedback)
+        if plan.pulseInPlace {
+            cullPulse[activeSide] += 1
+            undoPulse[activeSide] += 1
+        }
+        if let hud = plan.hud {
+            HUD.shared.show(hud.phrase, systemImage: hud.systemImage)
+        }
+        FrameTicker.endAtNextDisplayFrame(token, on: NSApp.keyWindow?.contentView)
+        announce(plan.announcement)
     }
 
     /// The filter, the sort or the folder changed under the panes.

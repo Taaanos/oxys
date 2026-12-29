@@ -1179,32 +1179,111 @@ final class SessionModel: Identifiable {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    func rejectRestOfBurst() {
+    func performUndoOrRedo(_ direction: UndoDirection) {
+        let decisionVisible = !slideshow.isActive && loupe.showDecision
+        switch commands.mode {
+        case .compare:
+            if direction == .undo {
+                compare.undo(decisionVisible: decisionVisible)
+            } else {
+                compare.redo(decisionVisible: decisionVisible)
+            }
+        case .loupe:
+            if direction == .undo {
+                loupe.undo(folder: folder, decisionVisible: decisionVisible)
+            } else {
+                loupe.redo(folder: folder, decisionVisible: decisionVisible)
+            }
+        case .grid:
+            let previousURL = folder.currentURL
+            let result = direction == .undo ? folder.undoRestore() : folder.redoRestore()
+            guard let result, let photo = folder.photo(for: result.primaryURL) else { return }
+            grid.syncAfterDecisionChange()
+            let plan = UndoFeedbackPolicy.plan(
+                direction: direction,
+                mode: .grid,
+                stepName: result.stepName,
+                affectedCount: result.count,
+                photoChanged: result.primaryURL != previousURL,
+                decisionVisible: decisionVisible,
+                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                photoName: photo.name,
+                decisionSummary: photo.decision.summary
+            )
+            if plan.pulseInPlace {
+                grid.highlightRestored(urls: result.affectedURLs)
+            }
+            if let hud = plan.hud {
+                HUD.shared.show(hud.phrase, systemImage: hud.systemImage)
+            }
+            announce(plan.announcement)
+        }
+    }
+
+    func rejectRestOfBurst(advance: Bool = false) {
         let keepers = burstKeepTargets
         let plan = folder.planRejectRestOfBurst(keeping: keepers)
         if plan.requiresConfirmation {
             guard confirmBulkAction(.rejectRestOfStack(count: plan.rejected.count, keptStarred: plan.keptStarredCount)) else { return }
         }
         let result = folder.rejectRestOfBurst(keeping: keepers)
-        if commands.mode == .compare { compare.listChanged() }
-        HUD.shared.show(result.summary)
-        announce(result.summary)
+        let target = SessionCommandRules.cullAdvanceTarget(
+            in: commands.mode,
+            autoAdvanceSetting: false,
+            isShiftAdvancing: advance,
+            targetCount: keepers.count
+        )
+        let advanced: Bool
+        switch commands.mode {
+        case .compare:
+            compare.listChanged()
+            advanced = advance ? compare.stepAfterBurst() : false
+        case .grid:
+            advanced = target == .grid ? folder.moveAfterBurstInGrid() : false
+            grid.syncAfterDecisionChange()
+        case .loupe:
+            let beforeURL = folder.currentURL
+            if target == .loupe {
+                loupe.navigateAfterBurst(folder: folder)
+            }
+            advanced = folder.currentURL != beforeURL
+        }
+        if !result.rejected.isEmpty || !advanced {
+            HUD.shared.show(result.summary)
+            announce(result.summary)
+        }
     }
 
-    func performSimilaritySiblingAction(_ action: SimilarityAction) {
+    func performSimilaritySiblingAction(_ action: SimilarityAction, advance: Bool = false) {
         let keepers = burstKeepTargets
         let plan = folder.planSimilarityAction(action, keeping: keepers)
         if plan.requiresConfirmation {
             guard confirmBulkAction(.similarity(action, count: plan.changes.count, keptStarred: plan.keptStarredCount)) else { return }
         }
         let result = folder.applySimilarityAction(action, keeping: keepers)
-        if commands.mode == .compare {
+        let advanced: Bool
+        switch commands.mode {
+        case .compare:
             compare.listChanged()
-        } else if commands.mode == .grid {
+            let beforeURL = compare.pair?.activeURL
+            if action == .reject && advance {
+                compare.stepBurst(direction: 1)
+            }
+            advanced = compare.pair?.activeURL != beforeURL
+        case .grid:
+            advanced = (action == .reject && advance && keepers.count == 1) ? folder.moveSimilarityGroup(direction: 1) : false
             grid.syncAfterDecisionChange()
+        case .loupe:
+            let beforeURL = folder.currentURL
+            if action == .reject && advance {
+                loupe.navigateBurst(direction: 1, folder: folder)
+            }
+            advanced = folder.currentURL != beforeURL
         }
-        HUD.shared.show(result.summary)
-        announce(result.summary)
+        if !result.changes.isEmpty || !advanced {
+            HUD.shared.show(result.summary)
+            announce(result.summary)
+        }
     }
 
     func moveToTrashSelectedPhotos() {

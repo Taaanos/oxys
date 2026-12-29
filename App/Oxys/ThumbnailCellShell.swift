@@ -69,6 +69,7 @@ class ThumbnailCellShell: NSView {
 
     let frontTileLayer = CALayer()
     let imageLayer = CALayer()
+    private let highlightLayer = CALayer()
     private let checkBadge = SelectionCheckmarkView()
     private let badges = GridBadgeView()
     private let livePhotoBadge = CellPillBadgeView()
@@ -97,6 +98,12 @@ class ThumbnailCellShell: NSView {
         imageLayer.magnificationFilter = .trilinear
         imageLayer.minificationFilter = .trilinear
         frontTileLayer.addSublayer(imageLayer)
+
+        highlightLayer.borderWidth = 2.5
+        highlightLayer.cornerRadius = CellAppearance.cornerRadius
+        highlightLayer.opacity = 0
+        highlightLayer.isHidden = false
+        layer?.addSublayer(highlightLayer)
 
         addSubview(badges)
         livePhotoBadge.isHidden = true
@@ -142,7 +149,10 @@ class ThumbnailCellShell: NSView {
         onPointerAction: @escaping (GridPointerTracker.Action, NSEvent, NSView) -> Bool,
         updateTileLayers: () -> Void = {}
     ) {
-        if presentation.identityChanged { pointerTracker.cancel() }
+        if presentation.identityChanged {
+            pointerTracker.cancel()
+            highlightLayer.removeAnimation(forKey: "undoFlash")
+        }
         pointerURL = presentation.pointerURL
         isCellSelected = presentation.isSelected
         let isGlass = presentation.surface.isGlass
@@ -231,6 +241,8 @@ class ThumbnailCellShell: NSView {
         CATransaction.setDisableActions(true)
         layoutBackgroundLayers(front: front)
         frontTileLayer.frame = front
+        highlightLayer.frame = front
+        highlightLayer.cornerRadius = frontTileLayer.cornerRadius
         updateImageLayerFrame()
         CATransaction.commit()
 
@@ -255,6 +267,24 @@ class ThumbnailCellShell: NSView {
             )
             topLeftX = pill.frame.maxX + 4
         }
+    }
+
+    /// Brief accent highlight cue when undo or redo restores this cell (B-42). Model layer stays at opacity 0 so idle CPU stays zero (P-09).
+    func flashHighlight() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let accent = NSColor.controlAccentColor
+        highlightLayer.borderColor = accent.cgColor
+        highlightLayer.backgroundColor = accent.withAlphaComponent(0.14).cgColor
+        highlightLayer.cornerRadius = frontTileLayer.cornerRadius
+        highlightLayer.frame = frontTileLayer.frame
+        highlightLayer.removeAnimation(forKey: "undoFlash")
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = Float(1.0)
+        animation.toValue = Float(0.0)
+        animation.duration = 0.42
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        animation.isRemovedOnCompletion = true
+        highlightLayer.add(animation, forKey: "undoFlash")
     }
 
     // MARK: - Pointer, menu, and accessibility

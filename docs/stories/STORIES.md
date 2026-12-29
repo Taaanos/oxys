@@ -42,7 +42,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | **Phase 1** | **MVP** | | |
 | M-01 | Open a folder | F-01 | done |
 | M-02 | Embedded preview reader | F-03, M-01 | done |
-| M-03 | Loupe canvas | M-02 | built |
+| M-03 | Loupe canvas | M-02 | done |
 | M-04 | Image pipeline: prefetch, cancellation, caches | M-03, F-02 | done |
 | M-05 | Command table, keymap and menu bar | F-05 | done |
 | M-06 | Cull decisions and feedback | M-03, M-05 | done |
@@ -52,45 +52,45 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | M-10 | React to outside sidecar changes | M-08 | done |
 | M-11 | Write failures and read-only folders | M-08 | done |
 | M-12 | Grid view | M-04, M-06 | done |
-| M-13 | Modes and window chrome | M-12 | built |
-| M-14 | Zoom: Fit and 1:1 | M-03, F-05 | built |
+| M-13 | Modes and window chrome | M-12 | done |
+| M-14 | Zoom: Fit and 1:1 | M-03, F-05 | done |
 | M-15 | Zoom steps, panning and sticky zoom | M-14 | done |
 | M-16 | EXIF | M-01 | done |
 | M-17 | Histogram | M-03 | done |
-| M-18 | Info overlay and inspector | M-16, M-17 | built |
-| M-19 | Selection | M-12 | built |
-| M-20 | Filter and sort bar | M-19 | built |
-| M-21 | Reveal in Finder | M-19 | built |
+| M-18 | Info overlay and inspector | M-16, M-17 | done |
+| M-19 | Selection | M-12 | done |
+| M-20 | Filter and sort bar | M-19 | done |
+| M-21 | Reveal in Finder | M-19 | done |
 | M-22 | Settings window | M-05 | done |
 | M-23 | Cheat sheet and menu audit | M-05 and all MVP commands | done |
-| M-24 | Keyboard-only and accessibility pass | all MVP UI | built |
+| M-24 | Keyboard-only and accessibility pass | all MVP UI | done |
 | M-25 | MVP gate: interoperability and data safety | M-07 to M-11 | done (automated; manual matrix descoped) |
 | M-26 | MVP gate: performance | all MVP | done |
 | **Phase 2** | **v1.0** | | |
-| V-01 | Maker notes: lens and AF point | M-16, F-03 | built |
+| V-01 | Maker notes: lens and AF point | M-16, F-03 | done |
 | V-02 | Develop the RAW on demand | F-06, M-04, M-14 | done |
 | V-03 | RAW modes and automatic RAW at 1:1 | V-02 | done |
-| V-04 | LibRaw fallback | F-06, V-02, G-2 | parked |
+| V-04 | LibRaw fallback | F-06, V-02, G-2 | closed (not needed) |
 | V-05 | Truth badge | V-02 | done |
 | V-06 | Focus peaking | M-15 | done |
 | V-07 | Highlight and shadow clipping | M-17 | done |
 | V-08 | Compare: layout and culling | M-13, M-19 | done |
 | V-09 | Compare: linked zoom and EXIF differences | V-08, M-15, M-16 | done |
-| V-10 | RAW+JPEG pairs | M-08, M-21 | built |
+| V-10 | RAW+JPEG pairs | M-08, M-21 | done |
 | V-11 | Auto-advance | M-06 | done |
-| V-12 | External editors | M-19, M-22 | built |
-| V-13 | Extract embedded JPEGs | M-02, M-19 | built |
-| V-14 | Key remapping and presets | M-22, M-23 | built |
-| V-15 | Session resume | M-20 | built |
+| V-12 | External editors | M-19, M-22 | done |
+| V-13 | Extract embedded JPEGs | M-02, M-19 | done |
+| V-14 | Key remapping and presets | M-22, M-23 | done |
+| V-15 | Session resume | M-20 | done |
 | V-16 | Interop guidance | M-22, F-04 | done |
 | V-17 | Distribution | G-2 | done |
-| V-19 | Optional lens correction for RAW | V-02, M-22 | built |
-| V-20 | Film strip in Loupe | M-12, M-13, M-04 | built |
+| V-19 | Optional lens correction for RAW | V-02, M-22 | done |
+| V-20 | Film strip in Loupe | M-12, M-13, M-04 | done |
 | V-21 | Export developed JPEG and HEIC | V-13, V-02 | done |
-| V-22 | Remove location and serial numbers on export | V-13, V-21 | built |
+| V-22 | Remove location and serial numbers on export | V-13, V-21 | done |
 | V-23 | Clear the thumbnail cache | M-22, P-02 | done |
-| V-24 | Focus mode | M-13, M-18, V-20 | built |
-| V-18 | v1.0 gate | all v1.0, P-11 | todo |
+| V-24 | Focus mode | M-13, M-18, V-20 | done |
+| V-18 | v1.0 gate | all v1.0, P-11 | done |
 | **Phase 2b** | **Performance** (build before V-18) | | |
 | P-01 | Performance gate tool and a real shoot | M-26 | done |
 | P-02 | Decode once, into GPU memory | P-01 | done |
@@ -106,20 +106,20 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | **Phase 2c** | **Design (Liquid Glass)** (see G-14) | | |
 | D-01 | Contrast probe for labels on the photo | M-18, V-05, P-01 | done |
 | D-02 | Glass for the badges on the photo | D-01 | done |
-| D-03 | Glass for the floating panels | D-02 | built |
-| D-04 | The write banner as a floating glass notice | D-03 | built |
-| D-05 | The toolbar on macOS 27 | M-13 | built |
-| D-06 | The filter bar under the toolbar | D-05, M-20 | built |
-| D-07 | Glass for the EXIF panel and the histogram | D-02 | built |
-| D-08 | Corners concentric with the window | D-02, V-08 | built |
-| D-09 | The app icon in every appearance | none | built |
+| D-03 | Glass for the floating panels | D-02 | done |
+| D-04 | The write banner as a floating glass notice | D-03 | done |
+| D-05 | The toolbar on macOS 27 | M-13 | done |
+| D-06 | The filter bar under the toolbar | D-05, M-20 | done |
+| D-07 | Glass for the EXIF panel and the histogram | D-02 | done |
+| D-08 | Corners concentric with the window | D-02, V-08 | done |
+| D-09 | The app icon in every appearance | none | done |
 | D-10 | Symbols in the menus | M-05, M-23 | done |
 | D-11 | Spike: the info strip as a floating glass bar | D-01, D-02 | done |
-| D-12 | Spike: a glass HUD for commands with no visible result | D-02 | built |
+| D-12 | Spike: a glass HUD for commands with no visible result | D-02 | done |
 | D-13 | Glass lens and capsule marks in Grid | V-20, M-12, M-19 | done |
 | **Phase 2d** | **Usage fixes & polish** | | |
 | V-25 | Reset filters when opening a new folder (I6) | M-20, V-15 | done |
-| V-26 | Standard text editing and defocus in filter search (I7) | M-20, M-05 | built |
+| V-26 | Standard text editing and defocus in filter search (I7) | M-20, M-05 | done |
 | V-27 | Rename "Keep Zoom Between Photos" to "Sticky Zoom" (I19) | M-15 | done |
 | V-28 | Spike + fix: ZV-1 ARW edge distortion with lens correction (Bug 1) | V-19 | done |
 | V-29 | Shortcut for lens correction (I11) | V-19, M-05 | done |
@@ -160,12 +160,12 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-39 | Compare mode defaults to Candidate active | V-08 | done |
 | B-40 | Collapsed stack cover sync between Loupe and Grid | M-12, V-20 | done |
 | B-41 | Return to previous mode on Esc from Compare | M-13, V-08 | done |
-| B-42 | HIG-aligned Undo and Redo feedback | M-09, D-12 | todo |
+| B-42 | HIG-aligned Undo and Redo feedback | M-09, D-12 | done |
 | B-43 | Single-stack expand and collapse shortcut in Grid | M-05, M-12 | done |
 | B-44 | Photo position counter in Loupe | M-18, D-11, V-24 | done |
 | B-45 | Esc clears EXIF field focus before leaving Loupe | M-16, M-18 | done |
 | B-46 | Grid Auto-Advance respects collapsed stacks and selection | M-12, V-11 | done |
-| B-47 | Post-stack navigation after Reject Rest of Stack | M-12, V-11 | todo |
+| B-47 | Post-stack navigation after Reject Rest of Stack | M-12, V-11 | done |
 | **Phase 3** | **Diagnostics & observability** | | |
 | B-48 | Unified logging (`os.Logger`) without disk overhead | F-02, M-03, M-04 | done |
 | **Phase 3** | **Light Table** | | |
@@ -195,7 +195,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | **Phase 3** | **Settings** | | |
 | B-68 | Sidebar Settings window and complete user preferences | M-22, V-37, B-35, B-61, B-67 | todo |
 | **Phase 3** | **Tooling & release automation** | | |
-| B-69 | Automated screenshot capture harness (`make screenshots`) | D-01, B-27, B-50, B-61 | todo |
+| B-69 | Automated screenshot capture harness (`make screenshots`) | D-01, B-27, B-50, B-61 | done (live capture pending) |
 | **Phase 3** | **Codebase deduplication** | | |
 | B-70 | Fix divergence bugs and remove dead key monitor | V-09, B-49, B-50, B-62, B-64, B-66 | done |
 | B-71 | Unify ISO-BMFF, JPEG, TIFF, and XMP parsers in `Containers`, `Metadata`, and `Sidecar` | F-03, M-16, V-01, V-13, V-21 | done |

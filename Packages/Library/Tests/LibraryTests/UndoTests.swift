@@ -216,4 +216,26 @@ import Testing
         #expect(CullAction.toggleLabel(.red).undoName(from: red, to: .none) == "Clear Label")
         #expect(CullAction.setRating(0).undoName(from: Decision(rating: 3), to: .none) == "Clear Rating")
     }
+
+    @Test func undoAndRedoRestoreReturnDirectionStepNameAndAllAffectedURLs() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        for name in ["a.ARW", "b.ARW", "c.ARW"] { try folder.add(name) }
+        let model = await open(folder)
+        let urls = model.photos.map(\.url)
+        let a = urls[0], b = urls[1], c = urls[2]
+
+        model.apply(.setRating(4), toAll: urls)
+        let undone = try #require(model.undoRestore())
+        #expect(undone.direction == .undo)
+        #expect(undone.stepName == "Set Rating")
+        #expect(undone.primaryURL == a)
+        #expect(undone.affectedURLs == [a, b, c])
+        #expect(undone.count == 3)
+
+        let redone = try #require(model.redoRestore())
+        #expect(redone.direction == .redo)
+        #expect(redone.stepName == "Set Rating")
+        #expect(redone.primaryURL == a)
+        #expect(redone.affectedURLs == [a, b, c])
+    }
 }

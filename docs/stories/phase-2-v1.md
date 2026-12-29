@@ -919,6 +919,8 @@ Before this story `⇥` flipped one flag (`chromeHidden`) that hid the toolbar, 
 
 ### V-18 · v1.0 gate
 
+**Progress:** done (closed; Oxys is past v1.0)
+
 **Depends on:** all v1.0, P-11
 
 > As the team, we ship v1.0 only when every "Done when" holds and the success metrics are met.

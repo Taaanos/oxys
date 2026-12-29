@@ -77,7 +77,8 @@ struct LoupeScreen: View {
                         if let clipping = loupe.clippingLabel { ClippingReadout(label: clipping) }
                         if let peaking = loupe.peakingLabel { PeakingBadgeView(label: peaking) }
                         if !model.infoVisible, loupe.showDecision, let photo = loupe.shown {
-                            RatingCorner(decision: folder.decision(for: photo.url) ?? Decision(), pulse: loupe.cullPulse)
+                            RatingCorner(decision: folder.decision(for: photo.url) ?? Decision(),
+                                         pulse: loupe.cullPulse, undoPulse: loupe.undoPulse)
                             if model.store.lightTable.contains(photo: photo) {
                                 LightTableCornerBadge()
                             }
@@ -114,7 +115,7 @@ struct LoupeScreen: View {
                                   folderLabel: multi ? loupe.shown.map { folder.folderLabel(for: $0) } : nil,
                                   folderPath: multi ? loupe.shown?.folderURL.path : nil,
                                   isOnLightTable: loupe.shown.map { model.store.lightTable.contains(photo: $0) } ?? false,
-                                  showsDecision: loupe.showDecision, pulse: loupe.cullPulse)
+                                  showsDecision: loupe.showDecision, pulse: loupe.cullPulse, undoPulse: loupe.undoPulse)
                     }
                 }
             }
@@ -230,6 +231,8 @@ struct InfoStrip: View {
     var showsDecision = true
     /// Changes when a cull key took effect; the rating glyphs bounce.
     var pulse = 0
+    /// Changes when undo/redo restores a decision on this photo (B-42).
+    var undoPulse = 0
 
     private var exifSpoken: String? {
         exifFields.isEmpty ? nil : exifFields.map { $0.differs ? "\($0.label) \($0.value), differs" : $0.value }.joined(separator: ", ")
@@ -309,7 +312,7 @@ struct InfoStrip: View {
                         if showsDecision {
                             ZStack(alignment: .leading) {
                                 DecisionGlyphs(decision: Decision(rating: 5), showsEmptyStars: true).hidden()
-                                DecisionGlyphs(decision: decision ?? Decision(), pulse: pulse, showsEmptyStars: true)
+                                DecisionGlyphs(decision: decision ?? Decision(), pulse: pulse, undoPulse: undoPulse, showsEmptyStars: true)
                             }
                         }
                         state(photo)
@@ -355,12 +358,15 @@ private struct TruthText: View {
 struct DecisionGlyphs: View {
     let decision: Decision
     var pulse = 0
+    /// Changes when undo/redo restores a decision, giving a subtle pulse even when clearing to empty (B-42).
+    var undoPulse = 0
     /// Draw empty stars for an unrated photo, so the corner readout keeps its place.
     var showsEmptyStars = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let trigger = reduceMotion ? 0 : pulse
+        let undoTrigger = reduceMotion ? 0 : undoPulse
         HStack(spacing: 0) {
             if decision.isReject {
                 PlateLabel(text: "Rejected", systemImage: "xmark.circle.fill", tint: Plate.reject)
@@ -383,6 +389,11 @@ struct DecisionGlyphs: View {
             }
         }
         .font(.callout)
+        .phaseAnimator([0.0, 1.0, 0.0], trigger: undoTrigger) { view, phase in
+            view.scaleEffect(1 + 0.06 * phase).brightness(0.24 * phase)
+        } animation: { phase in
+            phase > 0 ? .easeOut(duration: 0.14) : .easeOut(duration: 0.24)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(decision.summary)
     }
@@ -534,9 +545,10 @@ private struct LabelChip: View {
 struct RatingCorner: View {
     let decision: Decision
     let pulse: Int
+    var undoPulse = 0
 
     var body: some View {
-        DecisionGlyphs(decision: decision, pulse: pulse, showsEmptyStars: true)
+        DecisionGlyphs(decision: decision, pulse: pulse, undoPulse: undoPulse, showsEmptyStars: true)
             .probeContent()
             .padding(.horizontal, 10)
             .padding(.vertical, 5)

@@ -409,7 +409,7 @@ public struct CommandTable: Sendable {
                 symbol: "xmark.circle", keys: [Shortcut(.position(.x))],
                 aliases: ["bin", "trash", "toss", "delete", "cull", "drop"]),
         Command("cull.rejectBurstRest", "Reject Rest of Stack", menu: .init(.photo, group: 2), modes: cull, requires: .photos,
-                symbol: "rectangle.stack.badge.minus", keys: [Shortcut(.position(.x), [.option])],
+                kind: .action(.shiftAdvancing), symbol: "rectangle.stack.badge.minus", keys: [Shortcut(.position(.x), [.option])],
                 aliases: ["burst", "bin", "trash", "toss", "delete", "cull", "drop", "group", "similar"]),
         Command("cull.clearGroupStars", "Clear Stars on Rest of Group", menu: .init(.photo, group: 2), modes: cull, requires: .photos,
                 symbol: "star.slash",

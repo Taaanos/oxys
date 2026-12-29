@@ -1003,4 +1003,105 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
             }
         }
     }
+
+    @Test func indexAfterStackNeverSkipsFollowingSingletonOrLandsInsideStack() {
+        let photos = [
+            makePhoto("b0_0.ARW", at: 0.0),
+            makePhoto("b0_1.ARW", at: 0.3),
+            makePhoto("b0_2.ARW", at: 0.6),
+            makePhoto("single.ARW", at: 5.0),
+            makePhoto("b1_0.ARW", at: 10.0),
+            makePhoto("b1_1.ARW", at: 10.3),
+        ]
+        let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+
+        // From any frame in burst 0, lands on the immediately following singleton (index 3), not burst 1 (index 4).
+        #expect(BurstGrouping.indexAfterStack(in: photos, current: 0, members: members) == 3)
+        #expect(BurstGrouping.indexAfterStack(in: photos, current: 1, members: members) == 3)
+        #expect(BurstGrouping.indexAfterStack(in: photos, current: 2, members: members) == 3)
+        // From singleton, lands on first frame of burst 1.
+        #expect(BurstGrouping.indexAfterStack(in: photos, current: 3, members: members) == 4)
+        // From final stack, returns nil rather than jumping inside the same stack.
+        #expect(BurstGrouping.indexAfterStack(in: photos, current: 4, members: members) == nil)
+        #expect(BurstGrouping.indexAfterStack(in: photos, current: 5, members: members) == nil)
+        // Avoiding the Compare other pane skips only that URL.
+        #expect(BurstGrouping.indexAfterStack(in: photos, current: 0, members: members, avoiding: photos[3].url) == 4)
+
+        var collapsed = BurstExpansionState(defaultMode: .collapsed)
+        let collapsedEntries = BurstGrouping.gridEntries(from: photos, members: members, expansion: collapsed)
+        #expect(BurstGrouping.indexAfterStackInGrid(entries: collapsedEntries, current: 0) == 1)
+        #expect(collapsedEntries[1].photo.url == photos[3].url)
+        #expect(BurstGrouping.indexAfterStackInGrid(entries: collapsedEntries, current: 2) == nil)
+
+        collapsed.setExpanded(0)
+        let expandedEntries = BurstGrouping.gridEntries(from: photos, members: members, expansion: collapsed)
+        #expect(BurstGrouping.indexAfterStackInGrid(entries: expandedEntries, current: 0) == 3)
+        #expect(expandedEntries[3].photo.url == photos[3].url)
+    }
+
+    @Test func indexAfterStackPropertyInvariant() {
+        let seed: UInt64 = 0xB470_2026_1229_0001
+        var state = seed
+        func nextInt(_ upper: Int) -> Int {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return Int(((z ^ (z >> 31)) >> 11) % UInt64(max(1, upper)))
+        }
+
+        for trial in 0..<200 {
+            let count = 1 + nextInt(20)
+            var t = 0.0
+            var photos: [Photo] = []
+            for i in 0..<count {
+                t += nextInt(2) == 0 ? 0.3 : 3.0
+                photos.append(makePhoto("p\(i).ARW", at: t))
+            }
+            let members = BurstGrouping.members(in: photos, gapSeconds: 1.0)
+            for idx in photos.indices {
+                let currentBurst = members[photos[idx].url]?.burstID
+                var expectedEnd = idx
+                if let currentBurst {
+                    while expectedEnd + 1 < photos.count, members[photos[expectedEnd + 1].url]?.burstID == currentBurst {
+                        expectedEnd += 1
+                    }
+                }
+                let expected = expectedEnd + 1 < photos.count ? expectedEnd + 1 : nil
+                let actual = BurstGrouping.indexAfterStack(in: photos, current: idx, members: members)
+                #expect(actual == expected, "seed=\(seed) trial=\(trial) idx=\(idx): \(String(describing: actual)) != \(String(describing: expected))")
+            }
+        }
+    }
+
+    @MainActor
+    @Test func rejectRestFollowedByMoveAfterBurstWorksWithHideRejectedOffAndOn() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        _ = try writeJPEG(named: "00_b0.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "000", in: folder)
+        _ = try writeJPEG(named: "01_b1.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "300", in: folder)
+        _ = try writeJPEG(named: "02_b2.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "600", in: folder)
+        _ = try writeJPEG(named: "03_single.jpg", dateTimeOriginal: "2026:10:01 12:00:05", subsec: "000", in: folder)
+        _ = try writeJPEG(named: "04_b1_0.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "000", in: folder)
+        _ = try writeJPEG(named: "05_b1_1.jpg", dateTimeOriginal: "2026:10:01 12:00:10", subsec: "300", in: folder)
+
+        let model = FolderModel()
+        model.stackRule = .gap(value: 1, unit: .seconds)
+        model.open(folder.url)
+        for _ in 0..<500 where model.content != .photos || model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        model.stopWatcher()
+
+        let b0 = try #require(model.photos.first { $0.name == "00_b0.jpg" }).url
+        let single = try #require(model.photos.first { $0.name == "03_single.jpg" }).url
+        model.setCurrent(b0)
+        _ = model.rejectRestOfBurst(keeping: [b0])
+        #expect(model.moveAfterBurst())
+        #expect(model.currentURL == single)
+
+        model.updateFilter { $0.rejects = .hideRejected; $0.isOn = true }
+        model.setCurrent(b0)
+        #expect(model.moveAfterBurstInGrid())
+        #expect(model.currentURL == single)
+    }
 }

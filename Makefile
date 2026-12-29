@@ -10,7 +10,7 @@ INSTALL_DIR ?= /Applications
 PACKAGES  := $(sort $(dir $(wildcard Packages/*/Package.swift)))
 XCODE_QUIET := $(if $(VERBOSE),,-quiet)
 
-.PHONY: help verify build build-debug build-bench install test test-fast test-pkg test-corpus check-boundaries check-arch launch-time corpus manifest bench-folders perf-bench perf-gate perf-selftest perf-report sidecar-stress extract-bench sidecar-gate contrast contrast-quick contrast-selftest ui-walk ui-walk-compare keys-selftest clean
+.PHONY: help verify build build-debug build-bench install test test-fast test-pkg test-corpus check-boundaries check-arch launch-time corpus manifest bench-folders perf-bench perf-gate perf-selftest perf-report sidecar-stress extract-bench sidecar-gate contrast contrast-quick contrast-selftest screenshots ui-walk ui-walk-compare keys-selftest clean
 
 help:
 	@echo "Oxys Makefile targets:"
@@ -46,6 +46,7 @@ help:
 	@echo "  contrast           Run full contrast probe checks"
 	@echo "  contrast-quick     Run quick contrast probe checks"
 	@echo "  contrast-selftest  Self-test contrast report script"
+	@echo "  screenshots        Capture verified 1600x941 screenshots (FOLDER=..., OUT=..., SPEC=...)"
 	@echo "  ui-walk            Run keyboard-only UI walkthrough"
 	@echo "  ui-walk-compare    Run Compare mode UI walkthrough"
 	@echo "  keys-selftest      Run in-app keymap self-tests"
@@ -154,6 +155,10 @@ contrast-quick: build-bench
 
 contrast-selftest:
 	python3 scripts/contrast-report.py --selftest
+
+screenshots: build-bench
+	@test -n "$(FOLDER)" || { echo "Usage: make screenshots FOLDER=<path> [OUT=<dir>] [SPEC=<spec.json>] [OPTIMIZE=1]" >&2; exit 2; }
+	OUT="$(OUT)" SPEC="$(SPEC)" OPTIMIZE="$(OPTIMIZE)" scripts/capture-screenshots.sh "$(FOLDER)" "$(BENCH_APP)"
 
 clean:
 	rm -rf $(BUILD_DIR) Packages/*/.build

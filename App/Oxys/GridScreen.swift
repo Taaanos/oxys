@@ -425,6 +425,31 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         applyFolderChanges()
     }
 
+    /// Briefly highlights restored cells in Grid after undo or redo (B-42).
+    func highlightRestored(urls: [URL]) {
+        guard let collectionView = attached?.collectionView else { return }
+        let indices = Set(urls.compactMap { gridIndex(for: $0) })
+        for index in indices {
+            guard let cell = collectionView.item(at: IndexPath(item: index, section: 0))?.view as? GridCellView else { continue }
+            cell.flashHighlight()
+        }
+    }
+
+    #if OXYS_DEV_HOOKS
+    var areVisibleThumbnailsReady: Bool {
+        guard attached != nil else { return false }
+        if photos.isEmpty { return true }
+        guard !wantedRange.isEmpty else { return false }
+        let edge = wantedEdge
+        return wantedRange.allSatisfy { isResolved(photos[$0], edge: edge) }
+    }
+
+    func setThumbnailStep(_ newStep: Int) {
+        let clamped = GridGeometry.clampedStep(newStep)
+        resize(by: clamped - step)
+    }
+    #endif
+
     private func folderChanged() {
         guard attached != nil else { return }
         defer { observe() }

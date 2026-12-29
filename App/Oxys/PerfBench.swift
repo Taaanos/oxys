@@ -38,6 +38,10 @@ enum PerfBench {
     }
 
     private static func run(_ scenario: String, store: AppStore, model: SessionModel, url: URL) async {
+        if scenario == "screenshots" {
+            await ScreenshotHarness.run(store: store, model: model, rootURL: url)
+            return
+        }
         let folder = model.folder, loupe = model.loupe, commands = model.commands
         // The monitor's own timers would show up as idle CPU, so the idle run goes without it.
         let monitor = Monitor()

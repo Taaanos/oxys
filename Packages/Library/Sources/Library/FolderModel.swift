@@ -1433,30 +1433,47 @@ public final class FolderModel {
     public var redoName: String? { undoStack.redoName }
 
     /// Takes back the last action, saves the restored decisions, and moves to the photo it changed so the
-    /// photographer sees it (M-09/Q2). Returns that photo's URL, or nil when there was nothing to undo.
+    /// photographer sees it (M-09/Q2). Returns details of the restored step, or nil when nothing was undone.
     @discardableResult
-    public func undo() -> URL? {
+    public func undoRestore() -> UndoRestoreResult? {
         guard let step = undoStack.popUndo() else { return nil }
         return restore(step, forward: false)
     }
 
     @discardableResult
-    public func redo() -> URL? {
+    public func redoRestore() -> UndoRestoreResult? {
         guard let step = undoStack.popRedo() else { return nil }
         return restore(step, forward: true)
     }
 
-    private func restore(_ step: UndoStep, forward: Bool) -> URL? {
-        var shown: URL?
+    @discardableResult
+    public func undo() -> URL? {
+        undoRestore()?.primaryURL
+    }
+
+    @discardableResult
+    public func redo() -> URL? {
+        redoRestore()?.primaryURL
+    }
+
+    private func restore(_ step: UndoStep, forward: Bool) -> UndoRestoreResult? {
+        var affected: [URL] = []
+        affected.reserveCapacity(step.changes.count)
         for change in step.changes {
             guard position(of: change.url) != nil, let owner = source(for: change.url) else { continue }
             let decision = forward ? change.after : change.before
             let preservation = forward ? change.labelPreservationAfter : change.labelPreservationBefore
             owner.applyDecision(decision, labelPreservation: preservation, to: change.url, restoring: true)
-            shown = shown ?? change.url
+            affected.append(change.url)
         }
-        if let shown { currentURL = shown }
-        return shown
+        guard let primary = affected.first else { return nil }
+        currentURL = primary
+        return UndoRestoreResult(
+            direction: forward ? .redo : .undo,
+            stepName: step.name,
+            primaryURL: primary,
+            affectedURLs: affected
+        )
     }
 
     /// Where the next write for `photo` goes: the sidecar it has, else the configured naming style's file (M-18).

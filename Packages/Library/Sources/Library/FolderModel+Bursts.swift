@@ -196,6 +196,30 @@ extension FolderModel {
         return true
     }
 
+    /// Moves to the first photo after the current stack in `visible` without skipping singletons (B-47).
+    @discardableResult
+    public func moveAfterBurst() -> Bool {
+        guard stackRule.isEnabled else { return false }
+        let shown = visible
+        guard let from = currentIndex,
+              let to = BurstGrouping.indexAfterStack(in: shown, current: from, members: burstMembers) else { return false }
+        assignCurrentURL(shown[to].url)
+        return true
+    }
+
+    /// Moves to the first Grid cell after the current stack without skipping singletons (B-47).
+    @discardableResult
+    public func moveAfterBurstInGrid() -> Bool {
+        guard canCollapseBursts else { return false }
+        let projection = gridProjection
+        let entries = projection.entries
+        guard let currentURL,
+              let from = projection.index(for: currentURL),
+              let to = BurstGrouping.indexAfterStackInGrid(entries: entries, current: from) else { return false }
+        assignCurrentURL(entries[to].photo.url)
+        return true
+    }
+
     /// Rejects every other unstarred, unrejected frame in the same burst as `url` (or `currentURL` when nil) as one
     /// atomic undo step. Existing star ratings (1–5) on sibling frames are preserved.
     @discardableResult

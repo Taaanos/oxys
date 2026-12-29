@@ -29,17 +29,17 @@
 - **Related bug to check during implementation:** Switching away from a Grid tab and back after opening Compare in another tab left Grid cells blank (ratings and stack bands remained visible, but thumbnails did not reload after `shedDecodedBuffers()`). Verify and fix tab thumbnail reload if it affects multi-tab captures. *(Fixed in commit `580f252`.)*
 
 **Acceptance criteria**
-- [ ] `make screenshots FOLDER=<path> OUT=<dir>` builds `Bench/Oxys.app` and outputs all 6 PNGs (`grid.png`, `loupe.png`, `inspect-1to1.png`, `compare-1to1.png`, `similar-photos.png`, `light-table.png`) in under 45 seconds.
-- [ ] Every output PNG measures exactly `1600 × 941` px and contains zero EXIF, GPS, creator, or private metadata (`exiftool` check passes).
-- [ ] The source `FOLDER` is byte-for-byte unchanged (names, sizes, and modification times verified before and after, matching `scripts/contrast.sh`).
-- [ ] User `com.thanosam.Oxys` defaults, macOS appearance mode, `SessionStore`, and `light-table.json` remain unchanged after normal completion or `Ctrl-C`.
-- [ ] Release build (`make build`) compiles zero screenshot harness code (`#if OXYS_DEV_HOOKS`) and passes `make verify`.
-- [ ] Requires only macOS Screen Recording permission for the terminal (no Accessibility permission).
+- [ ] `make screenshots FOLDER=<path> OUT=<dir>` builds `Bench/Oxys.app` and outputs all 6 PNGs (`grid.png`, `loupe.png`, `inspect-1to1.png`, `compare-1to1.png`, `similar-photos.png`, `light-table.png`) in under 45 seconds. *(Live Screen Recording run pending user approval.)*
+- [ ] Every output PNG measures exactly `1600 × 941` px and contains zero EXIF, GPS, creator, or private metadata (`exiftool` check passes). *(Enforced by `scripts/capture-screenshots.sh`; live run pending.)*
+- [ ] The source `FOLDER` is byte-for-byte unchanged (names, sizes, and modification times verified before and after, matching `scripts/contrast.sh`). *(APFS clone and listing check in `scripts/capture-screenshots.sh`; live run pending.)*
+- [ ] User `com.thanosam.Oxys` defaults, macOS appearance mode, `SessionStore`, and `light-table.json` remain unchanged after normal completion or `Ctrl-C`. *(Defaults backup/restore trap and per-process Dark Mode implemented; live run pending.)*
+- [x] Release build (`make build`) compiles zero screenshot harness code (`#if OXYS_DEV_HOOKS`) and passes `make verify`.
+- [x] Requires only macOS Screen Recording permission for the terminal (no Accessibility permission).
 
 **Open questions**
 1. **B-69/Q1:** Where should the shot configuration (filenames, ratings, stack collapse list, Compare pair and pan offsets, Light Table sequence) live?
-   *Proposed:* A small JSON spec file (`SPEC=<path.json>`) kept alongside the press photo folder (or passed via `SPEC=...`), with sensible defaults if omitted. That keeps photo filenames out of the public `oxys` repo.
+   *Decided:* Pass an optional JSON spec via `SPEC=<path.json>`, with sensible defaults in `ScreenshotShotSelector` when omitted.
 2. **B-69/Q2:** Should `scripts/capture-screenshots.sh` optimize PNG file sizes for the web?
-   *Proposed:* Keep lossless `1600×941` RGBA PNG as the default, and support optional `OPTIMIZE=1` (for example, `pngquant` or `oxipng` when installed) to shrink multi-megabyte captures under 1 MB.
+   *Decided:* Keep lossless `1600×941` PNG by default, and support `OPTIMIZE=1` (`oxipng` or `pngquant` when installed).
 3. **B-69/Q3:** Should the harness force Dark Mode per-process inside `Bench` (`NSApp.appearance = NSAppearance(named: .darkAqua)`) instead of toggling system Dark Mode?
-   *Proposed:* Set `NSApp.appearance = NSAppearance(named: .darkAqua)` inside the `screenshots` bench driver so the user's system appearance never flickers during capture.
+   *Decided:* Set `NSApp.appearance = NSAppearance(named: .darkAqua)` inside `ScreenshotHarness` so system appearance never flickers.

@@ -131,12 +131,16 @@ extension SessionModel {
             title: { [unowned self] in
                 SessionCommandRules.rejectRestTitle(isSimilarityActive: folder.isSimilarityActive)
             }
-        ) { [unowned self] _ in
+        ) { [unowned self] phase in
+            let advance = SessionCommandRules.shouldAdvanceAfterCull(
+                autoAdvanceSetting: autoAdvance,
+                isShiftAdvancing: phase == .performAdvancing
+            )
             if folder.isSimilarityActive {
-                performSimilaritySiblingAction(.reject)
+                performSimilaritySiblingAction(.reject, advance: advance)
                 return
             }
-            rejectRestOfBurst()
+            rejectRestOfBurst(advance: advance)
         }
         commands.register("cull.clearGroupStars", isAvailable: { [unowned self] in
             SessionCommandRules.canRunSimilaritySiblingAction(
@@ -687,14 +691,14 @@ extension SessionModel {
             isAvailable: { [unowned self] in folder.undoName != nil },
             title: { [unowned self] in SessionCommandRules.undoTitle(actionName: folder.undoName) }
         ) { [unowned self] _ in
-            if commands.mode == .compare { compare.undo() } else { loupe.undo(folder: folder) }
+            performUndoOrRedo(.undo)
         }
         commands.register(
             "edit.redo",
             isAvailable: { [unowned self] in folder.redoName != nil },
             title: { [unowned self] in SessionCommandRules.redoTitle(actionName: folder.redoName) }
         ) { [unowned self] _ in
-            if commands.mode == .compare { compare.redo() } else { loupe.redo(folder: folder) }
+            performUndoOrRedo(.redo)
         }
         commands.shouldPassThroughSpace = { [unowned self] in
             !(folder.currentPhoto?.isVideo == true)

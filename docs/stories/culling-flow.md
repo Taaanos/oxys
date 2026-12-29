@@ -116,13 +116,13 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Avoid verbose or noisy HUD prints.
 
 **Open questions**
-- `B-42/Q1`: What is the cleanest HIG presentation — a minimal confirmation cue, a brief highlight on the restored Grid cell / Loupe rating glyphs, or subtle status feedback? *Proposed:* Challenge during refinement; prefer minimal native feedback over verbose strings.
-- `B-42/Q2`: Should single-photo undo in Loupe rely on the existing rating glyph pulse when the Info Strip is visible, and show extra feedback only in Grid or when the Info Strip is hidden? *Proposed:* Evaluate in UI review.
+- `B-42/Q1`: What is the cleanest HIG presentation — a minimal confirmation cue, a brief highlight on the restored Grid cell / Loupe rating glyphs, or subtle status feedback? *Decided:* Use a brief accent highlight on restored Grid cells and a restrained pulse on Loupe/Compare decision glyphs. Show a short icon-and-phrase HUD capsule only when the glyphs alone do not confirm the restore.
+- `B-42/Q2`: Should single-photo undo in Loupe rely on the existing rating glyph pulse when the Info Strip is visible, and show extra feedback only in Grid or when the Info Strip is hidden? *Decided:* Single-photo restores on the active frame in Loupe or Compare suppress the HUD when decisions are visible and Reduce Motion is off. Grid, batch restores, jumps, hidden decisions, and Reduce Motion show the HUD capsule.
 
 **Acceptance criteria**
-- [ ] Undoing or redoing a decision produces clear, restrained visual feedback in Grid, Loupe, and Compare.
-- [ ] VoiceOver announces the restored photo and decision.
-- [ ] The feedback follows macOS HIG and avoids verbose HUD clutter.
+- [x] Undoing or redoing a decision produces clear, restrained visual feedback in Grid, Loupe, and Compare.
+- [x] VoiceOver announces the restored photo and decision.
+- [x] The feedback follows macOS HIG and avoids verbose HUD clutter.
 
 ---
 
@@ -215,8 +215,8 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Review how `⌥X` ("Reject Rest of Stack") and `⌥⌘→` ("Next Stack") interact with single photos between stacks when "Hide Rejected" is off.
 
 **Open questions**
-- `B-47/Q1`: Should `⌥X` with Auto-Advance enabled jump to the first frame after the stack, or should `⌥⌘→` stop at the next non-rejected photo? *Proposed:* Advance past the stack on `⌥X` when Auto-Advance is on; challenge during refinement.
+- `B-47/Q1`: Should `⌥X` with Auto-Advance enabled jump to the first frame after the stack, or should `⌥⌘→` stop at the next non-rejected photo? *Decided:* Make `cull.rejectBurstRest` (`⌥X`) shift-advancing so Auto-Advance and `⇧⌥X` move to the first item after the stack without skipping singletons. Keep `⌥⌘→` focused on stack-to-stack jumps.
 
 **Acceptance criteria**
-- [ ] After `⌥X`, the user can move past the rejected stack frames in one step even when "Hide Rejected" is off.
-- [ ] Single non-stacked photos after a stack are not skipped unexpectedly.
+- [x] After `⌥X`, the user can move past the rejected stack frames in one step even when "Hide Rejected" is off.
+- [x] Single non-stacked photos after a stack are not skipped unexpectedly.

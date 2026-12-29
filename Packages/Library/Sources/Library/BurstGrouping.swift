@@ -704,6 +704,44 @@ public enum BurstGrouping {
         }
     }
 
+    /// Index of the first photo after the contiguous stack run containing `current` in `displayed`.
+    /// Never skips single non-stacked photos that follow the stack. Returns nil when `current` is
+    /// in the final run (or no unblocked photo follows) (B-47).
+    public static func indexAfterStack(
+        in displayed: [Photo],
+        current: Int,
+        members: [URL: BurstMember],
+        avoiding blockedURL: URL? = nil
+    ) -> Int? {
+        guard displayed.indices.contains(current) else { return nil }
+        var end = current
+        if let burstID = members[displayed[current].url]?.burstID {
+            while end + 1 < displayed.count, members[displayed[end + 1].url]?.burstID == burstID {
+                end += 1
+            }
+        }
+        var cursor = end + 1
+        while cursor < displayed.count {
+            if displayed[cursor].url != blockedURL { return cursor }
+            cursor += 1
+        }
+        return nil
+    }
+
+    /// Index of the first Grid entry after the stack containing `current` in `entries`.
+    /// Works for both collapsed and expanded stacks, and never skips single non-stacked photos (B-47).
+    public static func indexAfterStackInGrid(entries: [BurstGridEntry], current: Int) -> Int? {
+        guard entries.indices.contains(current) else { return nil }
+        var end = current
+        if let burstID = entries[current].burst?.burstID {
+            while end + 1 < entries.count, entries[end + 1].burst?.burstID == burstID {
+                end += 1
+            }
+        }
+        let next = end + 1
+        return next < entries.count ? next : nil
+    }
+
     /// Plans "Reject Rest of Burst" for a single keeper photo.
     public static func rejectRest(keeping keeperURL: URL, in photos: [Photo], members: [URL: BurstMember]) -> RejectRestResult {
         rejectRest(keeping: [keeperURL], in: photos, members: members)
