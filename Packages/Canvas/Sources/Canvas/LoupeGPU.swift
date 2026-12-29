@@ -95,6 +95,68 @@ public final class LoupeGPU: @unchecked Sendable {
         buffer.commit()
     }
 
+    private struct StagedUpload {
+        let buffer: any MTLBuffer
+        let width: Int
+        let height: Int
+        let bytesPerRow: Int
+        let colorSpace: CGColorSpace
+        let bitmapInfo: UInt32
+    }
+
+    /// Resolves an RGB color space, allocates a shared BGRA buffer, and draws `image` into it.
+    private func stage(_ image: CGImage) -> StagedUpload? {
+        let width = image.width, height = image.height
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let colorSpace: CGColorSpace
+        if let space = image.colorSpace, space.model == .rgb {
+            colorSpace = space
+        } else {
+            colorSpace = sRGB
+        }
+        let bytesPerRow = width * 4
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let buffer = device.makeBuffer(length: bytesPerRow * height, options: .storageModeShared),
+              let context = CGContext(data: buffer.contents(), width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo)
+        else { return nil }
+        // Shared Metal buffers can hold previous frame bytes; clear before drawing transparent pixels.
+        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return StagedUpload(buffer: buffer, width: width, height: height, bytesPerRow: bytesPerRow,
+                            colorSpace: colorSpace, bitmapInfo: bitmapInfo)
+    }
+
+    /// Encodes a blit copy from `staged` into a new texture and builds its mip chain when requested.
+    private func encodeTextureUpload(from staged: StagedUpload, mipmapped: Bool)
+        -> (texture: any MTLTexture, commandBuffer: any MTLCommandBuffer)? {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.pixelFormat, width: staged.width,
+                                                                  height: staged.height, mipmapped: mipmapped)
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: descriptor),
+              let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder()
+        else { return nil }
+        blit.copy(from: staged.buffer, sourceOffset: 0, sourceBytesPerRow: staged.bytesPerRow,
+                  sourceBytesPerImage: staged.bytesPerRow * staged.height,
+                  sourceSize: MTLSize(width: staged.width, height: staged.height, depth: 1),
+                  to: texture, destinationSlice: 0, destinationLevel: 0,
+                  destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+        if mipmapped { blit.generateMipmaps(for: texture) }
+        blit.endEncoding()
+        return (texture, buffer)
+    }
+
+    private static func preparedImage(texture: any MTLTexture, staged: StagedUpload,
+                                      orientation: CGImagePropertyOrientation, mipmapped: Bool) -> PreparedImage {
+        let size = orientation.swapsAxes
+            ? CGSize(width: staged.height, height: staged.width)
+            : CGSize(width: staged.width, height: staged.height)
+        let byteCost = mipmapped ? staged.width * staged.height * 4 * 4 / 3 : staged.width * staged.height * 4
+        return PreparedImage(texture: texture, orientation: orientation, colorSpace: staged.colorSpace,
+                             displaySize: size, byteCost: byteCost)
+    }
+
     /// Uploads `image` with a full mip chain. The pixels are drawn into a BGRA context in the image's own color
     /// space, so their values are untouched and the layer's color space is what gives them meaning.
     /// Returns nil when the image is empty or larger than the GPU allows.
@@ -104,39 +166,12 @@ public final class LoupeGPU: @unchecked Sendable {
         let token = Perf.begin(.textureUpload)
         defer { Perf.end(token) }
 
-        var colorSpace = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        if colorSpace.model != .rgb { colorSpace = CGColorSpace(name: CGColorSpace.sRGB)! }
-
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.pixelFormat, width: width,
-                                                                  height: height, mipmapped: true)
-        descriptor.usage = .shaderRead
-        descriptor.storageMode = .shared
-        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
-
-        // Core Graphics draws straight into a shared buffer (unified memory, no staging copy on the CPU); the GPU
-        // then copies it into the mipmapped texture and builds the chain.
-        let bytesPerRow = width * 4
-        guard let staging = device.makeBuffer(length: bytesPerRow * height, options: .storageModeShared) else { return nil }
-        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        guard let context = CGContext(data: staging.contents(), width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo)
+        guard let staged = stage(image),
+              let (texture, buffer) = encodeTextureUpload(from: staged, mipmapped: true)
         else { return nil }
-        // Shared Metal buffers can hold previous frame bytes; clear before drawing transparent pixels.
-        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-        guard let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() else { return nil }
-        blit.copy(from: staging, sourceOffset: 0, sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: bytesPerRow * height,
-                  sourceSize: MTLSize(width: width, height: height, depth: 1), to: texture, destinationSlice: 0,
-                  destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-        blit.generateMipmaps(for: texture)
-        blit.endEncoding()
         buffer.commit()
         buffer.waitUntilCompleted()
-
-        let size = orientation.swapsAxes ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-        return PreparedImage(texture: texture, orientation: orientation, colorSpace: colorSpace, displaySize: size,
-                             byteCost: width * height * 4 * 4 / 3)
+        return Self.preparedImage(texture: texture, staged: staged, orientation: orientation, mipmapped: true)
     }
 
     /// Pixels the caller may read while the upload runs: a `CGImage` over the staging buffer. Valid only inside
@@ -165,47 +200,31 @@ public final class LoupeGPU: @unchecked Sendable {
         let token = Perf.begin(.textureUpload)
         defer { Perf.end(token) }
 
-        var colorSpace = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        if colorSpace.model != .rgb { colorSpace = CGColorSpace(name: CGColorSpace.sRGB)! }
-        let bytesPerRow = width * 4
-        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        guard let staging = device.makeBuffer(length: bytesPerRow * height, options: .storageModeShared),
-              let context = CGContext(data: staging.contents(), width: width, height: height, bitsPerComponent: 8,
-                                      bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo)
-        else { return nil }
-        // Shared Metal buffers can hold previous frame bytes; clear before drawing transparent pixels.
-        context.clear(CGRect(x: 0, y: 0, width: width, height: height))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let staged = stage(image) else { return nil }
         try Task.checkCancellation()
 
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.pixelFormat, width: width,
-                                                                  height: height, mipmapped: mipmapped)
-        descriptor.usage = .shaderRead
-        descriptor.storageMode = .shared
-        guard let texture = device.makeTexture(descriptor: descriptor),
-              let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder(),
-              let provider = CGDataProvider(dataInfo: Unmanaged.passRetained(staging).toOpaque(), data: staging.contents(),
-                                            size: bytesPerRow * height, releaseData: { info, _, _ in
-                                                Unmanaged<AnyObject>.fromOpaque(info!).release()
-                                            }),
-              let view = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                                 bytesPerRow: bytesPerRow, space: colorSpace,
-                                 bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo), provider: provider, decode: nil,
+        guard let (texture, buffer) = encodeTextureUpload(from: staged, mipmapped: mipmapped) else { return nil }
+        let retained = Unmanaged.passRetained(staged.buffer)
+        guard let provider = CGDataProvider(dataInfo: retained.toOpaque(), data: staged.buffer.contents(),
+                                            size: staged.bytesPerRow * staged.height, releaseData: { info, _, _ in
+                                                if let info { Unmanaged<AnyObject>.fromOpaque(info).release() }
+                                            })
+        else {
+            retained.release()
+            return nil
+        }
+        guard let view = CGImage(width: staged.width, height: staged.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                 bytesPerRow: staged.bytesPerRow, space: staged.colorSpace,
+                                 bitmapInfo: CGBitmapInfo(rawValue: staged.bitmapInfo), provider: provider, decode: nil,
                                  shouldInterpolate: false, intent: .defaultIntent)
         else { return nil }
-        blit.copy(from: staging, sourceOffset: 0, sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: bytesPerRow * height,
-                  sourceSize: MTLSize(width: width, height: height, depth: 1), to: texture, destinationSlice: 0,
-                  destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-        if mipmapped { blit.generateMipmaps(for: texture) }
-        blit.endEncoding()
 
-        let staged = StagedPixels(image: view)
-        async let analysis = analyze(staged)
+        let prepared = Self.preparedImage(texture: texture, staged: staged, orientation: orientation, mipmapped: mipmapped)
+        let stagedPixels = StagedPixels(image: view)
+        async let analysis = analyze(stagedPixels)
         await buffer.completion()
         let result = await analysis
-        let size = orientation.swapsAxes ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-        return (PreparedImage(texture: texture, orientation: orientation, colorSpace: colorSpace, displaySize: size,
-                              byteCost: mipmapped ? width * height * 4 * 4 / 3 : width * height * 4), result)
+        return (prepared, result)
     }
 
     /// Renders `image` (upright, extent from the origin) straight into a mipmapped texture at its own pixel size,

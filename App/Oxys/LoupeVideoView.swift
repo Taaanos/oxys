@@ -18,22 +18,11 @@ struct LoupeVideoStage: View {
             Color(white: LoupeView.canvasGray)
 
             if let reason = video.state.unsupportedReason {
-                VStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.largeTitle)
-                    Text(photo.name)
-                        .font(.title3.monospaced())
-                    Text(reason)
-                    Text("You can still rate, label, reject, or move to another item.")
-                        .font(.callout)
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                .foregroundStyle(.white.opacity(0.75))
-                .multilineTextAlignment(.center)
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(photo.name). \(reason)")
+                ErrorTile(
+                    name: photo.name,
+                    message: reason,
+                    detail: "You can still rate, label, reject, or move to another item."
+                )
             } else {
                 if let poster = video.posterImage {
                     Image(decorative: poster, scale: 1)

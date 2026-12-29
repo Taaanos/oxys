@@ -87,6 +87,9 @@ private struct ComparePaneView: View {
                     }
                     if !model.infoVisible, loupe.showDecision, let photo = pane.shown {
                         RatingCorner(decision: folder.decision(for: photo.url) ?? Decision(), pulse: compare.cullPulse[pane.side])
+                        if model.store.lightTable.contains(photo: photo) {
+                            LightTableCornerBadge()
+                        }
                     }
                 } right: {
                     if let badge = pane.truthBadge, !model.infoVisible, loupe.showTruthBadge { TruthBadgeView(badge: badge) }

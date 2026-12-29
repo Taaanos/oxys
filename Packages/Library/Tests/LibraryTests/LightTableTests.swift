@@ -428,4 +428,28 @@ struct LightTableTests {
         #expect(items[0].cellLabel(sequenceIndex: 0, totalCount: 4) == "Position 1 of 4, LT_1.ARW, 4 stars, green label")
         #expect(items[3].cellLabel(sequenceIndex: 3, totalCount: 4) == "Position 4 of 4, LT_4.ARW, missing file")
     }
+
+    @Test func showsRawMatchesPhotoSemanticsAcrossFormatsAndPairs() {
+        let dir = URL(fileURLWithPath: "/tmp/oxys-lt-test", isDirectory: true)
+        let standaloneRaw = makeItem("IMG_0001.ARW", format: .arw)
+        let pairedRaw = makeItem("IMG_0002.ARW", format: .arw, companion: "IMG_0002.JPG")
+        let jpeg = makeItem("IMG_0003.JPG", format: .jpeg)
+        let video = makeItem("CLIP_0004.MOV", format: .mov)
+
+        #expect(standaloneRaw.showsRaw)
+        #expect(!pairedRaw.showsRaw)
+        #expect(!jpeg.showsRaw)
+        #expect(!video.showsRaw)
+
+        let rawPhoto = Photo(url: dir.appendingPathComponent("IMG_0005.ARW"), format: .arw, fileSize: 100, modificationDate: .now)
+        var pairPhoto = Photo(url: dir.appendingPathComponent("IMG_0006.ARW"), format: .arw, fileSize: 100, modificationDate: .now)
+        pairPhoto.companion = Photo.Companion(
+            url: dir.appendingPathComponent("IMG_0006.JPG"),
+            format: .jpeg,
+            fileSize: 50,
+            modificationDate: .now
+        )
+        #expect(LightTableItem(photo: rawPhoto).showsRaw == rawPhoto.showsRaw)
+        #expect(LightTableItem(photo: pairPhoto).showsRaw == pairPhoto.showsRaw)
+    }
 }

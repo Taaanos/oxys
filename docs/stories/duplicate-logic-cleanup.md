@@ -109,15 +109,15 @@ These stories consolidate verified duplicate logic and fix divergence bugs recor
 - Add `SwipeTracker.Phase(eventPhase:)` and a `TrackpadGestureRouter` in `Packages/Canvas/` for all six gesture views, and reuse `LoupeDragTracker` in `PlayerHostView` (H-07).
 - Extract internal `OverlayPyramidTexture` and shared MSL helpers (odd-edge reduction, 9-tap mip footprint, 3×3 binomial smoothing) for `ClippingGPU` and `PeakingGPU` (H-08).
 - Extract `ManagedAVPlayer`, `VideoPosterDecoder`, and `AVPlayerLayerHostView` in `App/Oxys/` shared by `LoupeVideoController`, `LoupeLivePhotoController`, `VideoThumbnails`, `LoupeVideoView`, and `LoupeLivePhotoOverlay` (H-09, M-10).
-- Factor private staging and readback helpers in `LoupeGPU`, unify preview upload and error normalization in `FrameLoader`, and extract `LightTablePreviewView` decoding into a loader method with `LightTableItem.showsRaw` in `Packages/Library/` (M-10).
-- Unify `LoupeCanvas` and `CompareCanvas`, extend `ErrorTile` with optional `detail`, show `LightTableCornerBadge` in `CompareScreen` when info is hidden, and share `FrameTicker` / `Perf.Token` helpers (H-10, M-11).
-- Extract private `render(with token:)`, `encodeOverlay(...)`, and `ClipSpaceRect.ndc(_:in:)` helpers in `Packages/Canvas/` (L-04).
+- Factor private staging helpers in `LoupeGPU`, unify preview upload and error normalization in `FrameLoader`, and extract `LightTablePreviewView` decoding into `FrameLoader.decodeUprightPreview` and `LightTableModel.immediatePreviewThumbnail` with `LightTableItem.showsRaw` in `Packages/Library/` (M-10). Skip merging `LoupeGPU.readback` (BGRA) and `PeakingGPU.peakingMaskBytes` (R8) because they differ in pixel format and caller scope.
+- Extend `ErrorTile` with optional `detail` (reused by `LoupeVideoStage`), show `LightTableCornerBadge` in `CompareScreen` when info is hidden, and share `FrameTicker` / `Perf.Token` helpers (H-10, M-11). Skip merging `LoupeCanvas` and `CompareCanvas` because their callback sets and owners differ with minimal shared code.
+- Skip L-04 (`ClipSpaceRect.ndc`, `render(with:)`, `encodeOverlay`) because the duplication is small and isolated inside `Packages/Canvas/`.
 
 **Acceptance criteria**
 - [x] `ClippingGPU` and `PeakingGPU` share one pyramid allocator and one shared MSL helper source with all existing `CanvasTests` passing.
 - [x] All six swipe/pinch views delegate `NSEvent.Phase` conversion to `Packages/Canvas/`.
-- [ ] `CompareScreen` displays `LightTableCornerBadge` when the info strip is hidden, matching `LoupeScreen`.
-- [ ] `make verify` and `make build` pass with zero warnings.
+- [x] `CompareScreen` displays `LightTableCornerBadge` when the info strip is hidden, matching `LoupeScreen`.
+- [x] `make verify` and `make build` pass with zero warnings.
 
 ---
 

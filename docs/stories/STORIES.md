@@ -201,7 +201,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-71 | Unify ISO-BMFF, JPEG, TIFF, and XMP parsers in `Containers`, `Metadata`, and `Sidecar` | F-03, M-16, V-01, V-13, V-21 | done |
 | B-72 | Consolidate Library sidecar, transfer, geometry, selection, and store primitives | B-25, B-49, B-65 | done |
 | B-73 | Unify Grid and Light Table UI shells, context menus, pills, and thumbnail batching | B-70, B-72, B-50, B-63 | done |
-| B-74 | Deduplicate Canvas GPU overlay pyramids, gesture routing, and video playback helpers | B-70, V-06, V-07, V-08, B-33, B-35 | todo |
+| B-74 | Deduplicate Canvas GPU overlay pyramids, gesture routing, and video playback helpers | B-70, V-06, V-07, V-08, B-33, B-35 | done |
 | B-75 | Consolidate export pipelines, typed settings namespaces, and imaging caches | B-70, V-21, B-55, B-61, B-67 | done |
 
 

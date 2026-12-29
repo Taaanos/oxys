@@ -562,6 +562,7 @@ struct LightTableCornerBadge: View {
 struct ErrorTile: View {
     let name: String
     let message: String
+    var detail: String? = nil
 
     var body: some View {
         VStack(spacing: 8) {
@@ -569,11 +570,18 @@ struct ErrorTile: View {
                 .font(.largeTitle)
             Text(name).font(.title3.monospaced())
             Text(message)
+            if let detail {
+                Text(detail)
+                    .font(.callout)
+                    .foregroundStyle(.white.opacity(0.55))
+            }
         }
-        .foregroundStyle(.white.opacity(0.7))
+        .foregroundStyle(.white.opacity(0.75))
+        .multilineTextAlignment(.center)
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name). \(message)")
+        .accessibilityLabel(detail.map { "\(name). \(message) \($0)" } ?? "\(name). \(message)")
     }
 }
 

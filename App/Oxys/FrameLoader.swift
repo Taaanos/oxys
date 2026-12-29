@@ -101,40 +101,54 @@ nonisolated enum FrameLoader {
         }
     }
 
-    /// P-02: the preview is decoded once, straight into the upload buffer (it is handed over undecoded), and the
-    /// histogram and the 512 px thumbnail are made from the pixels in that buffer beside the GPU copy. Nothing
-    /// blocks a pool thread: the GPU copy is awaited. Cancellation is checked between the steps, and once more
-    /// after the decode, before the GPU copy is queued.
-    static func load(_ key: FrameKey, thumbnails: DiskThumbnailCache) async throws -> LoadedFrame<LoupeFrame> {
+    private static func withNormalizedPreviewError<T>(_ work: () async throws -> T) async throws -> T {
         do {
-            try Task.checkCancellation()
-            try simulateSlowRead()
-            let source = try PreviewSource.open(key.url, isRaw: key.isRaw)
-            try Task.checkCancellation()
-            let decoded = try source.decodeLoupe(maxPixelSize: 8192, deferred: true)
-            try Task.checkCancellation()
-            guard let gpu = LoupeGPU.shared else { throw PreviewError.corrupt }
-            let needsThumbnail = !thumbnails.contains(path: key.url.path, size: key.fileSize, modified: key.modified,
-                                                      longEdge: thumbnailEdge)
-            let hasAlpha = decoded.hasAlpha
-            let uploaded = try await gpu.prepare(decoded.image, orientation: decoded.orientation) { pixels in
-                (histogram: Perf.measure(.histogram) { Histogram.compute(pixels.image, source: .preview) },
-                 thumbnail: needsThumbnail ? pixels.image.downscaled(longEdge: thumbnailEdge, preserveAlpha: hasAlpha) : nil)
-            }
-            guard let (prepared, extras) = uploaded else { throw PreviewError.corrupt }
-            let size = decoded.sourceDisplaySize
-            if let thumbnail = extras.thumbnail {
-                storeThumbnail(thumbnail, orientation: decoded.orientation, key: key, preserveAlpha: hasAlpha, into: thumbnails)
-            }
-            return LoadedFrame(frame: LoupeFrame(image: prepared, width: size.width, height: size.height,
-                                                 histogram: extras.histogram),
-                               cost: prepared.byteCost)
+            return try await work()
         } catch let error as PreviewError {
             throw error
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             throw PreviewError.corrupt
+        }
+    }
+
+    private static func uploadPreview(_ decoded: DecodedPreview, key: FrameKey, mipmapped: Bool,
+                                      wantsHistogram: Bool, thumbnails: DiskThumbnailCache)
+        async throws -> (prepared: PreparedImage, histogram: Histogram?) {
+        guard let gpu = LoupeGPU.shared else { throw PreviewError.corrupt }
+        let needsThumbnail = !thumbnails.contains(path: key.url.path, size: key.fileSize, modified: key.modified,
+                                                  longEdge: thumbnailEdge)
+        let hasAlpha = decoded.hasAlpha
+        let uploaded = try await gpu.prepare(decoded.image, orientation: decoded.orientation, mipmapped: mipmapped) { pixels in
+            (histogram: wantsHistogram ? Perf.measure(.histogram) { Histogram.compute(pixels.image, source: .preview) } : nil,
+             thumbnail: needsThumbnail ? pixels.image.downscaled(longEdge: thumbnailEdge, preserveAlpha: hasAlpha) : nil)
+        }
+        guard let (prepared, extras) = uploaded else { throw PreviewError.corrupt }
+        if let thumbnail = extras.thumbnail {
+            storeThumbnail(thumbnail, orientation: decoded.orientation, key: key, preserveAlpha: hasAlpha, into: thumbnails)
+        }
+        return (prepared, extras.histogram)
+    }
+
+    /// P-02: the preview is decoded once, straight into the upload buffer (it is handed over undecoded), and the
+    /// histogram and the 512 px thumbnail are made from the pixels in that buffer beside the GPU copy. Nothing
+    /// blocks a pool thread: the GPU copy is awaited. Cancellation is checked between the steps, and once more
+    /// after the decode, before the GPU copy is queued.
+    static func load(_ key: FrameKey, thumbnails: DiskThumbnailCache) async throws -> LoadedFrame<LoupeFrame> {
+        try await withNormalizedPreviewError {
+            try Task.checkCancellation()
+            try simulateSlowRead()
+            let source = try PreviewSource.open(key.url, isRaw: key.isRaw)
+            try Task.checkCancellation()
+            let decoded = try source.decodeLoupe(maxPixelSize: 8192, deferred: true)
+            try Task.checkCancellation()
+            let (prepared, histogram) = try await uploadPreview(decoded, key: key, mipmapped: true,
+                                                                wantsHistogram: true, thumbnails: thumbnails)
+            let size = decoded.sourceDisplaySize
+            return LoadedFrame(frame: LoupeFrame(image: prepared, width: size.width, height: size.height,
+                                                 histogram: histogram),
+                               cost: prepared.byteCost)
         }
     }
 
@@ -145,30 +159,35 @@ nonisolated enum FrameLoader {
     static func loadScreenSize(_ key: FrameKey, request: ScreenFrameRequest, thumbnails: DiskThumbnailCache) async throws -> LoupeFrame? {
         let token = Perf.begin(.screenFrame)
         defer { Perf.end(token) }
-        try Task.checkCancellation()
-        try simulateSlowRead()
-        let source = try PreviewSource.open(key.url, isRaw: key.isRaw)
-        try Task.checkCancellation()
-        guard let long = source.loupeLongEdge,
-              let factor = ScreenSizePolicy.subsampleFactor(sourceLongEdge: long, drawableLongEdge: request.edge),
-              let decoded = try source.decodeLoupe(subsampledBy: factor)
-        else { return nil }
-        try Task.checkCancellation()
-        guard let gpu = LoupeGPU.shared else { throw PreviewError.corrupt }
-        let wantsHistogram = request.histogram
-        let needsThumbnail = !thumbnails.contains(path: key.url.path, size: key.fileSize, modified: key.modified,
-                                                  longEdge: thumbnailEdge)
-        let hasAlpha = decoded.hasAlpha
-        let uploaded = try await gpu.prepare(decoded.image, orientation: decoded.orientation, mipmapped: false) { pixels in
-            (histogram: wantsHistogram ? Perf.measure(.histogram) { Histogram.compute(pixels.image, source: .preview) } : nil,
-             thumbnail: needsThumbnail ? pixels.image.downscaled(longEdge: thumbnailEdge, preserveAlpha: hasAlpha) : nil)
+        return try await withNormalizedPreviewError {
+            try Task.checkCancellation()
+            try simulateSlowRead()
+            let source = try PreviewSource.open(key.url, isRaw: key.isRaw)
+            try Task.checkCancellation()
+            guard let long = source.loupeLongEdge,
+                  let factor = ScreenSizePolicy.subsampleFactor(sourceLongEdge: long, drawableLongEdge: request.edge),
+                  let decoded = try source.decodeLoupe(subsampledBy: factor)
+            else { return nil }
+            try Task.checkCancellation()
+            let (prepared, histogram) = try await uploadPreview(decoded, key: key, mipmapped: false,
+                                                                wantsHistogram: request.histogram, thumbnails: thumbnails)
+            let size = decoded.sourceDisplaySize
+            return LoupeFrame(image: prepared, width: size.width, height: size.height, histogram: histogram, kind: .screenSize)
         }
-        guard let (prepared, extras) = uploaded else { throw PreviewError.corrupt }
-        if let thumbnail = extras.thumbnail {
-            storeThumbnail(thumbnail, orientation: decoded.orientation, key: key, preserveAlpha: hasAlpha, into: thumbnails)
-        }
-        let size = decoded.sourceDisplaySize
-        return LoupeFrame(image: prepared, width: size.width, height: size.height, histogram: extras.histogram, kind: .screenSize)
+    }
+
+    /// Decodes an upright preview `CGImage` off the main actor for Lightweight Sequence Preview (Light Table).
+    static func decodeUprightPreview(url: URL, isRaw: Bool, maxPixelSize: Int) async throws -> CGImage {
+        try await Task.detached(priority: .userInitiated) {
+            try await withNormalizedPreviewError {
+                try Task.checkCancellation()
+                let source = try PreviewSource.open(url, isRaw: isRaw)
+                try Task.checkCancellation()
+                let frame = try source.decodeLoupe(maxPixelSize: maxPixelSize, deferred: false)
+                try Task.checkCancellation()
+                return frame.image.upright(frame.orientation) ?? frame.image
+            }
+        }.value
     }
 
     /// Writes the 512 px thumbnail once per file version, off the critical path.

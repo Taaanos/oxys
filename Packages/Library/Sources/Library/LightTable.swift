@@ -44,6 +44,7 @@ public struct LightTableItem: Sendable, Equatable, Hashable, Identifiable, Codab
     public var isPair: Bool { companionURL != nil }
     public var isLivePhoto: Bool { livePhotoVideoURL != nil }
     public var shownURL: URL { companionURL ?? primaryURL }
+    public var showsRaw: Bool { format.isRaw && companionURL == nil }
     public var sortDate: Date { captureTime ?? modificationDate }
 
     /// Canonical identities for the primary file and any paired companion or Live Photo movie.

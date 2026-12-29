@@ -174,9 +174,27 @@ final class LightTableModel {
             url: url,
             fileSize: stats.size,
             modified: stats.modified,
-            isRaw: item.format.isRaw && item.companionURL == nil
+            isRaw: item.showsRaw
         )
         return GridThumbnailLoader.Key(frame: frame, edge: edge)
+    }
+
+    /// Returns the best cached in-memory or disk thumbnail for immediate Sequence Preview display.
+    func immediatePreviewThumbnail(for item: LightTableItem) -> CGImage? {
+        for tier in [GridThumbnailTier.large, .medium, .standard] {
+            let memKey = thumbnailKey(for: item, edge: tier.longEdge)
+            if let hit = photoLoader.image(for: memKey) {
+                return hit
+            }
+        }
+        let key = thumbnailKey(for: item, edge: FrameLoader.thumbnailEdge)
+        guard let cached = FrameLoader.sharedThumbnails.thumbnail(
+            path: key.frame.url.path,
+            size: key.frame.fileSize,
+            modified: key.frame.modified,
+            longEdge: FrameLoader.thumbnailEdge
+        ) else { return nil }
+        return cached.image.upright(cached.orientation) ?? cached.image
     }
 
     // MARK: - Live Sync & Persistence

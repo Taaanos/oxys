@@ -1,7 +1,6 @@
 import AppKit
 import Canvas
 import CoreGraphics
-import Imaging
 import Library
 import SwiftUI
 
@@ -160,49 +159,31 @@ struct LightTablePreviewView: View {
         }
 
         // Show an in-memory or disk thumbnail immediately while the full screen-size image decodes.
-        var immediateThumb: CGImage?
-        for tier in [GridThumbnailTier.large, .medium, .standard] {
-            let memKey = model.thumbnailKey(for: item, edge: tier.longEdge)
-            if let hit = model.photoLoader.image(for: memKey) {
-                immediateThumb = hit
-                break
-            }
-        }
-        if let immediateThumb {
+        if let immediateThumb = model.immediatePreviewThumbnail(for: item) {
             previewImage = immediateThumb
             loadedItemID = item.id
         } else {
-            let key = model.thumbnailKey(for: item, edge: FrameLoader.thumbnailEdge)
-            if let cached = FrameLoader.sharedThumbnails.thumbnail(
-                path: key.frame.url.path,
-                size: key.frame.fileSize,
-                modified: key.frame.modified,
-                longEdge: FrameLoader.thumbnailEdge
-            ) {
-                previewImage = cached.image.upright(cached.orientation) ?? cached.image
-                loadedItemID = item.id
-            } else {
-                previewImage = nil
-                loadedItemID = nil
-            }
+            previewImage = nil
+            loadedItemID = nil
         }
 
         let scale = model.attachedWindow?.backingScaleFactor ?? 2
         let maxEdge = Int(max(model.attachedWindow?.frame.width ?? 1200, model.attachedWindow?.frame.height ?? 900) * scale)
         let targetEdge = min(max(maxEdge, 1600), 3840)
-        let url = item.shownURL
-        let isRaw = item.format.isRaw && item.companionURL == nil
 
-        let decoded = await Task.detached(priority: .userInitiated) { () -> Result<CGImage, Error> in
-            do {
-                let source = try PreviewSource.open(url, isRaw: isRaw)
-                let frame = try source.decodeLoupe(maxPixelSize: targetEdge, deferred: false)
-                let upright = frame.image.upright(frame.orientation) ?? frame.image
-                return .success(upright)
-            } catch {
-                return .failure(error)
-            }
-        }.value
+        let decoded: Result<CGImage, Error>
+        do {
+            let image = try await FrameLoader.decodeUprightPreview(
+                url: item.shownURL,
+                isRaw: item.showsRaw,
+                maxPixelSize: targetEdge
+            )
+            decoded = .success(image)
+        } catch is CancellationError {
+            return
+        } catch {
+            decoded = .failure(error)
+        }
 
         guard !Task.isCancelled, model.currentPreviewItem?.id == item.id else { return }
         switch decoded {
