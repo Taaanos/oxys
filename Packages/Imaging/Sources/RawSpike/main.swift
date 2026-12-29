@@ -22,22 +22,24 @@ let urls = command == "compare" || command == "lens" ? [URL(fileURLWithPath: arg
 guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { fatalError("no Metal") }
 let context = CIContext(mtlCommandQueue: queue, options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!])
 
-/// Every detail-processing control at 0 where the camera supports it; reports what could not be switched off.
-/// An unsupported control whose default is already 0 does nothing, so it counts as neutral.
-func neutralize(_ f: CIRAWFilter) -> [String] {
+/// Applies `RawDeveloper.neutralize` and reports any detail or lens control that could not be switched off.
+/// An unsupported control whose default is already off does nothing, so it counts as neutral.
+func stuckControls(afterNeutralizing f: CIRAWFilter) -> [String] {
+    RawDeveloper.neutralize(f)
     var stuck: [String] = []
-    if f.isSharpnessSupported { f.sharpnessAmount = 0 } else if f.sharpnessAmount != 0 { stuck.append("sharpness") }
-    if f.isLuminanceNoiseReductionSupported { f.luminanceNoiseReductionAmount = 0 } else if f.luminanceNoiseReductionAmount != 0 { stuck.append("lumaNR") }
-    if f.isColorNoiseReductionSupported { f.colorNoiseReductionAmount = 0 } else if f.colorNoiseReductionAmount != 0 { stuck.append("colorNR") }
-    if f.isDetailSupported { f.detailAmount = 0 } else if f.detailAmount != 0 { stuck.append("detail") }
-    if f.isLocalToneMapSupported { f.localToneMapAmount = 0 } else if f.localToneMapAmount != 0 { stuck.append("localToneMap") }
-    if f.isMoireReductionSupported { f.moireReductionAmount = 0 } else if f.moireReductionAmount != 0 { stuck.append("moire") }
+    if !f.isSharpnessSupported && f.sharpnessAmount != 0 { stuck.append("sharpness") }
+    if !f.isLuminanceNoiseReductionSupported && f.luminanceNoiseReductionAmount != 0 { stuck.append("lumaNR") }
+    if !f.isColorNoiseReductionSupported && f.colorNoiseReductionAmount != 0 { stuck.append("colorNR") }
+    if !f.isDetailSupported && f.detailAmount != 0 { stuck.append("detail") }
+    if !f.isLocalToneMapSupported && f.localToneMapAmount != 0 { stuck.append("localToneMap") }
+    if !f.isMoireReductionSupported && f.moireReductionAmount != 0 { stuck.append("moire") }
+    if !f.isLensCorrectionSupported && f.isLensCorrectionEnabled { stuck.append("lensCorrection") }
     return stuck
 }
 
 func filter(_ url: URL, neutral: Bool) -> CIRAWFilter? {
     guard let f = CIRAWFilter(imageURL: url) else { return nil }
-    if neutral { _ = neutralize(f) }
+    if neutral { RawDeveloper.neutralize(f) }
     return f
 }
 
@@ -81,7 +83,8 @@ for url in urls {
     guard let f = CIRAWFilter(imageURL: url) else { print("  CIRAWFilter refused the file"); continue }
     switch command {
     case "flags":
-        let stuck = neutralize(CIRAWFilter(imageURL: url)!)
+        guard let probe = CIRAWFilter(imageURL: url) else { print("  CIRAWFilter refused the file"); continue }
+        let stuck = stuckControls(afterNeutralizing: probe)
         let props = CGImageSourceCopyPropertiesAtIndex(CGImageSourceCreateWithURL(url as CFURL, nil)!, 0, nil) as? [CFString: Any]
         let tiff = props?[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
         let model = (tiff?[kCGImagePropertyTIFFModel] as? String) ?? "?"

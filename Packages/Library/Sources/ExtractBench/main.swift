@@ -61,17 +61,8 @@ defer { try? FileManager.default.removeItem(at: work) }
 
 /// What V-22 must have removed and is still in `url`: read with ImageIO, and with the reference reader if PREVIEW_ORACLE is set.
 func privateLeft(in url: URL) -> [String] {
-    var left: [String] = []
     let p = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] } ?? [:]
-    if p[kCGImagePropertyGPSDictionary] != nil { left.append("ImageIO: GPS dictionary") }
-    let exif = p[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-    for key in [kCGImagePropertyExifBodySerialNumber, kCGImagePropertyExifLensSerialNumber, kCGImagePropertyExifCameraOwnerName,
-                kCGImagePropertyExifImageUniqueID] where exif[key] != nil { left.append("ImageIO: Exif \(key)") }
-    if let iptc = p[kCGImagePropertyIPTCDictionary] as? [CFString: Any] {
-        for key in [kCGImagePropertyIPTCCity, kCGImagePropertyIPTCSubLocation, kCGImagePropertyIPTCCreatorContactInfo] where iptc[key] != nil {
-            left.append("ImageIO: IPTC \(key)")
-        }
-    }
+    var left = ExportMetadata.remainingPrivateFields(in: p)
     if let output = PreviewOracle.run(arguments: ["-a", "-G1", "-s", url.path]) {
         let text = String(decoding: output, as: UTF8.self)
         let words = ["gps", "serial", "owner", "uniqueid", "makernote", "drone", "contactinfo", "sublocation", "locationshown", "locationcreated"]

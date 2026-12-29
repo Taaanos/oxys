@@ -308,3 +308,25 @@ photoshop:City="Munich" photoshop:Country="Germany" crs:Exposure2012="+1.50"/>\
     }
 }
 
+@Test func remainingPrivateFieldsReportsAndStripsAllPrivateKeys() {
+    var exif: [CFString: Any] = [:]
+    for key in ExportMetadata.privateExifKeys { exif[key] = "secret" }
+    var iptc: [CFString: Any] = [:]
+    for key in ExportMetadata.privateIPTCKeys { iptc[key] = "secret" }
+
+    let source: [CFString: Any] = [
+        kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 47.5] as [CFString: Any],
+        kCGImagePropertyExifDictionary: exif,
+        kCGImagePropertyIPTCDictionary: iptc,
+    ]
+
+    let found = ExportMetadata.remainingPrivateFields(in: source)
+    #expect(found.count == 1 + ExportMetadata.privateExifKeys.count + ExportMetadata.privateIPTCKeys.count)
+    #expect(found.contains("ImageIO: GPS dictionary"))
+    for key in ExportMetadata.privateExifKeys { #expect(found.contains("ImageIO: Exif \(key)")) }
+    for key in ExportMetadata.privateIPTCKeys { #expect(found.contains("ImageIO: IPTC \(key)")) }
+
+    let stripped = ExportMetadata.properties(from: source, width: 100, height: 100, removePrivate: true)
+    #expect(ExportMetadata.remainingPrivateFields(in: stripped).isEmpty)
+}
+

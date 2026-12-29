@@ -57,15 +57,34 @@ public enum ExportMetadata {
         return out
     }
 
+    /// Lists any GPS, private Exif, or private IPTC fields still present in an ImageIO properties dictionary.
+    public static func remainingPrivateFields(in properties: [CFString: Any]) -> [String] {
+        var remaining: [String] = []
+        if properties[kCGImagePropertyGPSDictionary] != nil {
+            remaining.append("ImageIO: GPS dictionary")
+        }
+        if let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            for key in privateExifKeys where exif[key] != nil {
+                remaining.append("ImageIO: Exif \(key)")
+            }
+        }
+        if let iptc = properties[kCGImagePropertyIPTCDictionary] as? [CFString: Any] {
+            for key in privateIPTCKeys where iptc[key] != nil {
+                remaining.append("ImageIO: IPTC \(key)")
+            }
+        }
+        return remaining
+    }
+
     // MARK: remove location and serial numbers (V-22)
 
     /// Exif fields that name the owner or the gear.
-    static var privateExifKeys: [CFString] { [
+    public static var privateExifKeys: [CFString] { [
         kCGImagePropertyExifCameraOwnerName, kCGImagePropertyExifBodySerialNumber, kCGImagePropertyExifLensSerialNumber,
         kCGImagePropertyExifImageUniqueID,
     ] }
     /// IPTC fields that say where the photo was taken or how to reach the creator.
-    static var privateIPTCKeys: [CFString] { [
+    public static var privateIPTCKeys: [CFString] { [
         kCGImagePropertyIPTCCreatorContactInfo, kCGImagePropertyIPTCContact, kCGImagePropertyIPTCSubLocation,
         kCGImagePropertyIPTCCity, kCGImagePropertyIPTCProvinceState, kCGImagePropertyIPTCCountryPrimaryLocationCode,
         kCGImagePropertyIPTCCountryPrimaryLocationName, kCGImagePropertyIPTCContentLocationCode,
