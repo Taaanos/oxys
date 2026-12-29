@@ -5,7 +5,7 @@ import Library
 /// UserDefaults keys and formatting helpers for direct AirDrop sharing (ADR-022).
 enum AirDropSettings {
     static let formatKey = "airDropFormat"
-    static let removePrivateKey = "exportRemovePrivate"
+    static let removePrivateKey = ExportSettings.removePrivateKey
 
     static var defaultFormat: ExportFormat {
         DevelopedRenderer.isSupported(.heic) ? .developedHEIC : .developedJPEG
@@ -28,18 +28,10 @@ enum AirDropSettings {
 
     static func currentOptions(defaults: UserDefaults = .standard) -> AirDropShareOptions {
         let format = resolvedFormat(defaults: defaults)
-        let quality: Double = switch format {
-        case .developedHEIC:
-            defaults.object(forKey: "exportHEICQuality") as? Double ?? 0.80
-        case .developedJPEG:
-            defaults.object(forKey: "exportJPEGQuality") as? Double ?? 0.92
-        case .embeddedJPEG:
-            0.92
-        }
         return AirDropShareOptions(
             format: format,
-            quality: quality,
-            removePrivate: defaults.bool(forKey: removePrivateKey)
+            quality: ExportSettings.quality(for: format, defaults: defaults),
+            removePrivate: ExportSettings.removePrivate(defaults: defaults)
         )
     }
 

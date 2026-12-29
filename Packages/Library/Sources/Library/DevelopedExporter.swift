@@ -17,6 +17,39 @@ import Metadata
 /// With `removePrivate` (V-22) the file holds no GPS value, no owner name, no serial number and no maker note, in the
 /// Exif, the XMP and the IPTC.
 public enum DevelopedExporter {
+    struct DevelopedSource {
+        let rawData: Data
+        let pixels: CGImage
+        let sourceProperties: [CFString: Any]
+    }
+
+    static func developSource(
+        _ source: URL,
+        as format: DevelopedFormat,
+        renderer: DevelopedRenderer,
+        recordPerf: Bool = false,
+        isCancelled: () -> Bool = { false }
+    ) throws -> DevelopedSource {
+        let data = try Data(contentsOf: source, options: .alwaysMapped)
+        let preview = PreviewLocator.locate(in: data)?.largest
+        let minLongEdge = max(512, preview.map { max($0.width, $0.height) } ?? 0)
+
+        let developToken = recordPerf ? Perf.begin(.exportDevelop) : nil
+        let pixels: CGImage
+        do {
+            pixels = try renderer.render(try renderer.develop(source, minLongEdge: minLongEdge), as: format)
+        } catch {
+            if let developToken { Perf.end(developToken) }
+            throw ExportFailure.cannotDevelop(describe(error))
+        }
+        if let developToken { Perf.end(developToken) }
+        if isCancelled() { throw CancellationError() }
+
+        let sourceProperties = CGImageSourceCreateWithURL(source as CFURL, nil)
+            .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] } ?? [:]
+        return DevelopedSource(rawData: data, pixels: pixels, sourceProperties: sourceProperties)
+    }
+
     struct PreparedMetadata {
         let properties: [CFString: Any]
         let transplant: ExifTransplant.Result?
@@ -96,30 +129,15 @@ public enum DevelopedExporter {
                               stemOverride: String? = nil,
                               isCancelled: () -> Bool = { false }) throws -> ExportedFile {
         if let known = PhotoFormat(pathExtension: source.pathExtension), !known.isRaw { throw ExportFailure.notRaw }
-        let data = try Data(contentsOf: source, options: .alwaysMapped)
-        let preview = PreviewLocator.locate(in: data)?.largest
-        let minLongEdge = max(512, preview.map { max($0.width, $0.height) } ?? 0)
-
-        let developToken = Perf.begin(.exportDevelop)
-        let pixels: CGImage
-        do {
-            pixels = try renderer.render(try renderer.develop(source, minLongEdge: minLongEdge), as: format)
-        } catch {
-            Perf.end(developToken)
-            throw ExportFailure.cannotDevelop(describe(error))
-        }
-        Perf.end(developToken)
-        if isCancelled() { throw CancellationError() }
+        let developed = try developSource(source, as: format, renderer: renderer, recordPerf: true, isCancelled: isCancelled)
 
         let encodeToken = Perf.begin(.exportEncode)
         defer { Perf.end(encodeToken) }
-        let sourceProperties = CGImageSourceCreateWithURL(source as CFURL, nil)
-            .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] } ?? [:]
         let metadata = prepareMetadata(
-            sourceData: data,
-            sourceProperties: sourceProperties,
-            width: pixels.width,
-            height: pixels.height,
+            sourceData: developed.rawData,
+            sourceProperties: developed.sourceProperties,
+            width: developed.pixels.width,
+            height: developed.pixels.height,
             sidecar: sidecar,
             removePrivate: removePrivate
         )
@@ -130,13 +148,13 @@ public enum DevelopedExporter {
             switch sizing ?? .quality(format.defaultQuality) {
             case .quality(let quality):
                 bytes = try autoreleasepool {
-                    try encodePrepared(pixels: pixels, as: format, quality: quality, metadata: metadata)
+                    try encodePrepared(pixels: developed.pixels, as: format, quality: quality, metadata: metadata)
                 }
                 exceededMaxFileSizeBytes = nil
             case .maxFileSize(let maxBytes):
                 let solved = try SizeCappedSolver.solve(maxBytes: maxBytes, isCancelled: isCancelled) { probeQuality in
                     try autoreleasepool {
-                        try encodePrepared(pixels: pixels, as: format, quality: probeQuality, metadata: metadata)
+                        try encodePrepared(pixels: developed.pixels, as: format, quality: probeQuality, metadata: metadata)
                     }
                 }
                 bytes = solved.data

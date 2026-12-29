@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Imaging
 
 /// Options that affect the bytes written for a prepared AirDrop share file.
 public struct AirDropShareOptions: Equatable, Hashable, Sendable {
@@ -10,8 +11,8 @@ public struct AirDropShareOptions: Equatable, Hashable, Sendable {
 
     public init(format: ExportFormat, quality: Double? = nil, removePrivate: Bool = false) {
         self.format = format
-        let raw = quality ?? Self.defaultQuality(for: format)
-        self.quality = min(max(raw, 0.50), 1.0)
+        let fallback = Self.defaultQuality(for: format)
+        self.quality = ExportSizing.clampQuality(quality ?? fallback, default: fallback)
         self.removePrivate = removePrivate
     }
 
@@ -129,10 +130,7 @@ public final class AirDropShareCache: Sendable {
 
     /// `~/Library/Caches/<bundle id>/airdrop-share`.
     public static func standardRootDirectory(bundleID: String) -> URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return caches
-            .appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("airdrop-share", isDirectory: true)
+        DiskThumbnailCache.standardDirectory(bundleID: bundleID, subdirectory: "airdrop-share")
     }
 
     /// Returns the cached URL on a hit and updates its modification date for LRU eviction.

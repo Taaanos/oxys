@@ -110,26 +110,20 @@ final class PhotoContextMenu: NSObject {
             menu.addItem(rejoinItem)
         }
 
-        let airDropItem = builder.commandItem("file.airDrop", fallbackSymbol: "square.and.arrow.up")
-        // AppKit defaults NSMenuItem(keyEquivalent: "") to [.command], which prevents Option alternates from activating.
-        airDropItem.keyEquivalentModifierMask = []
-        menu.addItem(airDropItem)
-
-        let airDropOriginalsItem = builder.commandItem("file.airDropOriginals", fallbackSymbol: "square.and.arrow.up")
-        airDropOriginalsItem.isAlternate = true
-        airDropOriginalsItem.keyEquivalentModifierMask = [.option]
-        menu.addItem(airDropOriginalsItem)
+        addOptionAlternatePair(
+            to: menu,
+            primary: "file.airDrop",
+            alternate: "file.airDropOriginals",
+            fallbackSymbol: "square.and.arrow.up"
+        )
 
         if model.store.localSend.isInstalled {
-            let localSendItem = builder.commandItem("file.localSend", fallbackSymbol: "paperplane")
-            // AppKit defaults NSMenuItem(keyEquivalent: "") to [.command], which prevents Option alternates from activating.
-            localSendItem.keyEquivalentModifierMask = []
-            menu.addItem(localSendItem)
-
-            let localSendOriginalsItem = builder.commandItem("file.localSendOriginals", fallbackSymbol: "paperplane")
-            localSendOriginalsItem.isAlternate = true
-            localSendOriginalsItem.keyEquivalentModifierMask = [.option]
-            menu.addItem(localSendOriginalsItem)
+            addOptionAlternatePair(
+                to: menu,
+                primary: "file.localSend",
+                alternate: "file.localSendOriginals",
+                fallbackSymbol: "paperplane"
+            )
         }
 
         let picker = NSSharingServicePicker(items: targets)
@@ -151,6 +145,23 @@ final class PhotoContextMenu: NSObject {
         menu.addItem(.separator())
         menu.addItem(builder.commandItem("file.moveToTrash"))
         return menu
+    }
+
+    private func addOptionAlternatePair(
+        to menu: NSMenu,
+        primary: CommandID,
+        alternate: CommandID,
+        fallbackSymbol: String
+    ) {
+        let primaryItem = builder.commandItem(primary, fallbackSymbol: fallbackSymbol)
+        // AppKit defaults NSMenuItem(keyEquivalent: "") to [.command], which prevents Option alternates from activating.
+        primaryItem.keyEquivalentModifierMask = []
+        menu.addItem(primaryItem)
+
+        let alternateItem = builder.commandItem(alternate, fallbackSymbol: fallbackSymbol)
+        alternateItem.isAlternate = true
+        alternateItem.keyEquivalentModifierMask = [.option]
+        menu.addItem(alternateItem)
     }
 
     @objc private func toggleNamedSet(_ sender: NSMenuItem) {

@@ -10,12 +10,6 @@ import Synchronization
 public final class RawFrameCache<Frame: Sendable>: Sendable {
     public typealias Loader = @Sendable (FrameKey) async throws -> LoadedFrame<Frame>
 
-    private struct Entry {
-        let frame: Frame
-        let cost: Int
-        var tick: UInt64
-    }
-
     private struct Inflight {
         let key: FrameKey
         let id: UInt64
@@ -23,11 +17,9 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
     }
 
     private struct State {
-        var entries: [FrameKey: Entry] = [:]
+        var cache: ByteBudgetCache<FrameKey, Frame>
         var inflight: Inflight?
-        var clock: UInt64 = 0
         var nextID: UInt64 = 0
-        var maxCount: Int
         var maxBytes: Int
         /// Develops whose task has not ended: a cancelled one keeps its working memory until it returns (P-04).
         var running = 0
@@ -43,42 +35,43 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
     /// `transientFactor`: the working memory of one develop (the decoder, the render target) as a multiple of the
     /// finished frame's cost; it counts against the shared budget while the develop runs.
     public init(maxCount: Int = 5, maxBytes: Int = .max, budget: MemoryBudget? = nil, transientFactor: Double = 0) {
-        state = Mutex(State(maxCount: max(1, maxCount), maxBytes: maxBytes))
+        let cache = ByteBudgetCache<FrameKey, Frame>(
+            budget: maxBytes,
+            maxCount: max(1, maxCount),
+            minimumEntries: 1
+        )
+        state = Mutex(State(cache: cache, maxBytes: maxBytes))
         self.budget = budget
         self.transientFactor = transientFactor
         budget?.register(.raw) { [weak self] in self?.shrinkToShare() }
     }
 
     private func shrinkToShare() {
-        locked { evict(&$0) }
+        locked { syncBudget(&$0) }
     }
 
-    public var maxCount: Int { state.withLock { $0.maxCount } }
+    public var maxCount: Int { state.withLock { $0.cache.maxCount ?? 1 } }
     public var maxBytes: Int { state.withLock { $0.maxBytes } }
 
     /// New limits (the settings changed). Frames over them go at once, least recently used first. The bytes limit
     /// is the higher one: a large count never keeps more than `maxBytes`.
     public func setLimits(maxCount: Int, maxBytes: Int) {
         locked { s in
-            s.maxCount = max(1, maxCount)
+            s.cache.maxCount = max(1, maxCount)
             s.maxBytes = maxBytes
-            evict(&s)
+            syncBudget(&s)
         }
     }
 
-    public var count: Int { state.withLock { $0.entries.count } }
-    public var totalCost: Int { state.withLock { $0.entries.values.reduce(0) { $0 + $1.cost } } }
+    public var count: Int { state.withLock { $0.cache.count } }
+    public var totalCost: Int { state.withLock { $0.cache.totalCost } }
     public var isDeveloping: Bool { state.withLock { $0.inflight != nil } }
-    public func contains(_ key: FrameKey) -> Bool { state.withLock { $0.entries[key] != nil } }
+    public func contains(_ key: FrameKey) -> Bool { state.withLock { $0.cache.contains(key) } }
 
     /// The developed frame for `key`, marked as most recently used.
     public func cached(_ key: FrameKey) -> Frame? {
         state.withLock { s in
-            guard var entry = s.entries[key] else { return nil }
-            s.clock += 1
-            entry.tick = s.clock
-            s.entries[key] = entry
-            return entry.frame
+            s.cache.value(for: key)
         }
     }
 
@@ -107,10 +100,9 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
                         // Only the request still registered, and not cancelled, may fill the cache.
                         guard s.inflight?.id == id else { return false }
                         s.inflight = nil
-                        s.clock += 1
                         s.lastCost = loaded.cost
-                        s.entries[key] = Entry(frame: loaded.frame, cost: loaded.cost, tick: s.clock)
-                        evict(&s)
+                        syncBudget(&s)
+                        s.cache.insert(loaded.frame, cost: loaded.cost, for: key)
                         return true
                     }
                     if !kept { Perf.end(Perf.begin(.rawWasted)) }
@@ -142,7 +134,7 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
         locked { s in
             s.inflight?.task.cancel()
             s.inflight = nil
-            s.entries.removeAll()
+            s.cache.removeAll()
         }
     }
 
@@ -153,18 +145,17 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
                 inflight.task.cancel()
                 s.inflight = nil
             }
-            s.entries = s.entries.filter { $0.key == key }
+            if let key {
+                s.cache.retain([key])
+            } else {
+                s.cache.removeAll()
+            }
         }
     }
 
-    private func evict(_ s: inout State) {
-        func total() -> Int { s.entries.values.reduce(0) { $0 + $1.cost } }
+    private func syncBudget(_ s: inout State) {
         // What a develop in progress needs comes out of the share first (P-04); the newest entry stays regardless.
-        let limit = min(s.maxBytes, (budget?.share(of: .raw) ?? .max) - transient(s))
-        while s.entries.count > 1, s.entries.count > s.maxCount || total() > limit,
-              let oldest = s.entries.min(by: { $0.value.tick < $1.value.tick })?.key {
-            s.entries[oldest] = nil
-        }
+        s.cache.budget = min(s.maxBytes, (budget?.share(of: .raw) ?? .max) - transient(s))
     }
 
     /// Runs `body` under the lock, then tells the shared budget what the cache uses now. The report goes out after
@@ -173,7 +164,7 @@ public final class RawFrameCache<Frame: Sendable>: Sendable {
     private func locked<R>(_ body: (inout State) -> R) -> R {
         let (result, used, sequence) = state.withLock { s -> (R, Int, UInt64) in
             let result = body(&s)
-            let held = s.entries.values.reduce(0) { $0 + $1.cost }
+            let held = s.cache.totalCost
             s.reportSequence += 1
             return (result, held + transient(s), s.reportSequence)
         }

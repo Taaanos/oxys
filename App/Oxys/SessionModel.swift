@@ -563,10 +563,7 @@ final class SessionModel: Identifiable {
         addFolderTask?.cancel()
         addFolderTask = Task { @MainActor [weak self] in
             let needsSelector = await Task.detached(priority: .userInitiated) {
-                urls.contains { url in
-                    !FolderTreeScanner.hasDirectPhotos(in: url)
-                        && FolderTreeScanner.hasPhotoBearingSubfolder(in: url)
-                }
+                FolderTreeScanner.needsSubfolderSelector(for: urls)
             }.value
             guard let self, !Task.isCancelled, !self.isClosed else { return }
             if needsSelector {
@@ -595,10 +592,7 @@ final class SessionModel: Identifiable {
         addFolderTask?.cancel()
         addFolderTask = Task { @MainActor [weak self] in
             let needsSelector = await Task.detached(priority: .userInitiated) {
-                newURLs.contains { url in
-                    !FolderTreeScanner.hasDirectPhotos(in: url)
-                        && FolderTreeScanner.hasPhotoBearingSubfolder(in: url)
-                }
+                FolderTreeScanner.needsSubfolderSelector(for: newURLs)
             }.value
             guard let self, !Task.isCancelled, !self.isClosed else { return }
             if needsSelector {
@@ -870,10 +864,10 @@ final class SessionModel: Identifiable {
         announce(phrase)
     }
 
-    func toggleSelectionSet(_ set: SelectionSet, targets: [URL]? = nil, advance: Bool = false) {
+    func performCull(targets: [URL]? = nil, advance: Bool, resolveAction: ([URL]) -> CullAction) {
         if commands.mode == .compare {
             guard let activeURL = compare.pair?.activeURL else { return }
-            let action = folder.selectionSetAction(for: [activeURL], target: set)
+            let action = resolveAction([activeURL])
             compare.cull(action, advance: advance)
             return
         }
@@ -892,14 +886,20 @@ final class SessionModel: Identifiable {
                 announce(phrase)
                 return
             }
-            let action = folder.selectionSetAction(for: resolvedTargets, target: set)
+            let action = resolveAction(resolvedTargets)
             loupe.cull(action, advance: advanceTarget, folder: folder, targets: resolvedTargets)
             grid.syncAfterDecisionChange()
             return
         }
         let resolvedTargets = targets ?? folder.currentURL.map { [$0] } ?? []
-        let action = folder.selectionSetAction(for: resolvedTargets, target: set)
+        let action = resolveAction(resolvedTargets)
         loupe.cull(action, advance: advanceTarget, folder: folder, targets: targets)
+    }
+
+    func toggleSelectionSet(_ set: SelectionSet, targets: [URL]? = nil, advance: Bool = false) {
+        performCull(targets: targets, advance: advance) { resolvedTargets in
+            folder.selectionSetAction(for: resolvedTargets, target: set)
+        }
     }
 
     func handleModalKey(_ input: KeyInput) -> Bool {
@@ -1034,11 +1034,11 @@ final class SessionModel: Identifiable {
             sessionFolders: folder.folders,
             sidecars: sidecars
         ) else { return }
-        let noun = ExtractJob.noun(selection.format, plural: sources.count != 1)
+        let noun = selection.format.noun(plural: sources.count != 1)
         announce(sources.count == 1 ? "Exporting 1 \(noun)" : "Exporting \(sources.count.formatted()) \(noun)")
         folder.flushSidecarWrites()
         extract.start(sources, into: selection.destination, format: selection.format,
-                      exactBytes: UserDefaults.standard.bool(forKey: "extractExactBytes"),
+                      exactBytes: ExportSettings.exactBytes(),
                       sizing: selection.sizing, layout: selection.layout, sessionFolders: folder.folders,
                       sidecars: sidecars, removePrivate: selection.removePrivate) { [weak self] summary in
             self?.announce(summary)
@@ -1162,43 +1162,12 @@ final class SessionModel: Identifiable {
         return outcome.consumed
     }
 
-    private func confirmRejectRestOfStack(count: Int, keptStarred: Int) -> Bool {
+    private func confirmBulkAction(_ copy: BulkActionConfirmation) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Reject \(count.formatted()) unstarred frames in this stack?"
-        if keptStarred > 0 {
-            let keptLabel = keptStarred == 1 ? "1 starred frame" : "\(keptStarred.formatted()) starred frames"
-            alert.informativeText = "\(keptLabel) will be kept. You can undo this with ⌘Z."
-        } else {
-            alert.informativeText = "You can undo this with ⌘Z."
-        }
-        alert.addButton(withTitle: "Reject \(count.formatted()) Frames")
-        alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
-    }
-
-    private func confirmSimilarityAction(_ action: SimilarityAction, count: Int, keptStarred: Int) -> Bool {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        switch action {
-        case .reject:
-            alert.messageText = "Reject \(count.formatted()) unstarred frames in this group?"
-            if keptStarred > 0 {
-                let keptLabel = keptStarred == 1 ? "1 starred frame" : "\(keptStarred.formatted()) starred frames"
-                alert.informativeText = "\(keptLabel) will be kept. You can undo this with ⌘Z."
-            } else {
-                alert.informativeText = "You can undo this with ⌘Z."
-            }
-            alert.addButton(withTitle: "Reject \(count.formatted()) Frames")
-        case .clearStars:
-            alert.messageText = "Clear stars on \(count.formatted()) frames in this group?"
-            alert.informativeText = "You can undo this with ⌘Z."
-            alert.addButton(withTitle: "Clear Stars on \(count.formatted()) Frames")
-        case .demoteOneStar:
-            alert.messageText = "Demote \(count.formatted()) frames in this group by 1 star?"
-            alert.informativeText = "You can undo this with ⌘Z."
-            alert.addButton(withTitle: "Demote \(count.formatted()) Frames")
-        }
+        alert.messageText = copy.title
+        alert.informativeText = copy.message
+        alert.addButton(withTitle: copy.confirmButtonTitle)
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
     }
@@ -1207,7 +1176,7 @@ final class SessionModel: Identifiable {
         let keepers = burstKeepTargets
         let plan = folder.planRejectRestOfBurst(keeping: keepers)
         if plan.requiresConfirmation {
-            guard confirmRejectRestOfStack(count: plan.rejected.count, keptStarred: plan.keptStarredCount) else { return }
+            guard confirmBulkAction(.rejectRestOfStack(count: plan.rejected.count, keptStarred: plan.keptStarredCount)) else { return }
         }
         let result = folder.rejectRestOfBurst(keeping: keepers)
         if commands.mode == .compare { compare.listChanged() }
@@ -1219,7 +1188,7 @@ final class SessionModel: Identifiable {
         let keepers = burstKeepTargets
         let plan = folder.planSimilarityAction(action, keeping: keepers)
         if plan.requiresConfirmation {
-            guard confirmSimilarityAction(action, count: plan.changes.count, keptStarred: plan.keptStarredCount) else { return }
+            guard confirmBulkAction(.similarity(action, count: plan.changes.count, keptStarred: plan.keptStarredCount)) else { return }
         }
         let result = folder.applySimilarityAction(action, keeping: keepers)
         if commands.mode == .compare {

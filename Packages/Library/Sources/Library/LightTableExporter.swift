@@ -99,20 +99,7 @@ public enum LightTableExporter: Sendable {
                             stemOverride: stem
                         )
                     }
-                    summary.written += 1
-                    if result.exifAdded { summary.exifAdded += 1 }
-                    if result.xmpAdded { summary.xmpAdded += 1 }
-                    if result.makerNoteSkipped { summary.makerNoteSkipped.append(name) }
-                    if result.xmpSkipped { summary.xmpSkipped.append(name) }
-                    if !result.attributeWarnings.isEmpty {
-                        summary.attributeWarnings.append(.init(name: name, detail: result.attributeWarnings.joined(separator: ", ")))
-                    }
-                    if result.renamed {
-                        summary.renamed.append(.init(name: name, detail: result.output.lastPathComponent))
-                    }
-                    if let actual = result.exceededMaxFileSizeBytes {
-                        summary.exceededMaxFileSize.append(.init(name: result.output.lastPathComponent, detail: ExportSizeFormatter.formatActual(bytes: actual)))
-                    }
+                    summary.record(result, sourceName: name)
                 } else {
                     let placed = try SafeWrite.cloneOrCopy(
                         from: source,
@@ -120,13 +107,16 @@ public enum LightTableExporter: Sendable {
                         stem: stem,
                         ext: source.pathExtension
                     )
-                    summary.written += 1
-                    if placed.renamed {
-                        summary.renamed.append(.init(name: name, detail: placed.output.lastPathComponent))
-                    }
-                    if !placed.warnings.isEmpty {
-                        summary.attributeWarnings.append(.init(name: name, detail: placed.warnings.joined(separator: ", ")))
-                    }
+                    let copied = ExportedFile(
+                        output: placed.output,
+                        renamed: placed.renamed,
+                        exifAdded: false,
+                        xmpAdded: false,
+                        makerNoteSkipped: false,
+                        xmpSkipped: false,
+                        attributeWarnings: placed.warnings
+                    )
+                    summary.record(copied, sourceName: name)
                 }
             } catch is CancellationError {
                 summary.cancelled = true

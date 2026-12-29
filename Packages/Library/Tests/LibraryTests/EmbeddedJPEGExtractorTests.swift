@@ -340,3 +340,40 @@ private func fakeRAF(preview: Data) -> Data {
     #expect(try #require(JPEGSegments.list(cleanedData)).allSatisfy { !$0.isExif })
 }
 
+@Test func safeWriteHandlesEmptyExtensionCollisionsAndSummaryRecordAccumulatesFields() throws {
+    let dir = try scratch(); defer { try? FileManager.default.removeItem(at: dir) }
+    let src = dir.appendingPathComponent("README")
+    try Data("first".utf8).write(to: src)
+    let out = try scratch(); defer { try? FileManager.default.removeItem(at: out) }
+
+    let a = try SafeWrite.place(Data("a".utf8), in: out, stem: "README", ext: "", attributesFrom: src)
+    let b = try SafeWrite.cloneOrCopy(from: src, into: out, stem: "README", ext: "")
+    let c = try SafeWrite.place(Data("c".utf8), in: out, stem: "README", ext: "", attributesFrom: src)
+    #expect(a.output.lastPathComponent == "README" && !a.renamed)
+    #expect(b.output.lastPathComponent == "README-1" && b.renamed)
+    #expect(c.output.lastPathComponent == "README-2" && c.renamed)
+
+    var summary = ExportSummary()
+    summary.record(
+        ExportedFile(
+            output: b.output,
+            renamed: true,
+            exifAdded: true,
+            xmpAdded: true,
+            makerNoteSkipped: true,
+            xmpSkipped: true,
+            attributeWarnings: ["xattrs"],
+            exceededMaxFileSizeBytes: 4_600_000
+        ),
+        sourceName: "IMG_1.ARW"
+    )
+    #expect(summary.written == 1)
+    #expect(summary.exifAdded == 1)
+    #expect(summary.xmpAdded == 1)
+    #expect(summary.makerNoteSkipped == ["IMG_1.ARW"])
+    #expect(summary.xmpSkipped == ["IMG_1.ARW"])
+    #expect(summary.attributeWarnings == [.init(name: "IMG_1.ARW", detail: "xattrs")])
+    #expect(summary.renamed == [.init(name: "IMG_1.ARW", detail: "README-1")])
+    #expect(summary.exceededMaxFileSize == [.init(name: "README-1", detail: "4.6 MB")])
+}
+

@@ -38,10 +38,12 @@ public final class DiskThumbnailCache: Sendable {
         self.byteCap = byteCap
     }
 
-    /// `~/Library/Caches/<bundle id>/thumbnails`.
-    public static func standardDirectory(bundleID: String) -> URL {
+    /// `~/Library/Caches/<bundle id>/<subdirectory>` (defaults to `thumbnails`, ADR-007).
+    public static func standardDirectory(bundleID: String, subdirectory: String = "thumbnails") -> URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return caches.appendingPathComponent(bundleID, isDirectory: true).appendingPathComponent("thumbnails", isDirectory: true)
+        return caches
+            .appendingPathComponent(bundleID, isDirectory: true)
+            .appendingPathComponent(subdirectory, isDirectory: true)
     }
 
     /// `variant` names a different way of making the same edge (V-20: a 160 px strip thumbnail scaled from a real

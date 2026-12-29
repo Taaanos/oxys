@@ -15,6 +15,56 @@ public enum SimilarityAction: String, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// Pure confirmation-dialog copy for bulk stack and similarity-group cull actions.
+public struct BulkActionConfirmation: Equatable, Sendable {
+    public let title: String
+    public let message: String
+    public let confirmButtonTitle: String
+
+    public init(title: String, message: String, confirmButtonTitle: String) {
+        self.title = title
+        self.message = message
+        self.confirmButtonTitle = confirmButtonTitle
+    }
+
+    public static func rejectRestOfStack(count: Int, keptStarred: Int) -> Self {
+        BulkActionConfirmation(
+            title: "Reject \(count.formatted()) unstarred frames in this stack?",
+            message: rejectMessage(keptStarred: keptStarred),
+            confirmButtonTitle: "Reject \(count.formatted()) Frames"
+        )
+    }
+
+    public static func similarity(_ action: SimilarityAction, count: Int, keptStarred: Int) -> Self {
+        switch action {
+        case .reject:
+            BulkActionConfirmation(
+                title: "Reject \(count.formatted()) unstarred frames in this group?",
+                message: rejectMessage(keptStarred: keptStarred),
+                confirmButtonTitle: "Reject \(count.formatted()) Frames"
+            )
+        case .clearStars:
+            BulkActionConfirmation(
+                title: "Clear stars on \(count.formatted()) frames in this group?",
+                message: "You can undo this with ⌘Z.",
+                confirmButtonTitle: "Clear Stars on \(count.formatted()) Frames"
+            )
+        case .demoteOneStar:
+            BulkActionConfirmation(
+                title: "Demote \(count.formatted()) frames in this group by 1 star?",
+                message: "You can undo this with ⌘Z.",
+                confirmButtonTitle: "Demote \(count.formatted()) Frames"
+            )
+        }
+    }
+
+    private static func rejectMessage(keptStarred: Int) -> String {
+        guard keptStarred > 0 else { return "You can undo this with ⌘Z." }
+        let keptLabel = keptStarred == 1 ? "1 starred frame" : "\(keptStarred.formatted()) starred frames"
+        return "\(keptLabel) will be kept. You can undo this with ⌘Z."
+    }
+}
+
 /// One planned decision mutation on a sibling member of a similarity group.
 public struct SimilaritySiblingChange: Equatable, Sendable {
     public let url: URL

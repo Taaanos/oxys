@@ -179,3 +179,32 @@ private let corpus = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     #expect(calls.withLock { $0 } == 1)
     #expect(cache.contains(key(1)))
 }
+
+@Test func byteBudgetCacheEnforcesMaxCountAndMinimumEntries() {
+    var unboundedFloor = ByteBudgetCache<Int, String>(budget: 100, maxCount: 2, minimumEntries: 0)
+    unboundedFloor.insert("a", cost: 10, for: 1)
+    unboundedFloor.insert("b", cost: 10, for: 2)
+    unboundedFloor.insert("c", cost: 10, for: 3)
+    #expect(unboundedFloor.count == 2)
+    #expect(!unboundedFloor.contains(1) && unboundedFloor.contains(2) && unboundedFloor.contains(3))
+
+    unboundedFloor.maxCount = 0
+    #expect(unboundedFloor.count == 0)
+    unboundedFloor.insert("d", cost: 10, for: 4)
+    #expect(unboundedFloor.count == 0)
+
+    var keepNewest = ByteBudgetCache<Int, String>(budget: 15, maxCount: 1, minimumEntries: 1)
+    keepNewest.insert("a", cost: 30, for: 1)
+    #expect(keepNewest.count == 1 && keepNewest.contains(1) && keepNewest.totalCost == 30)
+    keepNewest.budget = -10
+    #expect(keepNewest.count == 1 && keepNewest.contains(1))
+    keepNewest.insert("b", cost: 40, for: 2)
+    #expect(keepNewest.count == 1 && !keepNewest.contains(1) && keepNewest.contains(2) && keepNewest.totalCost == 40)
+}
+
+@Test func diskThumbnailCacheStandardDirectorySupportsSubdirectory() {
+    let defaultDir = DiskThumbnailCache.standardDirectory(bundleID: "com.thanosam.Oxys")
+    #expect(defaultDir.path.hasSuffix("/Library/Caches/com.thanosam.Oxys/thumbnails"))
+    let customDir = DiskThumbnailCache.standardDirectory(bundleID: "com.thanosam.Oxys", subdirectory: "video-thumbnails")
+    #expect(customDir.path.hasSuffix("/Library/Caches/com.thanosam.Oxys/video-thumbnails"))
+}

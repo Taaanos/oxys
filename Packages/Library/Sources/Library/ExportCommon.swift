@@ -22,6 +22,11 @@ public enum ExportFormat: String, Sendable, CaseIterable {
         }
     }
     public var fileExtension: String { self == .developedHEIC ? "heic" : "jpg" }
+
+    public func noun(plural: Bool) -> String {
+        let name = self == .developedHEIC ? "HEIC" : "JPEG"
+        return plural ? name + "s" : name
+    }
 }
 
 /// Why one file was not written.
@@ -83,6 +88,23 @@ public struct ExportSummary: Sendable, Equatable {
         !withoutEmbeddedJPEG.isEmpty || !couldNotDevelop.isEmpty || !notRaw.isEmpty || !failed.isEmpty
             || !makerNoteSkipped.isEmpty || !xmpSkipped.isEmpty || !attributeWarnings.isEmpty
     }
+
+    public mutating func record(_ file: ExportedFile, sourceName: String) {
+        written += 1
+        if file.exifAdded { exifAdded += 1 }
+        if file.xmpAdded { xmpAdded += 1 }
+        if file.makerNoteSkipped { makerNoteSkipped.append(sourceName) }
+        if file.xmpSkipped { xmpSkipped.append(sourceName) }
+        if !file.attributeWarnings.isEmpty {
+            attributeWarnings.append(.init(name: sourceName, detail: file.attributeWarnings.joined(separator: ", ")))
+        }
+        if file.renamed {
+            renamed.append(.init(name: sourceName, detail: file.output.lastPathComponent))
+        }
+        if let actual = file.exceededMaxFileSizeBytes {
+            exceededMaxFileSize.append(.init(name: file.output.lastPathComponent, detail: ExportSizeFormatter.formatActual(bytes: actual)))
+        }
+    }
 }
 
 enum SafeWrite {
@@ -100,20 +122,8 @@ enum SafeWrite {
             try? FileManager.default.removeItem(at: temporary)
             throw error
         }
-        var attempt = 0
-        while true {
-            let name = attempt == 0 ? "\(stem).\(ext)" : "\(stem)-\(attempt).\(ext)"
-            let target = folder.appendingPathComponent(name)
-            if renamex_np(temporary.path, target.path, UInt32(RENAME_EXCL)) == 0 {
-                return (target, attempt > 0, warnings)
-            }
-            let code = errno
-            guard code == EEXIST, attempt < 9_999 else {
-                try? FileManager.default.removeItem(at: temporary)
-                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-            }
-            attempt += 1
-        }
+        let committed = try commitUnique(temporary: temporary, into: folder, stem: stem, ext: ext)
+        return (committed.output, committed.renamed, warnings)
     }
 
     /// Clones `source` into `folder` via APFS `clonefile` when possible, falling back to a regular copy.
@@ -136,6 +146,16 @@ enum SafeWrite {
                 throw error
             }
         }
+        let committed = try commitUnique(temporary: temporary, into: folder, stem: stem, ext: ext)
+        return (committed.output, committed.renamed, cloned, warnings)
+    }
+
+    static func commitUnique(
+        temporary: URL,
+        into folder: URL,
+        stem: String,
+        ext: String
+    ) throws -> (output: URL, renamed: Bool) {
         var attempt = 0
         while true {
             let name = ext.isEmpty
@@ -143,7 +163,7 @@ enum SafeWrite {
                 : (attempt == 0 ? "\(stem).\(ext)" : "\(stem)-\(attempt).\(ext)")
             let target = folder.appendingPathComponent(name)
             if renamex_np(temporary.path, target.path, UInt32(RENAME_EXCL)) == 0 {
-                return (target, attempt > 0, cloned, warnings)
+                return (target, attempt > 0)
             }
             let code = errno
             guard code == EEXIST, attempt < 9_999 else {
@@ -210,18 +230,7 @@ enum ExportRunner {
             switch outcomes.withLock({ $0[i] }) {
             case nil: summary.cancelled = true
             case .done(let result):
-                summary.written += 1
-                if result.exifAdded { summary.exifAdded += 1 }
-                if result.xmpAdded { summary.xmpAdded += 1 }
-                if result.makerNoteSkipped { summary.makerNoteSkipped.append(name) }
-                if result.xmpSkipped { summary.xmpSkipped.append(name) }
-                if !result.attributeWarnings.isEmpty {
-                    summary.attributeWarnings.append(.init(name: name, detail: result.attributeWarnings.joined(separator: ", ")))
-                }
-                if result.renamed { summary.renamed.append(.init(name: name, detail: result.output.lastPathComponent)) }
-                if let actual = result.exceededMaxFileSizeBytes {
-                    summary.exceededMaxFileSize.append(.init(name: result.output.lastPathComponent, detail: ExportSizeFormatter.formatActual(bytes: actual)))
-                }
+                summary.record(result, sourceName: name)
             case .noJPEG: summary.withoutEmbeddedJPEG.append(name)
             case .notRaw: summary.notRaw.append(name)
             case .cannotDevelop(let reason): summary.couldNotDevelop.append(.init(name: name, detail: reason))

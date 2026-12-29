@@ -948,4 +948,32 @@ private func edge(_ a: Int, _ b: Int, _ sim: Float) -> SimilarityEdge {
             }
         }
     }
+
+    @Test func bulkActionConfirmationBuildsExpectedCopy() {
+        let stackNone = BulkActionConfirmation.rejectRestOfStack(count: 4, keptStarred: 0)
+        #expect(stackNone.title == "Reject 4 unstarred frames in this stack?")
+        #expect(stackNone.message == "You can undo this with ⌘Z.")
+        #expect(stackNone.confirmButtonTitle == "Reject 4 Frames")
+
+        let stackOne = BulkActionConfirmation.rejectRestOfStack(count: 3, keptStarred: 1)
+        #expect(stackOne.message == "1 starred frame will be kept. You can undo this with ⌘Z.")
+
+        let stackMany = BulkActionConfirmation.rejectRestOfStack(count: 5, keptStarred: 2)
+        #expect(stackMany.message == "2 starred frames will be kept. You can undo this with ⌘Z.")
+
+        let simReject = BulkActionConfirmation.similarity(.reject, count: 6, keptStarred: 2)
+        #expect(simReject.title == "Reject 6 unstarred frames in this group?")
+        #expect(simReject.message == "2 starred frames will be kept. You can undo this with ⌘Z.")
+        #expect(simReject.confirmButtonTitle == "Reject 6 Frames")
+
+        let simClear = BulkActionConfirmation.similarity(.clearStars, count: 3, keptStarred: 0)
+        #expect(simClear.title == "Clear stars on 3 frames in this group?")
+        #expect(simClear.message == "You can undo this with ⌘Z.")
+        #expect(simClear.confirmButtonTitle == "Clear Stars on 3 Frames")
+
+        let simDemote = BulkActionConfirmation.similarity(.demoteOneStar, count: 2, keptStarred: 0)
+        #expect(simDemote.title == "Demote 2 frames in this group by 1 star?")
+        #expect(simDemote.message == "You can undo this with ⌘Z.")
+        #expect(simDemote.confirmButtonTitle == "Demote 2 Frames")
+    }
 }

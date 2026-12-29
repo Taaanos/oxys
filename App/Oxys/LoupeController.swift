@@ -397,14 +397,12 @@ final class LoupeController {
     /// In Always mode, photos the user sent back to the preview with `R`; they stay there until `R` again.
     @ObservationIgnored private var previewHeld: Set<URL> = []
     /// The General setting (V-03) and the mode in force, which `⇧R` can lift to Always.
-    var rawSetting: RawMode {
-        UserDefaults.standard.string(forKey: "rawMode").flatMap(RawMode.init(rawValue:)) ?? .default
-    }
+    var rawSetting: RawMode { RawSettings.mode() }
     var rawMode: RawMode { RawPolicy.effective(setting: rawSetting, sessionAlways: sessionAlways) }
-    private var autoRawAtActual: Bool { UserDefaults.standard.object(forKey: "rawAutoActual") as? Bool ?? true }
+    private var autoRawAtActual: Bool { RawSettings.autoAtActual() }
     /// Settings → RAW (V-19): the decoder corrects the lens where it can. Off by default. Read when a develop is asked
     /// for, and handed to the loader, so one develop never sees two values.
-    static var lensCorrection: Bool { UserDefaults.standard.bool(forKey: "rawLensCorrection") }
+    static var lensCorrection: Bool { RawSettings.lensCorrection() }
     /// The value the cached RAWs were developed with; a change drops them (`applyLensCorrection`).
     @ObservationIgnored private var lensCorrectionInUse = LoupeController.lensCorrection
     /// Set by the app: Compare develops its panes again when the setting changes.
@@ -565,22 +563,18 @@ final class LoupeController {
 
     /// Default memory budget for decoded frames: 2 GB, or a quarter of the RAM on a smaller Mac (G-3). The
     /// `prefetchBudgetMB` default overrides it.
-    static var memoryBudget: Int {
-        if let mb = UserDefaults.standard.object(forKey: "prefetchBudgetMB") as? Int, mb > 0 { return mb << 20 }
-        return automaticBudget
-    }
+    static var memoryBudget: Int { CacheSettings.memoryBudgetBytes() }
 
     /// How many developed RAWs stay in memory when Settings is on Automatic.
-    static let automaticRawCount = 5
+    static let automaticRawCount = CacheSettings.automaticRawCount
 
     /// The `rawCacheCount` default when it is above 0, else `automaticRawCount`. The frame budget limits it further.
-    static var rawCacheCount: Int {
-        if let n = UserDefaults.standard.object(forKey: "rawCacheCount") as? Int, n > 0 { return n }
-        return automaticRawCount
-    }
+    static var rawCacheCount: Int { CacheSettings.rawCacheCount() }
 
     /// What "automatic" means: 2 GB, or a quarter of the RAM when that is less. Settings shows it (M-22).
-    static var automaticBudget: Int { min(2 << 30, Int(ProcessInfo.processInfo.physicalMemory / 4)) }
+    static var automaticBudget: Int {
+        FrameCacheBudgetGuidance.automaticBudgetBytes(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory)
+    }
 
     /// P-03: how long the cursor must stay on a photo with only its screen-size frame up before the full-size frame
     /// loads. A held key moves on before that, so it never pays for a full decode it would throw away.

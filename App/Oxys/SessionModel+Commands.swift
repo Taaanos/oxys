@@ -170,7 +170,7 @@ extension SessionModel {
                 )
             }
         ) { [unowned self] _ in
-            airDropPhotos()
+            sharePhotos(via: .airDrop)
         }
         commands.register(
             "file.airDropOriginals",
@@ -181,7 +181,7 @@ extension SessionModel {
                 )
             }
         ) { [unowned self] _ in
-            airDropOriginals()
+            shareOriginals(via: .airDrop)
         }
         commands.register(
             "file.localSend",
@@ -202,7 +202,7 @@ extension SessionModel {
                 )
             }
         ) { [unowned self] _ in
-            localSendPhotos()
+            sharePhotos(via: .localSend)
         }
         commands.register(
             "file.localSendOriginals",
@@ -216,7 +216,7 @@ extension SessionModel {
                 store.localSend.isInstalled
             }
         ) { [unowned self] _ in
-            localSendOriginals()
+            shareOriginals(via: .localSend)
         }
         commands.register("file.extract", isAvailable: { [unowned self] in
             SessionCommandRules.allowsExport(
@@ -400,7 +400,7 @@ extension SessionModel {
                           isAvailable: allowsRawDevelop) { [unowned self] _ in
             guard allowsRawDevelop() else { return }
             let next = !LoupeController.lensCorrection
-            UserDefaults.standard.set(next, forKey: "rawLensCorrection")
+            RawSettings.setLensCorrection(next)
             let phrase = next ? "Lens correction on" : "Lens correction off"
             HUD.shared.show(phrase)
             announce(phrase)
@@ -615,34 +615,11 @@ extension SessionModel {
         for entry in CullCommand.all {
             let action = CullAction(entry.action)
             commands.register(entry.id) { [unowned self] phase in
-                if commands.mode == .compare {
-                    let advance = SessionCommandRules.shouldAdvanceAfterCull(
-                        autoAdvanceSetting: autoAdvance,
-                        isShiftAdvancing: phase == .performAdvancing
-                    )
-                    compare.cull(action, advance: advance)
-                    return
-                }
-                let advanceTarget = SessionCommandRules.cullAdvanceTarget(
-                    in: commands.mode,
+                let advance = SessionCommandRules.shouldAdvanceAfterCull(
                     autoAdvanceSetting: autoAdvance,
                     isShiftAdvancing: phase == .performAdvancing
                 )
-                if commands.mode == .grid {
-                    let targets = folder.cullTargets
-                    let collapsed = folder.collapsedBurstIDs(for: targets)
-                    if !collapsed.isEmpty {
-                        folder.expandBursts(collapsed)
-                        let phrase = collapsed.count == 1 ? "Expanded stack" : "Expanded \(collapsed.count) stacks"
-                        HUD.shared.show(phrase)
-                        announce(phrase)
-                        return
-                    }
-                    loupe.cull(action, advance: advanceTarget, folder: folder, targets: targets)
-                    grid.syncAfterDecisionChange()
-                    return
-                }
-                loupe.cull(action, advance: advanceTarget, folder: folder, targets: nil)
+                performCull(advance: advance) { _ in action }
             }
         }
         commands.register(

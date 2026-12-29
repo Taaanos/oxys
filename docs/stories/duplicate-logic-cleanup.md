@@ -135,7 +135,7 @@ These stories consolidate verified duplicate logic and fix divergence bugs recor
 - Collapse `FeaturePrintCache`'s duplicate little-endian byte readers, parameterize `DiskThumbnailCache.standardDirectory(bundleID:subdirectory:)`, and add optional `maxCount` / `minimumEntries` to `ByteBudgetCache` to back `RawFrameCache` (L-02, L-03).
 
 **Acceptance criteria**
-- [ ] `AirDropSettings` and `ExportPanel` read the same clamped quality defaults from `ExportSettings`.
-- [ ] `SafeWrite.place` and `SafeWrite.cloneOrCopy` share one collision-safe `RENAME_EXCL` commit loop handling empty extensions.
-- [ ] `RawFrameCache` uses `ByteBudgetCache` with all existing `RawFrameCacheTests` passing.
-- [ ] `make verify` and `make build` pass with zero warnings.
+- [x] `AirDropSettings` and `ExportPanel` read the same clamped quality defaults from `ExportSettings`.
+- [x] `SafeWrite.place` and `SafeWrite.cloneOrCopy` share one collision-safe `RENAME_EXCL` commit loop handling empty extensions.
+- [x] `RawFrameCache` uses `ByteBudgetCache` with all existing `RawFrameCacheTests` passing.
+- [x] `make verify` and `make build` pass with zero warnings.

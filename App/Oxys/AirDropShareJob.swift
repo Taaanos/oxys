@@ -1,7 +1,6 @@
 import AppKit
 import Library
 import Observation
-import Synchronization
 import SwiftUI
 
 /// Coordinates background RAW preparation, session caching, and direct-share delivery (ADR-022, ADR-023).
@@ -11,17 +10,10 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
     private let cache: AirDropShareCache
     private let localSend: LocalSendSupport
     private(set) var state: AirDropShareState = .idle
-    @ObservationIgnored private let cancelFlag = Flag()
+    @ObservationIgnored private let cancelFlag = JobCancelFlag()
     @ObservationIgnored private var activeService: NSSharingService?
     @ObservationIgnored private weak var anchorWindow: NSWindow?
     @ObservationIgnored private var announcementHandler: ((String) -> Void)?
-
-    /// Set by the main actor, read between files by the worker.
-    nonisolated private final class Flag: Sendable {
-        private let value = Mutex(false)
-        var isSet: Bool { value.withLock { $0 } }
-        func set(_ on: Bool) { value.withLock { $0 = on } }
-    }
 
     init(cache: AirDropShareCache, localSend: LocalSendSupport) {
         self.cache = cache
@@ -65,15 +57,9 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
         let cache = self.cache
 
         Task.detached(priority: .userInitiated) { [weak self] in
-            let lastReport = Mutex(ContinuousClock.now)
+            let throttle = ProgressThrottle()
             let progress: @Sendable (Int, Int) -> Void = { done, total in
-                let now = ContinuousClock.now
-                let due = lastReport.withLock { last in
-                    guard now - last >= .milliseconds(50) else { return false }
-                    last = now
-                    return true
-                }
-                if due {
+                if throttle.shouldReport() {
                     Task { @MainActor in self?.report(done: done, total: total) }
                 }
             }
@@ -202,13 +188,8 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
         handler?("AirDrop failed: \(error.localizedDescription)")
     }
 
-    static func noun(_ format: ExportFormat, plural: Bool) -> String {
-        let name = format == .developedHEIC ? "HEIC" : "JPEG"
-        return plural ? name + "s" : name
-    }
-
     private static func startingPhrase(count: Int, format: ExportFormat, destination: ShareDestination) -> String {
-        let label = noun(format, plural: count != 1)
+        let label = format.noun(plural: count != 1)
         let name = destination.displayName
         return count == 1 ? "Preparing 1 \(label) for \(name)" : "Preparing \(count.formatted()) \(label) for \(name)"
     }
@@ -217,72 +198,56 @@ final class AirDropShareJob: NSObject, NSSharingServiceDelegate {
 /// Non-modal progress and failure plate shown at the bottom left while preparing direct-share items (ADR-022, ADR-023).
 struct AirDropPlate: View {
     let job: AirDropShareJob
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var listHeight: CGFloat = 0
 
     var body: some View {
-        GlassEffectContainer {
-            Group {
-                switch job.state {
-                case .idle:
-                    EmptyView()
-                case .preparing(let destination, let format, let done, let total):
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Preparing \(AirDropShareJob.noun(format, plural: total != 1)) for \(destination.displayName)")
-                            .font(.callout.weight(.semibold))
-                        ProgressView(value: Double(done), total: Double(max(total, 1)))
-                            .tint(.white)
-                            .accessibilityLabel("\(destination.displayName) preparation progress")
-                            .accessibilityValue("\(done.formatted()) of \(total.formatted()) files")
-                        HStack {
-                            Text("\(done.formatted()) of \(total.formatted())")
-                                .foregroundStyle(Plate.secondary)
-                                .monospacedDigit()
-                            Spacer()
-                            Button("Cancel") { job.cancel() }
-                        }
+        JobPlateContainer {
+            switch job.state {
+            case .idle:
+                EmptyView()
+            case .preparing(let destination, let format, let done, let total):
+                ProgressPlateView(
+                    heading: "Preparing \(format.noun(plural: total != 1)) for \(destination.displayName)",
+                    done: done,
+                    total: total,
+                    accessibilityLabel: "\(destination.displayName) preparation progress",
+                    onCancel: { job.cancel() }
+                )
+            case .failed(let destination, let message, let details):
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(destination.displayName) Failed")
+                        .font(.callout.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(message)
                         .font(.callout)
-                    }
-                case .failed(let destination, let message, let details):
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("\(destination.displayName) Failed")
-                            .font(.callout.weight(.semibold))
-                            .accessibilityAddTraits(.isHeader)
-                        Text(message)
-                            .font(.callout)
-                            .foregroundStyle(Plate.secondary)
-                        if !details.isEmpty {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    ForEach(Array(details.prefix(50).enumerated()), id: \.offset) { _, item in
-                                        Text("\(item.name): \(item.detail)")
-                                            .font(.caption)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                    }
-                                    if details.count > 50 {
-                                        Text("and \((details.count - 50).formatted()) more")
-                                            .font(.caption)
-                                            .foregroundStyle(Plate.secondary)
-                                    }
+                        .foregroundStyle(Plate.secondary)
+                    if !details.isEmpty {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(Array(details.prefix(50).enumerated()), id: \.offset) { _, item in
+                                    Text("\(item.name): \(item.detail)")
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+                                if details.count > 50 {
+                                    Text("and \((details.count - 50).formatted()) more")
+                                        .font(.caption)
+                                        .foregroundStyle(Plate.secondary)
+                                }
                             }
-                            .frame(height: listHeight > 0 ? min(listHeight, 140) : 140)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
                         }
-                        HStack {
-                            Spacer()
-                            Button("Close") { job.dismiss() }
-                        }
-                        .font(.callout)
+                        .frame(height: listHeight > 0 ? min(listHeight, 140) : 140)
                     }
+                    HStack {
+                        Spacer()
+                        Button("Close") { job.dismiss() }
+                    }
+                    .font(.callout)
                 }
             }
-            .padding(12)
-            .frame(width: 340, alignment: .leading)
-            .glassPlate(in: .rect(cornerRadius: 10), transition: reduceMotion ? .identity : .materialize)
         }
-        .accessibilityElement(children: .contain)
     }
 }

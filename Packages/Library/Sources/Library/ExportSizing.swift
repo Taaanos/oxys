@@ -15,6 +15,13 @@ public enum ExportSizing: Sendable, Equatable {
     public static let defaultMaxFileSizeMB = 4.0
     public static let minMaxFileSizeMB = 0.1
     public static let maxMaxFileSizeMB = 100.0
+    public static let minQuality = 0.50
+    public static let maxQuality = 1.0
+
+    public static func clampQuality(_ value: Double, default fallback: Double) -> Double {
+        guard value.isFinite else { return fallback }
+        return min(max(value, minQuality), maxQuality)
+    }
 
     public static func clampMaxFileSizeMB(_ mb: Double) -> Double {
         guard mb.isFinite else { return defaultMaxFileSizeMB }

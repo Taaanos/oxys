@@ -142,18 +142,13 @@ public actor ExportSizeEstimator {
 
     private func developSample(_ url: URL, format: DevelopedFormat) throws -> DevelopedSample {
         try autoreleasepool {
-            let rawData = try Data(contentsOf: url, options: .alwaysMapped)
-            let preview = PreviewLocator.locate(in: rawData)?.largest
-            let minLongEdge = max(512, preview.map { max($0.width, $0.height) } ?? 0)
-            let pixels = try renderer.render(try renderer.develop(url, minLongEdge: minLongEdge), as: format)
-            let sourceProperties = CGImageSourceCreateWithURL(url as CFURL, nil)
-                .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] } ?? [:]
+            let developed = try DevelopedExporter.developSource(url, as: format, renderer: renderer)
             let bytesPerPixel = format == .jpeg ? 4 : 8
-            let pixelBytes = pixels.width * pixels.height * bytesPerPixel
+            let pixelBytes = developed.pixels.width * developed.pixels.height * bytesPerPixel
             return DevelopedSample(
-                rawData: rawData,
-                sourceProperties: sourceProperties,
-                pixels: pixels,
+                rawData: developed.rawData,
+                sourceProperties: developed.sourceProperties,
+                pixels: developed.pixels,
                 pixelBytes: pixelBytes
             )
         }

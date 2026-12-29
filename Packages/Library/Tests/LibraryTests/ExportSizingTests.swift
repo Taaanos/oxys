@@ -258,3 +258,18 @@ private let exportCorpusDir = URL(fileURLWithPath: #filePath)
         }
     }
 }
+
+@Test func exportSizingClampQualityAndFormatNoun() {
+    #expect(ExportSizing.clampQuality(0.10, default: 0.80) == ExportSizing.minQuality)
+    #expect(ExportSizing.clampQuality(1.50, default: 0.80) == ExportSizing.maxQuality)
+    #expect(ExportSizing.clampQuality(.nan, default: 0.80) == 0.80)
+    #expect(ExportSizing.clampQuality(.infinity, default: 0.92) == 0.92)
+    #expect(ExportSizing.clampQuality(0.73, default: 0.80) == 0.73)
+
+    #expect(ExportFormat.developedHEIC.noun(plural: false) == "HEIC")
+    #expect(ExportFormat.developedHEIC.noun(plural: true) == "HEICs")
+    #expect(ExportFormat.developedJPEG.noun(plural: false) == "JPEG")
+    #expect(ExportFormat.developedJPEG.noun(plural: true) == "JPEGs")
+    #expect(ExportFormat.embeddedJPEG.noun(plural: false) == "JPEG")
+    #expect(ExportFormat.embeddedJPEG.noun(plural: true) == "JPEGs")
+}

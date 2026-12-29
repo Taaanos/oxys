@@ -63,32 +63,24 @@ public final class FeaturePrintCache: Sendable {
             withUnsafeBytes(of: &revLE) { hasher.update(bufferPointer: $0) }
 
             let digest = Array(hasher.finalize())
-            self.w0 = Self.readUInt64LE(digest, at: 0)
-            self.w1 = Self.readUInt64LE(digest, at: 8)
-            self.w2 = Self.readUInt64LE(digest, at: 16)
-            self.w3 = Self.readUInt64LE(digest, at: 24)
+            self.w0 = FeaturePrintCache.readLE(UInt64.self, from: digest, at: 0)
+            self.w1 = FeaturePrintCache.readLE(UInt64.self, from: digest, at: 8)
+            self.w2 = FeaturePrintCache.readLE(UInt64.self, from: digest, at: 16)
+            self.w3 = FeaturePrintCache.readLE(UInt64.self, from: digest, at: 24)
         }
 
         init(bytes: UnsafeRawBufferPointer, offset: Int) {
-            self.w0 = FeaturePrintCache.readUInt64LE(bytes, at: offset)
-            self.w1 = FeaturePrintCache.readUInt64LE(bytes, at: offset + 8)
-            self.w2 = FeaturePrintCache.readUInt64LE(bytes, at: offset + 16)
-            self.w3 = FeaturePrintCache.readUInt64LE(bytes, at: offset + 24)
+            self.w0 = FeaturePrintCache.readLE(UInt64.self, from: bytes, at: offset)
+            self.w1 = FeaturePrintCache.readLE(UInt64.self, from: bytes, at: offset + 8)
+            self.w2 = FeaturePrintCache.readLE(UInt64.self, from: bytes, at: offset + 16)
+            self.w3 = FeaturePrintCache.readLE(UInt64.self, from: bytes, at: offset + 24)
         }
 
         func write(to dest: inout [UInt8], at offset: Int) {
-            FeaturePrintCache.writeUInt64LE(w0, into: &dest, at: offset)
-            FeaturePrintCache.writeUInt64LE(w1, into: &dest, at: offset + 8)
-            FeaturePrintCache.writeUInt64LE(w2, into: &dest, at: offset + 16)
-            FeaturePrintCache.writeUInt64LE(w3, into: &dest, at: offset + 24)
-        }
-
-        private static func readUInt64LE(_ bytes: [UInt8], at offset: Int) -> UInt64 {
-            var value: UInt64 = 0
-            for i in 0..<8 {
-                value |= UInt64(bytes[offset + i]) << (i * 8)
-            }
-            return value
+            FeaturePrintCache.writeLE(w0, into: &dest, at: offset)
+            FeaturePrintCache.writeLE(w1, into: &dest, at: offset + 8)
+            FeaturePrintCache.writeLE(w2, into: &dest, at: offset + 16)
+            FeaturePrintCache.writeLE(w3, into: &dest, at: offset + 24)
         }
     }
 
@@ -126,10 +118,7 @@ public final class FeaturePrintCache: Sendable {
 
     /// `~/Library/Caches/<bundleID>/featureprints/` (ADR-007).
     public static func standardDirectory(bundleID: String) -> URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return caches
-            .appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("featureprints", isDirectory: true)
+        DiskThumbnailCache.standardDirectory(bundleID: bundleID, subdirectory: "featureprints")
     }
 
     public init(directory: URL, byteCap: Int = defaultByteCap) {
@@ -414,7 +403,7 @@ public final class FeaturePrintCache: Sendable {
         }
         guard headerOK,
               Array(header[0..<8]) == Self.headerMagic,
-              Self.readUInt32LE(header, at: 8) == Self.formatVersion
+              Self.readLE(UInt32.self, from: header, at: 8) == Self.formatVersion
         else {
             OxysLog.similarity.warning("FeaturePrintCache header validation failed; treating as empty.")
             return
@@ -432,16 +421,16 @@ public final class FeaturePrintCache: Sendable {
         }
 
         let expectedFooterChecksum = Self.checksum64(footer[0..<32])
-        let storedFooterChecksum = Self.readUInt64LE(footer, at: 32)
+        let storedFooterChecksum = Self.readLE(UInt64.self, from: footer, at: 32)
         guard expectedFooterChecksum == storedFooterChecksum else {
             OxysLog.similarity.warning("FeaturePrintCache footer checksum mismatch; treating as empty.")
             return
         }
 
-        let indexOffset = Self.readUInt64LE(footer, at: 0)
-        let countU64 = Self.readUInt64LE(footer, at: 8)
-        let nextSeq = Self.readUInt64LE(footer, at: 16)
-        let storedIndexChecksum = Self.readUInt64LE(footer, at: 24)
+        let indexOffset = Self.readLE(UInt64.self, from: footer, at: 0)
+        let countU64 = Self.readLE(UInt64.self, from: footer, at: 8)
+        let nextSeq = Self.readLE(UInt64.self, from: footer, at: 16)
+        let storedIndexChecksum = Self.readLE(UInt64.self, from: footer, at: 24)
 
         guard indexOffset >= UInt64(Self.headerSize),
               indexOffset <= footerOffset
@@ -488,10 +477,10 @@ public final class FeaturePrintCache: Sendable {
             for i in 0..<count {
                 let offset = i * Self.entrySize
                 let digest = KeyDigest(bytes: raw, offset: offset)
-                let payloadOffset = Self.readUInt64LE(raw, at: offset + 32)
-                let dimension = Self.readUInt32LE(raw, at: offset + 40)
-                let revision = Self.readUInt32LE(raw, at: offset + 44)
-                let lastUsedSeq = Self.readUInt64LE(raw, at: offset + 48)
+                let payloadOffset = Self.readLE(UInt64.self, from: raw, at: offset + 32)
+                let dimension = Self.readLE(UInt32.self, from: raw, at: offset + 40)
+                let revision = Self.readLE(UInt32.self, from: raw, at: offset + 44)
+                let lastUsedSeq = Self.readLE(UInt64.self, from: raw, at: offset + 48)
 
                 guard dimension >= 1, dimension <= Self.maxDimension else {
                     valid = false
@@ -768,7 +757,7 @@ public final class FeaturePrintCache: Sendable {
     private func encodeHeader() -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: Self.headerSize)
         for i in 0..<8 { bytes[i] = Self.headerMagic[i] }
-        Self.writeUInt32LE(Self.formatVersion, into: &bytes, at: 8)
+        Self.writeLE(Self.formatVersion, into: &bytes, at: 8)
         return bytes
     }
 
@@ -777,21 +766,21 @@ public final class FeaturePrintCache: Sendable {
         for (i, entry) in entries.enumerated() {
             let offset = i * Self.entrySize
             entry.digest.write(to: &bytes, at: offset)
-            Self.writeUInt64LE(entry.payloadOffset, into: &bytes, at: offset + 32)
-            Self.writeUInt32LE(entry.dimension, into: &bytes, at: offset + 40)
-            Self.writeUInt32LE(entry.visionRevision, into: &bytes, at: offset + 44)
-            Self.writeUInt64LE(entry.lastUsedSeq, into: &bytes, at: offset + 48)
+            Self.writeLE(entry.payloadOffset, into: &bytes, at: offset + 32)
+            Self.writeLE(entry.dimension, into: &bytes, at: offset + 40)
+            Self.writeLE(entry.visionRevision, into: &bytes, at: offset + 44)
+            Self.writeLE(entry.lastUsedSeq, into: &bytes, at: offset + 48)
         }
         return Data(bytes)
     }
 
     private func encodeFooter(indexOffset: UInt64, entryCount: Int, nextSeq: UInt64, indexData: Data) -> Data {
         var bytes = [UInt8](repeating: 0, count: Self.footerSize)
-        Self.writeUInt64LE(indexOffset, into: &bytes, at: 0)
-        Self.writeUInt64LE(UInt64(entryCount), into: &bytes, at: 8)
-        Self.writeUInt64LE(nextSeq, into: &bytes, at: 16)
-        Self.writeUInt64LE(Self.checksum64(indexData), into: &bytes, at: 24)
-        Self.writeUInt64LE(Self.checksum64(bytes[0..<32]), into: &bytes, at: 32)
+        Self.writeLE(indexOffset, into: &bytes, at: 0)
+        Self.writeLE(UInt64(entryCount), into: &bytes, at: 8)
+        Self.writeLE(nextSeq, into: &bytes, at: 16)
+        Self.writeLE(Self.checksum64(indexData), into: &bytes, at: 24)
+        Self.writeLE(Self.checksum64(bytes[0..<32]), into: &bytes, at: 32)
         for i in 0..<8 { bytes[40 + i] = Self.footerMagic[i] }
         return Data(bytes)
     }
@@ -803,54 +792,33 @@ public final class FeaturePrintCache: Sendable {
             return true
         }), contiguous {
             let digest = Array(hasher.finalize())
-            return readUInt64LE(digest, at: 0)
+            return readLE(UInt64.self, from: digest, at: 0)
         }
         let copy = Array(bytes)
         copy.withUnsafeBytes { hasher.update(bufferPointer: $0) }
         let digest = Array(hasher.finalize())
-        return readUInt64LE(digest, at: 0)
+        return readLE(UInt64.self, from: digest, at: 0)
     }
 
-    private static func readUInt32LE(_ bytes: [UInt8], at offset: Int) -> UInt32 {
-        var value: UInt32 = 0
-        for i in 0..<4 {
-            value |= UInt32(bytes[offset + i]) << (i * 8)
+    private static func readLE<T: FixedWidthInteger & UnsignedInteger, Bytes: RandomAccessCollection>(
+        _ type: T.Type,
+        from bytes: Bytes,
+        at offset: Int
+    ) -> T where Bytes.Element == UInt8, Bytes.Index == Int {
+        let base = bytes.startIndex + offset
+        var value: T = 0
+        for i in 0..<MemoryLayout<T>.size {
+            value |= T(bytes[base + i]) << (i * 8)
         }
         return value
     }
 
-    private static func readUInt32LE(_ bytes: UnsafeRawBufferPointer, at offset: Int) -> UInt32 {
-        var value: UInt32 = 0
-        for i in 0..<4 {
-            value |= UInt32(bytes[offset + i]) << (i * 8)
-        }
-        return value
-    }
-
-    private static func readUInt64LE(_ bytes: [UInt8], at offset: Int) -> UInt64 {
-        var value: UInt64 = 0
-        for i in 0..<8 {
-            value |= UInt64(bytes[offset + i]) << (i * 8)
-        }
-        return value
-    }
-
-    private static func readUInt64LE(_ bytes: UnsafeRawBufferPointer, at offset: Int) -> UInt64 {
-        var value: UInt64 = 0
-        for i in 0..<8 {
-            value |= UInt64(bytes[offset + i]) << (i * 8)
-        }
-        return value
-    }
-
-    private static func writeUInt32LE(_ value: UInt32, into dest: inout [UInt8], at offset: Int) {
-        for i in 0..<4 {
-            dest[offset + i] = UInt8(truncatingIfNeeded: value >> (i * 8))
-        }
-    }
-
-    private static func writeUInt64LE(_ value: UInt64, into dest: inout [UInt8], at offset: Int) {
-        for i in 0..<8 {
+    private static func writeLE<T: FixedWidthInteger & UnsignedInteger>(
+        _ value: T,
+        into dest: inout [UInt8],
+        at offset: Int
+    ) {
+        for i in 0..<MemoryLayout<T>.size {
             dest[offset + i] = UInt8(truncatingIfNeeded: value >> (i * 8))
         }
     }

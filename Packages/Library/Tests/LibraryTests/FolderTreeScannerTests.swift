@@ -368,4 +368,21 @@ private struct TreeSeededRNG {
         #expect(model.content == .empty(hasSubfolderPhotos: true))
         #expect(triggered == [[dcim, priv]])
     }
+
+    @Test func needsSubfolderSelectorHandlesDirectNestedMixedAndEmptyFolders() throws {
+        let root = try TempFolder(); defer { root.remove() }
+        try root.add("direct/IMG_1.ARW")
+        try root.add("nested/sub/IMG_2.ARW")
+        try root.add("empty/notes.txt")
+
+        let direct = root.url.appendingPathComponent("direct")
+        let nested = root.url.appendingPathComponent("nested")
+        let empty = root.url.appendingPathComponent("empty")
+
+        #expect(!FolderTreeScanner.needsSubfolderSelector(for: [direct]))
+        #expect(!FolderTreeScanner.needsSubfolderSelector(for: [empty]))
+        #expect(FolderTreeScanner.needsSubfolderSelector(for: [nested]))
+        #expect(FolderTreeScanner.needsSubfolderSelector(for: [direct, nested]))
+        #expect(!FolderTreeScanner.needsSubfolderSelector(for: [direct, empty]))
+    }
 }

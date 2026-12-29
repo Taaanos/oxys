@@ -77,31 +77,30 @@ enum FileHandoffActions {
         sidecars: [URL: URL],
         showsSequencePrefix: Bool = false
     ) -> ExportPanel.ExportSelection? {
-        let defaults = UserDefaults.standard
-        let rememberedLayout = showsSequencePrefix ? nil : defaults.string(forKey: "exportLayout")
+        let rememberedLayout = showsSequencePrefix ? nil : ExportSettings.rememberedLayout()
         let rememberedSequencePrefix = showsSequencePrefix
-            ? (defaults.object(forKey: "lightTableExportSequencePrefix") as? Bool ?? true)
+            ? ExportSettings.lightTableSequencePrefix()
             : true
         let picker = ExportPanel(
             sources: sources,
             sessionFolders: sessionFolders,
             sidecars: sidecars,
-            remembered: defaults.string(forKey: "exportFormat"),
-            rememberedRemovePrivate: defaults.bool(forKey: "exportRemovePrivate"),
+            remembered: ExportSettings.rememberedFormat(),
+            rememberedRemovePrivate: ExportSettings.removePrivate(),
             rememberedLayout: rememberedLayout,
             showsSequencePrefix: showsSequencePrefix,
             rememberedSequencePrefix: rememberedSequencePrefix
         )
-        guard let selection = picker.run(lastFolder: defaults.string(forKey: "extractFolder")) else {
+        guard let selection = picker.run(lastFolder: ExportSettings.lastFolder()) else {
             return nil
         }
-        defaults.set(selection.destination.path, forKey: "extractFolder")
-        defaults.set(selection.format.rawValue, forKey: "exportFormat")
-        defaults.set(selection.removePrivate, forKey: "exportRemovePrivate")
+        ExportSettings.setLastFolder(selection.destination.path)
+        ExportSettings.setRememberedFormat(selection.format.rawValue)
+        ExportSettings.setRemovePrivate(selection.removePrivate)
         if showsSequencePrefix {
-            defaults.set(selection.prefixWithSequenceNumber, forKey: "lightTableExportSequencePrefix")
+            ExportSettings.setLightTableSequencePrefix(selection.prefixWithSequenceNumber)
         } else if sessionFolders.count >= 2 {
-            defaults.set(selection.layout.rawValue, forKey: "exportLayout")
+            ExportSettings.setRememberedLayout(selection.layout.rawValue)
         }
         return selection
     }

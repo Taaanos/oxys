@@ -92,9 +92,9 @@ private struct GeneralPane: View {
 
 private struct MediaPane: View {
     let center: CommandCenter
-    @AppStorage("rawMode") private var rawMode = RawMode.default.rawValue
-    @AppStorage("rawAutoActual") private var rawAutoActual = true
-    @AppStorage("rawLensCorrection") private var lensCorrection = false
+    @AppStorage(RawSettings.modeKey) private var rawMode = RawMode.default.rawValue
+    @AppStorage(RawSettings.autoActualKey) private var rawAutoActual = true
+    @AppStorage(RawSettings.lensCorrectionKey) private var lensCorrection = false
     @AppStorage("pairRawJpeg") private var pairRawJpeg = true
     @AppStorage(LivePhotoSettings.defaultExpansionModeKey) private var livePhotoGridMode = LivePhotoExpansionState.DefaultMode.collapsed.rawValue
     @AppStorage(LivePhotoSettings.autoplayInLoupeKey) private var livePhotoAutoplay = true
@@ -248,11 +248,11 @@ private struct AnalysisPane: View {
 private struct MemoryPane: View {
     let featurePrintCache: FeaturePrintCache
     let airDropCache: AirDropShareCache
-    @AppStorage("prefetchBudgetMB") private var budgetMB = 0
-    @AppStorage("rawCacheCount") private var rawCount = 0
+    @AppStorage(CacheSettings.prefetchBudgetMBKey) private var budgetMB = 0
+    @AppStorage(CacheSettings.rawCacheCountKey) private var rawCount = 0
     /// What the slider shows while Automatic is on, and what returns when Custom is chosen.
     @State private var manualMB = 2048
-    @State private var manualRawCount = LoupeController.automaticRawCount
+    @State private var manualRawCount = CacheSettings.automaticRawCount
     /// Bytes in the thumbnail cache; nil until the first measurement (V-23).
     @State private var thumbnailBytes: Int?
     /// Bytes in the feature-print cache; nil until the first measurement (B-62).
@@ -294,7 +294,7 @@ private struct MemoryPane: View {
     }
 
     private var count: Binding<Int> {
-        Binding(get: { rawCount == 0 ? LoupeController.automaticRawCount : rawCount },
+        Binding(get: { rawCount == 0 ? CacheSettings.automaticRawCount : rawCount },
                 set: { value in
                     let clamped = min(max(value, 1), Self.maxRawCount)
                     manualRawCount = clamped
@@ -357,7 +357,7 @@ private struct MemoryPane: View {
                 .pickerStyle(.segmented)
                 .accessibilityLabel("Cached RAW frames mode")
                 if rawCount == 0 {
-                    LabeledContent("Maximum", value: "\(LoupeController.automaticRawCount) frames")
+                    LabeledContent("Maximum", value: "\(CacheSettings.automaticRawCount) frames")
                 } else {
                     LabeledContent("Maximum") {
                         HStack {
@@ -384,33 +384,50 @@ private struct MemoryPane: View {
             }
 
             Section {
-                LabeledContent("Thumbnails") {
-                    HStack {
-                        Text(thumbnailBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
-                            .monospacedDigit()
-                            .accessibilityLabel("Thumbnail cache size")
-                        Button("Clear Thumbnail Cache") { clearThumbnails() }
-                            .disabled((thumbnailBytes ?? 0) == 0)
+                diskCacheRow(
+                    title: "Thumbnails",
+                    bytes: thumbnailBytes,
+                    sizeAccessibilityLabel: "Thumbnail cache size",
+                    buttonTitle: "Clear Thumbnail Cache",
+                    action: {
+                        clearDiskCache(
+                            lowercaseName: "thumbnail cache",
+                            capitalizedName: "Thumbnail cache",
+                            perform: { (FrameLoader.sharedThumbnails.clear(), FrameLoader.sharedThumbnails.totalBytes) },
+                            update: { thumbnailBytes = $0 }
+                        )
                     }
-                }
-                LabeledContent("Feature prints") {
-                    HStack {
-                        Text(featurePrintBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
-                            .monospacedDigit()
-                            .accessibilityLabel("Feature-print cache size")
-                        Button("Clear Feature-Print Cache") { clearFeaturePrints() }
-                            .disabled((featurePrintBytes ?? 0) == 0)
+                )
+                diskCacheRow(
+                    title: "Feature prints",
+                    bytes: featurePrintBytes,
+                    sizeAccessibilityLabel: "Feature-print cache size",
+                    buttonTitle: "Clear Feature-Print Cache",
+                    action: {
+                        let fpCache = featurePrintCache
+                        clearDiskCache(
+                            lowercaseName: "feature-print cache",
+                            capitalizedName: "Feature-print cache",
+                            perform: { (fpCache.clear(), fpCache.totalBytes) },
+                            update: { featurePrintBytes = $0 }
+                        )
                     }
-                }
-                LabeledContent("Share cache") {
-                    HStack {
-                        Text(airDropBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
-                            .monospacedDigit()
-                            .accessibilityLabel("Share cache size")
-                        Button("Clear Share Cache") { clearAirDropCache() }
-                            .disabled((airDropBytes ?? 0) == 0)
+                )
+                diskCacheRow(
+                    title: "Share cache",
+                    bytes: airDropBytes,
+                    sizeAccessibilityLabel: "Share cache size",
+                    buttonTitle: "Clear Share Cache",
+                    action: {
+                        let shareCache = airDropCache
+                        clearDiskCache(
+                            lowercaseName: "share cache",
+                            capitalizedName: "Share cache",
+                            perform: { (shareCache.clear(), shareCache.totalBytes) },
+                            update: { airDropBytes = $0 }
+                        )
                     }
-                }
+                )
                 if let cacheClearNote {
                     Text(cacheClearNote)
                         .font(.callout)
@@ -432,6 +449,25 @@ private struct MemoryPane: View {
         }
     }
 
+    @ViewBuilder
+    private func diskCacheRow(
+        title: String,
+        bytes: Int?,
+        sizeAccessibilityLabel: String,
+        buttonTitle: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        LabeledContent(title) {
+            HStack {
+                Text(bytes.map { $0.formatted(.byteCount(style: .file)) } ?? "…")
+                    .monospacedDigit()
+                    .accessibilityLabel(sizeAccessibilityLabel)
+                Button(buttonTitle, action: action)
+                    .disabled((bytes ?? 0) == 0)
+            }
+        }
+    }
+
     private func refreshDiskCacheBytes() {
         let fpCache = featurePrintCache
         let shareCache = airDropCache
@@ -447,52 +483,25 @@ private struct MemoryPane: View {
         }
     }
 
-    private func clearThumbnails() {
+    private func clearDiskCache(
+        lowercaseName: String,
+        capitalizedName: String,
+        perform: @escaping @Sendable () -> (freed: Int, remaining: Int),
+        update: @escaping @MainActor (Int) -> Void
+    ) {
         Task.detached {
-            let freed = FrameLoader.sharedThumbnails.clear()
-            let remaining = FrameLoader.sharedThumbnails.totalBytes
+            let result = perform()
             await MainActor.run {
-                thumbnailBytes = remaining
-                let phrase = freed > 0
-                    ? "Cleared \(freed.formatted(.byteCount(style: .file))) from thumbnail cache."
-                    : "Thumbnail cache cleared."
+                update(result.remaining)
+                let phrase = result.freed > 0
+                    ? "Cleared \(result.freed.formatted(.byteCount(style: .file))) from \(lowercaseName)."
+                    : "\(capitalizedName) cleared."
                 cacheClearNote = phrase
-                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                     userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-            }
-        }
-    }
-
-    private func clearFeaturePrints() {
-        let fpCache = featurePrintCache
-        Task.detached {
-            let freed = fpCache.clear()
-            let remaining = fpCache.totalBytes
-            await MainActor.run {
-                featurePrintBytes = remaining
-                let phrase = freed > 0
-                    ? "Cleared \(freed.formatted(.byteCount(style: .file))) from feature-print cache."
-                    : "Feature-print cache cleared."
-                cacheClearNote = phrase
-                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                     userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-            }
-        }
-    }
-
-    private func clearAirDropCache() {
-        let shareCache = airDropCache
-        Task.detached {
-            let freed = shareCache.clear()
-            let remaining = shareCache.totalBytes
-            await MainActor.run {
-                airDropBytes = remaining
-                let phrase = freed > 0
-                    ? "Cleared \(freed.formatted(.byteCount(style: .file))) from share cache."
-                    : "Share cache cleared."
-                cacheClearNote = phrase
-                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                     userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                NSAccessibility.post(
+                    element: NSApp as Any,
+                    notification: .announcementRequested,
+                    userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+                )
             }
         }
     }

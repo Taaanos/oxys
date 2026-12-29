@@ -21,8 +21,8 @@ final class SharedImageCache {
     private var pressureSource: DispatchSourceMemoryPressure?
 
     init() {
-        let budget = LoupeController.memoryBudget
-        let rawCount = LoupeController.rawCacheCount
+        let budget = CacheSettings.memoryBudgetBytes()
+        let rawCount = CacheSettings.rawCacheCount()
         self.lastAppliedBudget = budget
         self.lastAppliedRawCount = rawCount
         let memory = MemoryBudget(total: budget)
@@ -60,8 +60,8 @@ final class SharedImageCache {
     }
 
     func applyBudget() {
-        let budget = LoupeController.memoryBudget
-        let rawCount = LoupeController.rawCacheCount
+        let budget = CacheSettings.memoryBudgetBytes()
+        let rawCount = CacheSettings.rawCacheCount()
         guard budget != lastAppliedBudget || rawCount != lastAppliedRawCount else { return }
         lastAppliedBudget = budget
         lastAppliedRawCount = rawCount

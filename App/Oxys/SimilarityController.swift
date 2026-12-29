@@ -574,27 +574,23 @@ final class SimilarityController {
 
     func setThreshold(_ threshold: SimilarityThreshold) {
         preferredThreshold = threshold
-        guard state.snapshot != nil else { return }
-        pinnedGroupID = nil
-        state.apply(.setThreshold(threshold))
-        syncFolderGroups()
-        updatePinnedGroupFromCurrent()
+        applySnapshotUpdate(.setThreshold(threshold))
     }
 
     func setMatchMode(_ mode: SimilarityMatchMode) {
         preferredMatchMode = mode
-        guard state.snapshot != nil else { return }
-        pinnedGroupID = nil
-        state.apply(.setMatchMode(mode))
-        syncFolderGroups()
-        updatePinnedGroupFromCurrent()
+        applySnapshotUpdate(.setMatchMode(mode))
     }
 
     func setHideResolved(_ hide: Bool) {
         preferredHideResolved = hide
+        applySnapshotUpdate(.setHideResolved(hide))
+    }
+
+    private func applySnapshotUpdate(_ event: SimilaritySessionEvent) {
         guard state.snapshot != nil else { return }
         pinnedGroupID = nil
-        state.apply(.setHideResolved(hide))
+        state.apply(event)
         syncFolderGroups()
         updatePinnedGroupFromCurrent()
     }
@@ -631,40 +627,20 @@ final class SimilarityController {
 
     func cancel() {
         guard isIndexing else { return }
-        filterRebuildTask?.cancel()
-        filterRebuildTask = nil
-        filterSync.endSession()
-        generation &+= 1
-        indexTask?.cancel()
-        indexTask = nil
-        pinnedGroupID = nil
-        state.apply(.cancel)
-        let hadGroups = folder.isSimilarityActive
-        folder.setSimilarityGroups(nil)
-        if hadGroups {
-            onProjectionChange?()
-        }
+        teardown(event: .cancel)
     }
 
     func exit() {
         guard state.isActive || folder.isSimilarityActive else { return }
-        filterRebuildTask?.cancel()
-        filterRebuildTask = nil
-        filterSync.endSession()
-        generation &+= 1
-        indexTask?.cancel()
-        indexTask = nil
-        pinnedGroupID = nil
-        state.apply(.exit)
-        let hadGroups = folder.isSimilarityActive
-        folder.setSimilarityGroups(nil)
-        if hadGroups {
-            onProjectionChange?()
-        }
+        teardown(event: .exit)
     }
 
     func shedBuffers() {
         guard state.isActive || indexTask != nil else { return }
+        teardown(event: .shedBuffers)
+    }
+
+    private func teardown(event: SimilaritySessionEvent) {
         filterRebuildTask?.cancel()
         filterRebuildTask = nil
         filterSync.endSession()
@@ -672,7 +648,7 @@ final class SimilarityController {
         indexTask?.cancel()
         indexTask = nil
         pinnedGroupID = nil
-        state.apply(.shedBuffers)
+        state.apply(event)
         let hadGroups = folder.isSimilarityActive
         folder.setSimilarityGroups(nil)
         if hadGroups {

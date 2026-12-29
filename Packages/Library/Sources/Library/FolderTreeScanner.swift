@@ -134,6 +134,13 @@ public enum FolderTreeScanner {
         return containsSubfolderPhoto(in: folder, depth: 0, maxDepth: maxDepth, visited: &visited)
     }
 
+    /// Returns true if any folder in `urls` has no direct photos but contains a photo-bearing subfolder.
+    public static func needsSubfolderSelector(for urls: [URL], maxDepth: Int = defaultMaxDepth) -> Bool {
+        urls.contains { url in
+            !hasDirectPhotos(in: url) && hasPhotoBearingSubfolder(in: url, maxDepth: maxDepth)
+        }
+    }
+
     // MARK: - Private synchronous implementation
 
     private static func scanSync(roots: [URL], maxDepth: Int) throws -> FolderTreeScanResult {

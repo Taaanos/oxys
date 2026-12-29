@@ -22,9 +22,15 @@ public struct ByteBudgetCache<Key: Hashable, Value> {
     private var tail: Int?
 
     public private(set) var totalCost = 0
-    public var budget: Int { didSet { evict(toFit: budget) } }
+    public var budget: Int { didSet { evict() } }
+    public var maxCount: Int? { didSet { evict() } }
+    public let minimumEntries: Int
 
-    public init(budget: Int) { self.budget = budget }
+    public init(budget: Int, maxCount: Int? = nil, minimumEntries: Int = 0) {
+        self.budget = budget
+        self.maxCount = maxCount.map { max(0, $0) }
+        self.minimumEntries = max(0, minimumEntries)
+    }
 
     public var count: Int { indexByKey.count }
 
@@ -38,10 +44,13 @@ public struct ByteBudgetCache<Key: Hashable, Value> {
     public func contains(_ key: Key) -> Bool { indexByKey[key] != nil }
 
     /// Stores `value` for `key`. Removes an existing entry for `key` first.
-    /// Does not keep an entry whose cost exceeds `budget`.
+    /// When `minimumEntries` is 0, skips storing entries that exceed `budget` or a zero `maxCount`.
     public mutating func insert(_ value: Value, cost: Int, for key: Key) {
         remove(key)
-        guard cost <= budget else { return }
+        if minimumEntries == 0 {
+            if cost > budget { return }
+            if let maxCount, maxCount <= 0 { return }
+        }
         let node = Node(key: key, value: value, cost: cost, prev: tail, next: nil)
         let index: Int
         if let recycled = freeList.popLast() {
@@ -60,7 +69,7 @@ public struct ByteBudgetCache<Key: Hashable, Value> {
         tail = index
         indexByKey[key] = index
         totalCost += cost
-        evict(toFit: budget)
+        evict()
     }
 
     public mutating func remove(_ key: Key) {
@@ -146,8 +155,9 @@ public struct ByteBudgetCache<Key: Hashable, Value> {
         freeList.append(index)
     }
 
-    private mutating func evict(toFit limit: Int) {
-        while totalCost > limit, let oldest = head {
+    private mutating func evict() {
+        let countLimit = maxCount.map { max(0, $0) } ?? .max
+        while count > minimumEntries, totalCost > budget || count > countLimit, let oldest = head {
             guard case .occupied = slots[oldest] else {
                 head = nil
                 tail = nil

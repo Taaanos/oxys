@@ -98,14 +98,10 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
             : .singleFolder
         self.layoutLock = Mutex(initialLayout)
 
-        let defaults = UserDefaults.standard
-        let savedJPEG = defaults.object(forKey: "exportJPEGQuality") as? Double ?? 0.92
-        let savedHEIC = defaults.object(forKey: "exportHEICQuality") as? Double ?? 0.80
-        self.jpegQuality = min(max(savedJPEG, 0.50), 1.0)
-        self.heicQuality = min(max(savedHEIC, 0.50), 1.0)
-        self.sizingMode = defaults.string(forKey: "exportSizingMode").flatMap(ExportSizingMode.init(rawValue:)) ?? .quality
-        let savedMaxMB = defaults.object(forKey: "exportMaxFileSizeMB") as? Double ?? ExportSizing.defaultMaxFileSizeMB
-        self.maxFileSizeMB = ExportSizing.clampMaxFileSizeMB(savedMaxMB)
+        self.jpegQuality = ExportSettings.quality(for: .developedJPEG)
+        self.heicQuality = ExportSettings.quality(for: .developedHEIC)
+        self.sizingMode = ExportSettings.sizingMode()
+        self.maxFileSizeMB = ExportSettings.maxFileSizeMB()
 
         // A format the system cannot write is not offered.
         formats = ExportFormat.allCases.filter { format in
@@ -248,7 +244,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
 
     @objc private func sizingModeChanged() {
         sizingMode = sizingModeControl.selectedSegment == 1 ? .maxFileSize : .quality
-        UserDefaults.standard.set(sizingMode.rawValue, forKey: "exportSizingMode")
+        ExportSettings.setSizingMode(sizingMode)
         applyCurrentState(triggerEstimate: true)
     }
 
@@ -259,17 +255,17 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         qualityReadout.stringValue = "\(pct)%"
         if format == .developedHEIC {
             heicQuality = q
-            UserDefaults.standard.set(q, forKey: "exportHEICQuality")
+            ExportSettings.setQuality(q, for: .developedHEIC)
         } else if format == .developedJPEG {
             jpegQuality = q
-            UserDefaults.standard.set(q, forKey: "exportJPEGQuality")
+            ExportSettings.setQuality(q, for: .developedJPEG)
         }
         scheduleEstimate(immediate: false)
     }
 
     @objc private func maxSizeStepperChanged() {
         maxFileSizeMB = ExportSizing.clampMaxFileSizeMB(maxSizeStepper.doubleValue)
-        UserDefaults.standard.set(maxFileSizeMB, forKey: "exportMaxFileSizeMB")
+        ExportSettings.setMaxFileSizeMB(maxFileSizeMB)
         syncMaxSizeControls(updateField: true)
     }
 
@@ -294,7 +290,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         guard (obj.object as? NSTextField) === maxSizeField else { return }
         if let parsed = parseMaxSizeMB(maxSizeField.stringValue) {
             maxFileSizeMB = ExportSizing.clampMaxFileSizeMB(parsed)
-            UserDefaults.standard.set(maxFileSizeMB, forKey: "exportMaxFileSizeMB")
+            ExportSettings.setMaxFileSizeMB(maxFileSizeMB)
             syncMaxSizeControls(updateField: false)
         }
     }
@@ -308,7 +304,7 @@ final class ExportPanel: NSObject, NSOpenSavePanelDelegate, NSTextFieldDelegate 
         if let parsed = parseMaxSizeMB(maxSizeField.stringValue) {
             maxFileSizeMB = ExportSizing.clampMaxFileSizeMB(parsed)
         }
-        UserDefaults.standard.set(maxFileSizeMB, forKey: "exportMaxFileSizeMB")
+        ExportSettings.setMaxFileSizeMB(maxFileSizeMB)
         syncMaxSizeControls(updateField: true)
     }
 

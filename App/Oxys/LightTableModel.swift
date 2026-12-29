@@ -622,7 +622,7 @@ final class LightTableModel {
             targets,
             into: selection.destination,
             format: selection.format,
-            exactBytes: UserDefaults.standard.bool(forKey: "extractExactBytes"),
+            exactBytes: ExportSettings.exactBytes(),
             sizing: selection.sizing,
             sidecars: sidecars,
             removePrivate: selection.removePrivate,

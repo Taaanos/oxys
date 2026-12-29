@@ -28,10 +28,7 @@ final class VideoThumbnailLoader {
 
     static let sharedDiskCache: DiskThumbnailCache = {
         let bundleID = Bundle.main.bundleIdentifier ?? "com.thanosam.Oxys"
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let dir = caches
-            .appendingPathComponent(bundleID, isDirectory: true)
-            .appendingPathComponent("video-thumbnails", isDirectory: true)
+        let dir = DiskThumbnailCache.standardDirectory(bundleID: bundleID, subdirectory: "video-thumbnails")
         return DiskThumbnailCache(directory: dir, byteCap: 256 << 20)
     }()
 
