@@ -21,22 +21,15 @@ public enum FolderScanner {
     }
 
     static func list(_ folder: URL) throws -> [Photo] {
-        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
         let entries = try FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
+            at: folder, includingPropertiesForKeys: DirectoryEntryClassifier.photoKeys, options: [.skipsHiddenFiles])
         var photos: [Photo] = []
         photos.reserveCapacity(entries.count)
         for url in entries {
-            let name = url.lastPathComponent
-            // `.skipsHiddenFiles` covers dot-files, but AppleDouble `._*` files are dot-files only by name
-            // and exFAT cards are full of them, so the check is explicit.
-            guard !name.hasPrefix("."),
-                  let format = PhotoFormat(pathExtension: url.pathExtension),
-                  let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true else { continue }
-            photos.append(Photo(url: url, format: format,
-                                fileSize: values.fileSize ?? 0,
-                                modificationDate: values.contentModificationDate ?? .distantPast))
+            guard case .photo(let format, let fileSize, let modificationDate) =
+                DirectoryEntryClassifier.classify(url, keys: DirectoryEntryClassifier.photoKeySet, includePhotoAttributes: true)
+            else { continue }
+            photos.append(Photo(url: url, format: format, fileSize: fileSize, modificationDate: modificationDate))
         }
         return photos
     }

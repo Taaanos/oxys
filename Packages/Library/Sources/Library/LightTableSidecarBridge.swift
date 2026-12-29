@@ -51,17 +51,15 @@ public final class LightTableSidecarBridge {
                let livePhoto = liveSource.photo(for: item.primaryURL) {
                 let before = livePhoto.decision
                 let after = action.applied(to: before)
-                guard after != before else { continue }
                 let preservationBefore = livePhoto.sidecar.labelPreservation
-                let preservationAfter: SidecarInfo.LabelPreservation = after.label != before.label ? .managed : preservationBefore
-                if liveSource.applyDecision(after, labelPreservation: preservationAfter, to: livePhoto.url) != nil {
-                    changes.append(DecisionChange(
-                        url: livePhoto.url,
-                        before: before,
-                        after: after,
-                        labelPreservationBefore: preservationBefore,
-                        labelPreservationAfter: preservationAfter
-                    ))
+                guard let change = DecisionChange.make(
+                    url: livePhoto.url,
+                    before: before,
+                    after: after,
+                    labelPreservationBefore: preservationBefore
+                ) else { continue }
+                if liveSource.applyDecision(after, labelPreservation: change.labelPreservationAfter, to: livePhoto.url) != nil {
+                    changes.append(change)
                     item.decision = after
                     updated.append(item)
                     if name.isEmpty { name = action.undoName(from: before, to: after) }
@@ -74,25 +72,23 @@ public final class LightTableSidecarBridge {
             guard sidecarState.info.problem == nil else { continue }
             let before = sidecarState.decision ?? item.decision
             let after = action.applied(to: before)
-            guard after != before else { continue }
             let preservationBefore = sidecarState.info.labelPreservation
-            let preservationAfter: SidecarInfo.LabelPreservation = after.label != before.label ? .managed : preservationBefore
+            guard let change = DecisionChange.make(
+                url: item.primaryURL,
+                before: before,
+                after: after,
+                labelPreservationBefore: preservationBefore
+            ) else { continue }
 
             writeStandalone(
                 item: item,
                 decision: after,
-                labelPreservation: preservationAfter,
+                labelPreservation: change.labelPreservationAfter,
                 info: sidecarState.info,
                 naming: naming,
                 restoring: false
             )
-            changes.append(DecisionChange(
-                url: item.primaryURL,
-                before: before,
-                after: after,
-                labelPreservationBefore: preservationBefore,
-                labelPreservationAfter: preservationAfter
-            ))
+            changes.append(change)
             item.decision = after
             updated.append(item)
             if name.isEmpty { name = action.undoName(from: before, to: after) }
@@ -184,49 +180,28 @@ public final class LightTableSidecarBridge {
         return result
     }
 
-    /// Flushes pending standalone sidecar writes and returns all existing files on disk belonging to `items`:
+    /// Flushes pending sidecar writes and returns all existing files on disk belonging to `items`:
     /// each available item's primary, companion, Live Photo movie, and existing `.xmp` sidecar(s), deduplicated.
     public func transferURLs(for items: [LightTableItem], naming: SidecarNaming) -> [URL] {
-        guard !items.isEmpty else { return [] }
+        let available = items.filter { $0.availability == .available }
+        guard !available.isEmpty else { return [] }
         flushSidecarWrites()
-        let fm = FileManager.default
-        var result: [URL] = []
-        var seen = Set<String>()
 
-        func appendIfPresent(_ url: URL) {
-            guard fm.fileExists(atPath: url.path) else { return }
-            let key = url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
-            if seen.insert(key).inserted {
-                result.append(url)
-            }
-        }
-
-        for item in items where item.availability == .available {
-            let folderURL = item.primaryURL.deletingLastPathComponent()
-            appendIfPresent(item.primaryURL)
-            if let companion = item.companionURL {
-                appendIfPresent(companion)
-            }
-            if let liveVideo = item.livePhotoVideoURL {
-                appendIfPresent(liveVideo)
-            }
-
-            if let liveSource = registry.existingSource(for: folderURL),
-               let photo = liveSource.photo(for: item.primaryURL),
-               let sidecar = photo.sidecar.file {
-                appendIfPresent(sidecar)
-            } else {
-                appendIfPresent(folderURL.appendingPathComponent(naming.fileName(for: item.fileName)))
-                appendIfPresent(folderURL.appendingPathComponent(naming.other.fileName(for: item.fileName)))
-            }
-
-            if let companion = item.companionURL {
-                let companionName = companion.lastPathComponent
-                appendIfPresent(folderURL.appendingPathComponent(naming.fileName(for: companionName)))
-                appendIfPresent(folderURL.appendingPathComponent(naming.other.fileName(for: companionName)))
-            }
-        }
-        return result
+        var flushedFolders = Set<URL>()
+        return OriginalTransfer.urls(
+            for: available.map(OriginalTransfer.TransferItem.init(lightTableItem:)),
+            sidecarIndexForFolder: { folderURL in
+                if let liveSource = registry.existingSource(for: folderURL) {
+                    if flushedFolders.insert(folderURL).inserted {
+                        liveSource.flushSidecarWrites()
+                    }
+                    return liveSource.sidecarIndex()
+                }
+                return SidecarIndex(folder: folderURL)
+            },
+            sidecarNaming: naming,
+            requireOnDisk: true
+        )
     }
 
     /// Primary file URLs to open in external editors (skips missing files).
@@ -265,25 +240,24 @@ public final class LightTableSidecarBridge {
         restoring: Bool
     ) {
         let folderURL = item.primaryURL.deletingLastPathComponent()
-        let label: SidecarEdit.LabelChange = switch labelPreservation {
-        case .managed:
-            decision.label.map { .set($0.name) } ?? .remove
-        case .unknown, .photoMechanicColorClass:
-            .keep
-        }
-        let selectionSets: SidecarEdit.SelectionSetsChange = (info.hasSelectionSets || !decision.sets.isEmpty)
-            ? .replace(Set(decision.sets.map(\.name)))
-            : .keep
-        let edit = SidecarEdit(rating: decision.rating, label: label, selectionSets: selectionSets)
-        let removeIfCreated = restoring && decision.isUndecided && labelPreservation == .managed
+        let edit = SidecarEdit.make(
+            decision: decision,
+            labelPreservation: labelPreservation,
+            hasSelectionSets: info.hasSelectionSets
+        )
+        let removeIfCreated = SidecarEdit.shouldRemoveIfCreatedByUs(
+            restoring: restoring,
+            decision: decision,
+            labelPreservation: labelPreservation
+        )
 
         let rawPrimary = info.file ?? folderURL.appendingPathComponent(naming.fileName(for: item.fileName))
-        let primary = FolderSourceRegistry.canonicalURL(for: rawPrimary)
+        let primary = CanonicalURL.resolve(rawPrimary)
         fallbackWriter.submit(edit, to: SidecarTarget(primary: primary), removeIfCreatedByUs: removeIfCreated)
 
         if let companion = item.companionURL, naming == .fullName {
-            let companionTarget = FolderSourceRegistry.canonicalURL(
-                for: folderURL.appendingPathComponent(SidecarNaming.fullName.fileName(for: companion.lastPathComponent))
+            let companionTarget = CanonicalURL.resolve(
+                folderURL.appendingPathComponent(SidecarNaming.fullName.fileName(for: companion.lastPathComponent))
             )
             fallbackWriter.submit(edit, to: SidecarTarget(primary: companionTarget), removeIfCreatedByUs: removeIfCreated)
         }

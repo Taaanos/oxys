@@ -21,11 +21,7 @@ public final class FolderSourceRegistry {
     public init() {}
 
     nonisolated public static func canonicalURL(for url: URL) -> URL {
-        if let real = realpath(url.path, nil) {
-            defer { free(real) }
-            return URL(fileURLWithPath: String(cString: real)).standardizedFileURL
-        }
-        return url.resolvingSymlinksInPath().standardizedFileURL
+        CanonicalURL.resolve(url)
     }
 
     /// Returns the existing live source for `url`, or creates a new one if none is currently alive.
@@ -663,16 +659,11 @@ public final class FolderSource {
     }
 
     private func sidecarEdit(for photo: Photo) -> SidecarEdit {
-        let label: SidecarEdit.LabelChange = switch photo.sidecar.labelPreservation {
-        case .managed:
-            photo.decision.label.map { .set($0.name) } ?? .remove
-        case .unknown, .photoMechanicColorClass:
-            .keep
-        }
-        let selectionSets: SidecarEdit.SelectionSetsChange = (photo.sidecar.hasSelectionSets || !photo.decision.sets.isEmpty)
-            ? .replace(Set(photo.decision.sets.map(\.name)))
-            : .keep
-        return SidecarEdit(rating: photo.decision.rating, label: label, selectionSets: selectionSets)
+        SidecarEdit.make(
+            decision: photo.decision,
+            labelPreservation: photo.sidecar.labelPreservation,
+            hasSelectionSets: photo.sidecar.hasSelectionSets
+        )
     }
 
     /// Queues the photo's decision for its sidecar. Never blocks: the write happens off the main thread.
@@ -689,20 +680,26 @@ public final class FolderSource {
         let primary = photo.sidecar.file ?? url.appendingPathComponent(sidecarNaming.fileName(for: photo.name))
         // Before the sidecar read reaches this photo an existing file under the other style is not known yet.
         let fallback = photo.sidecar.isRead ? nil : url.appendingPathComponent(sidecarNaming.other.fileName(for: photo.name))
+        let edit = sidecarEdit(for: photo)
+        // Back to "nothing decided": a sidecar we created for this photo goes away again (M-09/Q1).
+        let removeIfCreated = SidecarEdit.shouldRemoveIfCreatedByUs(
+            restoring: restoring,
+            decision: photo.decision,
+            labelPreservation: photo.sidecar.labelPreservation
+        )
         writer.submit(
-            sidecarEdit(for: photo),
+            edit,
             to: SidecarTarget(primary: primary, fallback: fallback),
-            // Back to "nothing decided": a sidecar we created for this photo goes away again (M-09/Q1).
-            removeIfCreatedByUs: restoring && photo.decision.isUndecided && photo.sidecar.labelPreservation == .managed
+            removeIfCreatedByUs: removeIfCreated
         )
         // With `name.ext.xmp` naming the JPEG of a pair has a sidecar of its own, and Lightroom reads that one (V-10/Q1).
         // With `name.xmp` both files share the RAW's sidecar, so there is nothing more to write.
         if let companion = photo.companion, sidecarNaming == .fullName {
             let target = url.appendingPathComponent(SidecarNaming.fullName.fileName(for: companion.url.lastPathComponent))
             writer.submit(
-                sidecarEdit(for: photo),
+                edit,
                 to: SidecarTarget(primary: target),
-                removeIfCreatedByUs: restoring && photo.decision.isUndecided && photo.sidecar.labelPreservation == .managed
+                removeIfCreatedByUs: removeIfCreated
             )
         }
         if photo.sidecar.file == nil, photo.sidecar.isRead {

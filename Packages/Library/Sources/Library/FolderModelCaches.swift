@@ -28,21 +28,27 @@ struct FolderLabelCache: Sendable {
         }
     }
 
-    private static func matches(_ cachedIDs: [ObjectIdentifier], descriptors: [SourceDescriptor]) -> Bool {
-        guard cachedIDs.count == descriptors.count else { return false }
-        for index in descriptors.indices where descriptors[index].id != cachedIDs[index] {
-            return false
+    private static func matches<C: RandomAccessCollection>(
+        _ cachedIDs: [ObjectIdentifier],
+        items: C,
+        id: (C.Element) -> ObjectIdentifier
+    ) -> Bool {
+        guard cachedIDs.count == items.count else { return false }
+        var cachedIndex = 0
+        for item in items {
+            if id(item) != cachedIDs[cachedIndex] { return false }
+            cachedIndex += 1
         }
         return true
     }
 
+    private static func matches(_ cachedIDs: [ObjectIdentifier], descriptors: [SourceDescriptor]) -> Bool {
+        matches(cachedIDs, items: descriptors, id: \.id)
+    }
+
     @MainActor
     private static func matches(_ cachedIDs: [ObjectIdentifier], sources: [FolderSource]) -> Bool {
-        guard cachedIDs.count == sources.count else { return false }
-        for index in sources.indices where ObjectIdentifier(sources[index]) != cachedIDs[index] {
-            return false
-        }
-        return true
+        matches(cachedIDs, items: sources, id: ObjectIdentifier.init)
     }
 
     @MainActor
@@ -53,35 +59,35 @@ struct FolderLabelCache: Sendable {
         }
     }
 
-    mutating func labels(for descriptors: [SourceDescriptor], build: () -> [URL: String]) -> [URL: String] {
-        guard !descriptors.isEmpty else {
+    private mutating func cachedLabels<C: RandomAccessCollection>(
+        for items: C,
+        id: (C.Element) -> ObjectIdentifier,
+        build: () -> [URL: String]
+    ) -> [URL: String] {
+        guard !items.isEmpty else {
             invalidate()
             return [:]
         }
-        if let cached, Self.matches(cached.ids, descriptors: descriptors) {
+        if let cached, Self.matches(cached.ids, items: items, id: id) {
             return cached.labels
         }
         let mapped = build()
         buildCount &+= 1
-        cached = Entry(ids: descriptors.map(\.id), labels: mapped)
+        cached = Entry(ids: items.map(id), labels: mapped)
         return mapped
+    }
+
+    mutating func labels(for descriptors: [SourceDescriptor], build: () -> [URL: String]) -> [URL: String] {
+        cachedLabels(for: descriptors, id: \.id, build: build)
     }
 
     @MainActor
     mutating func labels(for sources: [FolderSource], measure: (() -> [URL: String]) -> [URL: String]) -> [URL: String] {
-        guard !sources.isEmpty else {
-            invalidate()
-            return [:]
+        cachedLabels(for: sources, id: ObjectIdentifier.init) {
+            measure {
+                Self.buildLabels(for: sources)
+            }
         }
-        if let cached, Self.matches(cached.ids, sources: sources) {
-            return cached.labels
-        }
-        let mapped = measure {
-            Self.buildLabels(for: sources)
-        }
-        buildCount &+= 1
-        cached = Entry(ids: sources.map(ObjectIdentifier.init), labels: mapped)
-        return mapped
     }
 
     static func buildLabels(for descriptors: [SourceDescriptor]) -> [URL: String] {
@@ -109,27 +115,14 @@ struct FolderLabelCache: Sendable {
 
     @MainActor
     static func buildLabels(for sources: [FolderSource]) -> [URL: String] {
-        let base = FolderLabeler.labels(for: sources.map(\.canonicalURL))
-        var mapped = base
-        mapped.reserveCapacity(base.count + sources.count * 4)
-        for source in sources {
-            let label = base[source.canonicalURL] ?? source.url.lastPathComponent
-            mapped[source.url] = label
-            let standardized = source.url.standardizedFileURL
-            if standardized != source.url {
-                mapped[standardized] = label
-            }
-            mapped[URL(fileURLWithPath: standardized.path, isDirectory: !standardized.hasDirectoryPath)] = label
-            if let firstPhoto = source.photos.first {
-                let rawDir = firstPhoto.url.deletingLastPathComponent()
-                mapped[rawDir] = label
-                let standardizedDir = rawDir.standardizedFileURL
-                if standardizedDir != rawDir {
-                    mapped[standardizedDir] = label
-                }
-            }
-        }
-        return mapped
+        buildLabels(for: sources.map { source in
+            SourceDescriptor(
+                id: ObjectIdentifier(source),
+                url: source.url,
+                canonicalURL: source.canonicalURL,
+                firstPhotoDirectory: source.photos.first?.url.deletingLastPathComponent()
+            )
+        })
     }
 
     @MainActor

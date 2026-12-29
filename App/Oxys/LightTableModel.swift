@@ -151,17 +151,7 @@ final class LightTableModel {
 
     /// Items targeted by cull, reveal, external editor, and context-menu commands.
     var actionItems: [LightTableItem] {
-        if let previewItem = currentPreviewItem {
-            return [previewItem]
-        }
-        let displayed = state.displayedItems
-        if !state.selectedIDs.isEmpty {
-            return displayed.filter { state.selectedIDs.contains($0.id) }
-        }
-        if let activeID = state.activeID, let active = state.itemsByID[activeID] {
-            return [active]
-        }
-        return []
+        state.actionItems(previewItemID: currentPreviewItem?.id)
     }
 
     var availableActionItems: [LightTableItem] {
@@ -431,43 +421,24 @@ final class LightTableModel {
     }
 
     func invertSelection() {
-        let all = Set(state.displayedIDs)
-        let inverted = all.subtracting(state.selectedIDs)
-        state = state.selecting(inverted, active: state.activeID, anchor: state.selectionAnchorID)
+        state = state.invertingSelection()
         announce("\(state.selectedIDs.count.formatted()) selected")
     }
 
     func deselectActive() {
-        guard let activeID = state.activeID else { return }
-        var next = state.selectedIDs
-        next.remove(activeID)
-        state = state.selecting(next, active: activeID, anchor: state.selectionAnchorID)
+        state = state.deselectingActive()
     }
 
     func stepGrid(_ move: GridGeometry.Move) {
-        let ids = state.displayedIDs
-        guard !ids.isEmpty else { return }
-        let currentIndex = state.activeID.flatMap { ids.firstIndex(of: $0) } ?? 0
-        let targetIndex = currentGridGeometry.moved(from: currentIndex, move, count: ids.count)
-        let targetID = ids[targetIndex]
-        state = state.activating(targetID, clearSelection: false)
+        state = state.steppingGrid(move, geometry: currentGridGeometry)
     }
 
     func extendGrid(_ move: GridGeometry.Move) {
-        let ids = state.displayedIDs
-        guard !ids.isEmpty else { return }
-        let currentIndex = state.activeID.flatMap { ids.firstIndex(of: $0) } ?? 0
-        let targetIndex = currentGridGeometry.moved(from: currentIndex, move, count: ids.count)
-        let anchorID = state.selectionAnchorID ?? ids[currentIndex]
-        let anchorIndex = ids.firstIndex(of: anchorID) ?? currentIndex
-        let range = min(anchorIndex, targetIndex)...max(anchorIndex, targetIndex)
-        state = state.selecting(Set(ids[range]), active: ids[targetIndex], anchor: anchorID)
+        state = state.extendingGrid(move, geometry: currentGridGeometry)
     }
 
     func stepGridEdge(first: Bool) {
-        let ids = state.displayedIDs
-        guard let target = first ? ids.first : ids.last else { return }
-        state = state.activating(target, clearSelection: false)
+        state = state.steppingEdge(first: first)
     }
 
     // MARK: - Sequence Preview
@@ -497,21 +468,17 @@ final class LightTableModel {
     }
 
     func stepPreview(by delta: Int) {
-        let ids = state.displayedIDs
-        guard !ids.isEmpty else { return }
-        let currentIndex = previewItemID.flatMap { ids.firstIndex(of: $0) } ?? 0
-        let nextIndex = min(max(currentIndex + delta, 0), ids.count - 1)
-        let target = ids[nextIndex]
-        guard target != previewItemID else { return }
-        previewItemID = target
-        state = state.activating(target, clearSelection: false)
+        let result = state.steppingPreview(from: previewItemID, by: delta)
+        guard result.previewID != previewItemID else { return }
+        previewItemID = result.previewID
+        state = result.state
     }
 
     func jumpPreview(first: Bool) {
-        let ids = state.displayedIDs
-        guard let target = first ? ids.first : ids.last else { return }
+        let result = state.jumpingPreview(first: first)
+        guard let target = result.previewID else { return }
         previewItemID = target
-        state = state.activating(target, clearSelection: false)
+        state = result.state
     }
 
     func cacheVideoDuration(_ duration: VideoDuration, for id: LightTableItemID) {
@@ -542,43 +509,20 @@ final class LightTableModel {
 
     func undo() {
         guard let action = undoTimeline.popUndo() else { return }
-        switch action {
-        case .table(let step):
-            state = state.restoring(step.before)
-            if let previewItemID, state.itemsByID[previewItemID] == nil {
-                if let fallback = state.activeID {
-                    self.previewItemID = fallback
-                } else {
-                    closePreview()
-                }
-            }
-            bumpRevision()
-            scheduleSave()
-            let phrase = "Undid \(step.name)"
-            HUD.shared.show(phrase)
-            announce(phrase)
-        case .cull(let step):
-            let byURL = Dictionary(state.itemsByID.values.map { ($0.primaryURL, $0) }, uniquingKeysWith: { first, _ in first })
-            let updated = sidecarBridge.restore(step, forward: false, itemsByURL: byURL, naming: SessionModel.configuredNaming)
-            var next = state
-            for item in updated {
-                next = next.updatingDecision(item.decision, for: item.id)
-            }
-            state = next
-            cullPulse += 1
-            bumpRevision()
-            scheduleSave()
-            let phrase = "Undid \(step.name)"
-            HUD.shared.show(phrase)
-            announce(phrase)
-        }
+        applyTimelineStep(action, forward: false)
     }
 
     func redo() {
         guard let action = undoTimeline.popRedo() else { return }
+        applyTimelineStep(action, forward: true)
+    }
+
+    private func applyTimelineStep(_ action: LightTableUndoTimeline.Action, forward: Bool) {
+        let verb = forward ? "Redid" : "Undid"
+        let stepName: String
         switch action {
         case .table(let step):
-            state = state.restoring(step.after)
+            state = state.restoring(forward ? step.after : step.before)
             if let previewItemID, state.itemsByID[previewItemID] == nil {
                 if let fallback = state.activeID {
                     self.previewItemID = fallback
@@ -586,26 +530,23 @@ final class LightTableModel {
                     closePreview()
                 }
             }
-            bumpRevision()
-            scheduleSave()
-            let phrase = "Redid \(step.name)"
-            HUD.shared.show(phrase)
-            announce(phrase)
+            stepName = step.name
         case .cull(let step):
             let byURL = Dictionary(state.itemsByID.values.map { ($0.primaryURL, $0) }, uniquingKeysWith: { first, _ in first })
-            let updated = sidecarBridge.restore(step, forward: true, itemsByURL: byURL, naming: SessionModel.configuredNaming)
+            let updated = sidecarBridge.restore(step, forward: forward, itemsByURL: byURL, naming: SessionModel.configuredNaming)
             var next = state
             for item in updated {
                 next = next.updatingDecision(item.decision, for: item.id)
             }
             state = next
             cullPulse += 1
-            bumpRevision()
-            scheduleSave()
-            let phrase = "Redid \(step.name)"
-            HUD.shared.show(phrase)
-            announce(phrase)
+            stepName = step.name
         }
+        bumpRevision()
+        scheduleSave()
+        let phrase = "\(verb) \(stepName)"
+        HUD.shared.show(phrase)
+        announce(phrase)
     }
 
     // MARK: - Hand-off (Reveal, External Editor, Export)

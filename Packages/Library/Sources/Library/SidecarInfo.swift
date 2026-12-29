@@ -181,3 +181,30 @@ extension Decision {
         self.init(rating: props.rating ?? 0, label: label, sets: SelectionSet.extract(from: props))
     }
 }
+
+public extension SidecarEdit {
+    static func make(
+        decision: Decision,
+        labelPreservation: SidecarInfo.LabelPreservation,
+        hasSelectionSets: Bool
+    ) -> SidecarEdit {
+        let label: SidecarEdit.LabelChange = switch labelPreservation {
+        case .managed:
+            decision.label.map { .set($0.name) } ?? .remove
+        case .unknown, .photoMechanicColorClass:
+            .keep
+        }
+        let selectionSets: SidecarEdit.SelectionSetsChange = (hasSelectionSets || !decision.sets.isEmpty)
+            ? .replace(Set(decision.sets.map(\.name)))
+            : .keep
+        return SidecarEdit(rating: decision.rating, label: label, selectionSets: selectionSets)
+    }
+
+    static func shouldRemoveIfCreatedByUs(
+        restoring: Bool,
+        decision: Decision,
+        labelPreservation: SidecarInfo.LabelPreservation
+    ) -> Bool {
+        restoring && decision.isUndecided && labelPreservation == .managed
+    }
+}

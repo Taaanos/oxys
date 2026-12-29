@@ -392,4 +392,40 @@ struct LightTableTests {
             }
         }
     }
+
+    @Test func pureSelectionNavigationSubtitleAndAccessibilityLabels() {
+        let items = (1...4).map { n in
+            LightTableItem(
+                primaryURL: URL(fileURLWithPath: "/tmp/LT_\(n).ARW"),
+                format: .arw,
+                decision: n == 1 ? Decision(rating: 4, label: .green) : .none,
+                availability: n == 4 ? .missing : .available
+            )
+        }
+        let geometry = LightTableLayoutGeometry(columnsMode: .two, step: GridGeometry.defaultStep, width: 600)
+        var state = LightTableState(items: items, sort: LightTableSort(field: .rating, direction: .descending), columns: .two)
+        state = state.activating(items[0].id, clearSelection: false)
+        state = state.extendingGrid(.right, geometry: geometry)
+        #expect(state.selectedIDs == Set([items[0].id, items[1].id]))
+        #expect(state.activeID == items[1].id)
+
+        state = state.invertingSelection()
+        #expect(state.selectedIDs == Set([items[2].id, items[3].id]))
+
+        state = state.activating(items[2].id, clearSelection: false).deselectingActive()
+        #expect(state.selectedIDs == Set([items[3].id]))
+
+        let stepped = state.steppingPreview(from: items[0].id, by: 2)
+        #expect(stepped.previewID == items[2].id)
+        #expect(stepped.state.activeID == items[2].id)
+
+        let jumped = state.jumpingPreview(first: false)
+        #expect(jumped.previewID == items[3].id)
+
+        #expect(state.subtitle(isPreviewing: false) == "4 items · 1 selected · Rating (↓)")
+        #expect(state.subtitle(isPreviewing: true) == "4 items · Rating (↓)")
+        #expect(LightTableSort.custom.displayTitle == "Custom Order")
+        #expect(items[0].cellLabel(sequenceIndex: 0, totalCount: 4) == "Position 1 of 4, LT_1.ARW, 4 stars, green label")
+        #expect(items[3].cellLabel(sequenceIndex: 3, totalCount: 4) == "Position 4 of 4, LT_4.ARW, missing file")
+    }
 }

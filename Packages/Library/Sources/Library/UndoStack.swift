@@ -19,6 +19,24 @@ public struct DecisionChange: Sendable, Hashable {
         self.labelPreservationBefore = labelPreservationBefore
         self.labelPreservationAfter = labelPreservationAfter
     }
+
+    /// Returns nil when `after == before`; otherwise records label preservation transitioning to `.managed` on label edits.
+    public static func make(
+        url: URL,
+        before: Decision,
+        after: Decision,
+        labelPreservationBefore: SidecarInfo.LabelPreservation
+    ) -> DecisionChange? {
+        guard after != before else { return nil }
+        let labelPreservationAfter: SidecarInfo.LabelPreservation = after.label != before.label ? .managed : labelPreservationBefore
+        return DecisionChange(
+            url: url,
+            before: before,
+            after: after,
+            labelPreservationBefore: labelPreservationBefore,
+            labelPreservationAfter: labelPreservationAfter
+        )
+    }
 }
 
 /// One undoable action. A key press on a group of photos is one step (G-5).
@@ -35,42 +53,36 @@ public struct UndoStep: Sendable, Hashable {
 
 /// The undo and redo history of the open folder (M-09/Q3). Pure value logic; `FolderModel` applies the steps.
 public struct UndoStack: Sendable {
-    public private(set) var undoSteps: [UndoStep] = []
-    public private(set) var redoSteps: [UndoStep] = []
+    private var history = HistoryStack<UndoStep>(limit: limit)
 
     /// Old steps fall off the bottom; a day of culling is a few thousand keys at most.
     public static let limit = 10_000
 
     public init() {}
 
-    public var undoName: String? { undoSteps.last?.name }
-    public var redoName: String? { redoSteps.last?.name }
+    public var undoSteps: [UndoStep] { history.undoSteps }
+    public var redoSteps: [UndoStep] { history.redoSteps }
+    public var undoName: String? { history.undoSteps.last?.name }
+    public var redoName: String? { history.redoSteps.last?.name }
 
     /// A new action ends the redo history.
     public mutating func record(_ step: UndoStep) {
         guard !step.changes.isEmpty else { return }
-        undoSteps.append(step)
-        if undoSteps.count > Self.limit { undoSteps.removeFirst(undoSteps.count - Self.limit) }
-        redoSteps.removeAll()
+        history.record(step)
     }
 
     /// Takes the step to undo; it becomes the next redo.
     public mutating func popUndo() -> UndoStep? {
-        guard let step = undoSteps.popLast() else { return nil }
-        redoSteps.append(step)
-        return step
+        history.popUndo()
     }
 
     /// Takes the step to redo; it becomes the next undo.
     public mutating func popRedo() -> UndoStep? {
-        guard let step = redoSteps.popLast() else { return nil }
-        undoSteps.append(step)
-        return step
+        history.popRedo()
     }
 
     public mutating func removeAll() {
-        undoSteps.removeAll()
-        redoSteps.removeAll()
+        history.removeAll()
     }
 }
 

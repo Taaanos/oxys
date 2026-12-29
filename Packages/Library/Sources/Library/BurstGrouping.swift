@@ -228,52 +228,38 @@ public struct BurstExpansionState: Sendable, Equatable {
         case collapsed
     }
 
-    public private(set) var defaultMode: DefaultMode
+    private var storage: ExpansionState<Int>
+
+    public var defaultMode: DefaultMode { storage.defaultExpanded ? .expanded : .collapsed }
     /// Burst IDs whose state differs from `defaultMode`.
-    public private(set) var overrides: Set<Int>
+    public var overrides: Set<Int> { storage.overrides }
 
     public init(defaultMode: DefaultMode = .expanded, overrides: Set<Int> = []) {
-        self.defaultMode = defaultMode
-        self.overrides = overrides
+        self.storage = ExpansionState(defaultExpanded: defaultMode == .expanded, overrides: overrides)
     }
 
     public func isCollapsed(_ burstID: Int) -> Bool {
-        switch defaultMode {
-        case .expanded: overrides.contains(burstID)
-        case .collapsed: !overrides.contains(burstID)
-        }
+        storage.isCollapsed(burstID)
     }
 
     public func areAllCollapsed(in burstIDs: Set<Int>) -> Bool {
-        guard !burstIDs.isEmpty else { return defaultMode == .collapsed }
-        return burstIDs.allSatisfy { isCollapsed($0) }
+        storage.areAllCollapsed(in: burstIDs)
     }
 
     public mutating func toggle(_ burstID: Int) {
-        if overrides.contains(burstID) {
-            overrides.remove(burstID)
-        } else {
-            overrides.insert(burstID)
-        }
+        storage.toggle(burstID)
     }
 
     public mutating func setExpanded(_ burstID: Int) {
-        switch defaultMode {
-        case .expanded: overrides.remove(burstID)
-        case .collapsed: overrides.insert(burstID)
-        }
+        storage.setExpanded(burstID)
     }
 
     public mutating func setCollapsed(_ burstID: Int) {
-        switch defaultMode {
-        case .expanded: overrides.insert(burstID)
-        case .collapsed: overrides.remove(burstID)
-        }
+        storage.setCollapsed(burstID)
     }
 
     public mutating func setAll(_ mode: DefaultMode) {
-        defaultMode = mode
-        overrides.removeAll()
+        storage.setAll(expanded: mode == .expanded)
     }
 
     @discardableResult
@@ -284,7 +270,7 @@ public struct BurstExpansionState: Sendable, Equatable {
     }
 
     public mutating func resetOverrides() {
-        overrides.removeAll()
+        storage.resetOverrides()
     }
 }
 

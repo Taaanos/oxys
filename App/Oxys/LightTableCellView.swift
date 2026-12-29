@@ -213,19 +213,12 @@ final class LightTableCellView: NSView {
             badges.content = .badges(decision: content.item.decision, isPair: content.item.isPair, isOnLightTable: false)
         }
 
-        let positionText = "Position \(content.sequenceIndex + 1) of \(content.totalCount)"
-        let parts: [String] = [
-            positionText,
-            content.item.fileName,
-            isMissing ? "missing file" : nil,
-            !isMissing && content.isFailed ? "no preview" : nil,
-            content.item.isVideo ? "video" : nil,
-            content.item.isVideo ? content.videoDuration?.spokenSummary : nil,
-            content.item.isPair ? "RAW and JPEG" : nil,
-            content.item.isLivePhoto ? "Live Photo" : nil,
-            content.item.decision.isUndecided ? nil : content.item.decision.summary,
-        ].compactMap { $0 }
-        setAccessibilityLabel(parts.joined(separator: ", "))
+        setAccessibilityLabel(content.item.cellLabel(
+            sequenceIndex: content.sequenceIndex,
+            totalCount: content.totalCount,
+            videoDuration: content.videoDuration,
+            isFailed: content.isFailed
+        ))
         setAccessibilitySelected(content.isActive || content.isSelected)
         needsLayout = true
     }

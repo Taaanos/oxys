@@ -35,6 +35,21 @@ public struct GridProjectionSnapshot: Sendable, Equatable {
         indexByURL[url]
     }
 
+    /// Resolves target URLs to visible Grid cell cover photos, deduplicating collapsed stack members.
+    public func coverPhotos(for urls: [URL], lookup: (URL) -> Photo?) -> [Photo] {
+        var result: [Photo] = []
+        var seen = Set<URL>()
+        for url in urls {
+            if let index = indexByURL[url], entries.indices.contains(index) {
+                let cover = entries[index].photo
+                if seen.insert(cover.url).inserted { result.append(cover) }
+            } else if let photo = lookup(url), seen.insert(photo.url).inserted {
+                result.append(photo)
+            }
+        }
+        return result
+    }
+
     public static func build(
         revision: Int,
         shown: [Photo],

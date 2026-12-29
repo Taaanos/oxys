@@ -112,3 +112,25 @@ import Testing
     #expect(GridThumbnailTier.medium.fallbackTiers == [.large, .standard])
     #expect(GridThumbnailTier.large.fallbackTiers == [.medium, .standard])
 }
+
+@Test func trackMetricsAlignsGridLightTableAndSectionGeometry() {
+    let grid = GridGeometry(itemSize: 120, width: 420, spacing: 8, inset: 12, trailingInset: 20)
+    let metrics = grid.trackMetrics
+    #expect(grid.frame(of: 4) == metrics.frame(of: 4))
+    #expect(grid.visibleRange(offset: 100, height: 220, count: 11) == metrics.visibleRange(offset: 100, height: 220, count: 11))
+    #expect(grid.moved(from: 6, .down, count: 11) == metrics.moved(from: 6, .down, count: 11))
+
+    let lightTable = LightTableLayoutGeometry(columnsMode: .auto, step: 0, width: 420)
+    #expect(lightTable.frame(of: 2) == lightTable.trackMetrics.frame(of: 2))
+    #expect(lightTable.visibleRange(offset: -20, height: 300, count: 5) == 0..<5)
+    #expect(lightTable.moved(from: 1, .down, count: 4) == 3)
+
+    let sectionGeo = GridSectionGeometry(
+        base: grid,
+        inputs: [.init(id: .similarityGroup(1), title: "Group 1", path: "Test", itemRange: 0..<5)]
+    )
+    let sec = sectionGeo.sections[0]
+    #expect(sec.rowCount == metrics.rows(count: 5))
+    #expect(sectionGeo.frame(of: 3) == metrics.frame(of: 3, topY: sec.itemsTopY))
+    #expect(sectionGeo.rowOrigin(of: 4) == metrics.rowOrigin(of: 4, topY: sec.itemsTopY))
+}

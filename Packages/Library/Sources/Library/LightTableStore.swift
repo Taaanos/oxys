@@ -49,10 +49,7 @@ public final class LightTableStore: Sendable {
     public func load(
         fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
     ) -> LightTableState {
-        guard let data = try? Data(contentsOf: fileURL) else { return LightTableState() }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let snapshot = try? decoder.decode(LightTablePersistenceSnapshot.self, from: data),
+        guard let snapshot = AtomicJSONFile.read(LightTablePersistenceSnapshot.self, from: fileURL),
               snapshot.version == LightTablePersistenceSnapshot.currentVersion
         else { return LightTableState() }
 
@@ -75,19 +72,6 @@ public final class LightTableStore: Sendable {
             sort: state.sort,
             items: orderedItems
         )
-        do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(snapshot)
-            try data.write(to: fileURL, options: .atomic)
-            return true
-        } catch {
-            return false
-        }
+        return AtomicJSONFile.write(snapshot, to: fileURL, prettyPrinted: true)
     }
 }

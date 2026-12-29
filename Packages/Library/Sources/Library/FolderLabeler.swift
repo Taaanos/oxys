@@ -89,6 +89,15 @@ public enum FolderLabeler {
         return result
     }
 
+    /// Looks up a folder label across raw, standardized, and non-directory URL forms, falling back to `lastPathComponent`.
+    public static func label(for folderURL: URL, in labels: [URL: String]) -> String {
+        if let hit = labels[folderURL] { return hit }
+        let standardized = folderURL.standardizedFileURL
+        if let hit = labels[standardized] { return hit }
+        let nonDir = URL(fileURLWithPath: standardized.path, isDirectory: false)
+        return labels[nonDir] ?? standardized.lastPathComponent
+    }
+
     private static func pathSegments(for path: String) -> [Substring] {
         let components = path.split(separator: "/", omittingEmptySubsequences: true)
         return components.isEmpty ? ["/"] : components

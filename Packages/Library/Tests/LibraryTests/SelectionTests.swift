@@ -142,4 +142,17 @@ import Testing
         selection.retain([photo(b)])
         #expect(selection.urls == [b])
     }
+
+    @Test func orderedSelectionToggleExtendInvertAndRetain() {
+        var selection = OrderedSelection<Int>()
+        let ordered = [10, 20, 30, 40, 50]
+        selection.toggle(20)
+        #expect(selection.ids == [20] && selection.anchor == 20)
+        selection.extend(to: 40, from: nil, in: ordered)
+        #expect(selection.ids == [20, 30, 40])
+        selection.invert(ordered)
+        #expect(selection.ids == [10, 50])
+        selection.retain([10, 30])
+        #expect(selection.ids == [10] && selection.anchor == nil)
+    }
 }

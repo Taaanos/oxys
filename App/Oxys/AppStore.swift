@@ -320,34 +320,33 @@ final class AppStore {
         NSApp.activate()
     }
 
-    func openInNewTab(_ target: OpenTarget?, relativeTo parent: NSWindow? = nil) {
+    private func enqueueOpen(
+        destination: PendingOpen.Destination?,
+        placement: WindowPlacement,
+        followUpTabs: [[URL]] = []
+    ) {
         if !isRestoringWorkspace { clearPendingRestorePrompt() }
-        let anchor = parent ?? activeSession?.attachedWindow ?? openSessions.first?.attachedWindow
-        pendingOpens.append(PendingOpen(destination: target.map(PendingOpen.Destination.target), placement: .newTab(parent: anchor)))
+        pendingOpens.append(PendingOpen(destination: destination, placement: placement, followUpTabs: followUpTabs))
         openSwiftUIWindow?()
         NSApp.activate()
+    }
+
+    func openInNewTab(_ target: OpenTarget?, relativeTo parent: NSWindow? = nil) {
+        let anchor = parent ?? activeSession?.attachedWindow ?? openSessions.first?.attachedWindow
+        enqueueOpen(destination: target.map(PendingOpen.Destination.target), placement: .newTab(parent: anchor))
     }
 
     func openInNewWindow(_ target: OpenTarget?, followUpTabs: [[URL]] = []) {
-        if !isRestoringWorkspace { clearPendingRestorePrompt() }
-        pendingOpens.append(PendingOpen(destination: target.map(PendingOpen.Destination.target), placement: .newWindow, followUpTabs: followUpTabs))
-        openSwiftUIWindow?()
-        NSApp.activate()
+        enqueueOpen(destination: target.map(PendingOpen.Destination.target), placement: .newWindow, followUpTabs: followUpTabs)
     }
 
     func openFoldersInNewTab(_ urls: [URL], relativeTo parent: NSWindow? = nil) {
-        if !isRestoringWorkspace { clearPendingRestorePrompt() }
         let anchor = parent ?? activeSession?.attachedWindow ?? openSessions.first?.attachedWindow
-        pendingOpens.append(PendingOpen(destination: .folders(urls), placement: .newTab(parent: anchor)))
-        openSwiftUIWindow?()
-        NSApp.activate()
+        enqueueOpen(destination: .folders(urls), placement: .newTab(parent: anchor))
     }
 
     func openFoldersInNewWindow(_ urls: [URL], followUpTabs: [[URL]] = []) {
-        if !isRestoringWorkspace { clearPendingRestorePrompt() }
-        pendingOpens.append(PendingOpen(destination: .folders(urls), placement: .newWindow, followUpTabs: followUpTabs))
-        openSwiftUIWindow?()
-        NSApp.activate()
+        enqueueOpen(destination: .folders(urls), placement: .newWindow, followUpTabs: followUpTabs)
     }
 
     func mergeCandidateSessions(for active: SessionModel) -> [SessionModel] {

@@ -2,30 +2,6 @@ import AppKit
 import Imaging
 import Library
 
-extension Photo {
-    /// What VoiceOver says for a cell: "name, RAW and JPEG, burst 2 of 5, 3 stars, red label" (Grid and the film strip).
-    var cellLabel: String { cellLabel(burst: nil) }
-
-    func cellLabel(burst: BurstMember? = nil, videoDuration: VideoDuration? = nil, livePhoto: LivePhotoCellState? = nil, isOnLightTable: Bool = false) -> String {
-        let livePhrase: String? = switch livePhoto {
-        case .collapsed: "Live Photo"
-        case .expandedStill: "Live Photo, expanded"
-        case .expandedVideo: "Live Photo video"
-        case nil: isLivePhoto ? "Live Photo" : nil
-        }
-        return [
-            name,
-            isVideo ? "video" : nil,
-            isVideo ? videoDuration?.spokenSummary : nil,
-            livePhrase,
-            isPair ? "RAW and JPEG" : nil,
-            burst?.spokenSummary,
-            isOnLightTable ? "on Light Table" : nil,
-            decision.isUndecided ? nil : decision.summary,
-        ].compactMap { $0 }.joined(separator: ", ")
-    }
-}
-
 final class GridItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("grid-item")
     override func loadView() { view = GridCellView() }

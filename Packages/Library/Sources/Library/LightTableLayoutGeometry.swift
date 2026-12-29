@@ -95,66 +95,46 @@ public struct LightTableLayoutGeometry: Sendable, Equatable {
         }
     }
 
-    public var rowPitch: CGFloat { itemSize + effectiveRowSpacing }
-
-    public func rows(count: Int) -> Int {
-        guard count > 0 else { return 0 }
-        return (count + columns - 1) / columns
-    }
-
-    public func rowOrigin(of index: Int) -> CGFloat {
-        effectiveInsetTop + CGFloat(max(0, index) / columns) * rowPitch
-    }
-
-    public func frame(of index: Int) -> CGRect {
-        let clamped = max(0, index)
-        let col = clamped % columns
-        let size = itemSize
-        return CGRect(
-            x: originX + CGFloat(col) * (size + effectiveSpacing),
-            y: rowOrigin(of: clamped),
-            width: size,
-            height: size
+    public var trackMetrics: GridTrackMetrics {
+        GridTrackMetrics(
+            columns: columns,
+            itemSize: itemSize,
+            columnSpacing: effectiveSpacing,
+            rowSpacing: effectiveRowSpacing,
+            originX: originX,
+            topInset: effectiveInsetTop,
+            bottomInset: effectiveInsetTop
         )
     }
 
+    public var rowPitch: CGFloat { trackMetrics.rowPitch }
+
+    public func rows(count: Int) -> Int {
+        trackMetrics.rows(count: count)
+    }
+
+    public func rowOrigin(of index: Int) -> CGFloat {
+        trackMetrics.rowOrigin(of: index)
+    }
+
+    public func frame(of index: Int) -> CGRect {
+        trackMetrics.frame(of: index)
+    }
+
     public func contentHeight(count: Int) -> CGFloat {
-        guard count > 0 else { return 0 }
-        return 2 * effectiveInsetTop + CGFloat(rows(count: count)) * rowPitch - effectiveRowSpacing
+        trackMetrics.contentHeight(count: count)
     }
 
     public func visibleRange(offset: CGFloat, height: CGFloat, count: Int) -> Range<Int> {
-        guard count > 0, height > 0 else { return 0..<0 }
-        let pitch = max(rowPitch, 1)
-        let top = effectiveInsetTop
-        let firstRow = max(Int(((offset - top) / pitch).rounded(.down)), 0)
-        let lastRow = max(Int(((offset + height - top) / pitch).rounded(.down)), 0)
-        let lower = min(firstRow * columns, count)
-        let upper = min((lastRow + 1) * columns, count)
-        return lower..<max(upper, lower)
+        trackMetrics.visibleRange(offset: offset, height: height, count: count)
     }
 
     public func indices(in rect: CGRect, count: Int) -> Range<Int> {
-        visibleRange(offset: rect.minY, height: rect.height, count: count)
+        trackMetrics.indices(in: rect, count: count)
     }
 
     public func moved(from index: Int, _ move: GridGeometry.Move, count: Int) -> Int {
-        guard count > 0 else { return index }
-        let clamped = min(max(index, 0), count - 1)
-        let colCount = columns
-        switch move {
-        case .left:
-            return max(clamped - 1, 0)
-        case .right:
-            return min(clamped + 1, count - 1)
-        case .up:
-            return clamped - colCount >= 0 ? clamped - colCount : clamped
-        case .down:
-            let below = clamped + colCount
-            if below < count { return below }
-            let lastRow = (count - 1) / colCount
-            return clamped / colCount < lastRow ? count - 1 : clamped
-        }
+        trackMetrics.moved(from: index, move, count: count)
     }
 
     /// Maps a drop point in collection-view coordinates to an insertion slot index in `0...count`.

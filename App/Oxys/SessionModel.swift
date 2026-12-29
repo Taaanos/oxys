@@ -526,7 +526,7 @@ final class SessionModel: Identifiable {
     func open(_ target: OpenTarget) {
         if target.isPhotoLaunch {
             if folder.content == .photos,
-               folder.folder?.resolvingSymlinksInPath().standardizedFileURL == target.folder.resolvingSymlinksInPath().standardizedFileURL,
+               folder.folder.map(CanonicalURL.resolve) == CanonicalURL.resolve(target.folder),
                folder.focus(names: target.focusedNames) {
                 commands.mode = .grid
         resetModeTransition(to: .grid)
@@ -1088,17 +1088,7 @@ final class SessionModel: Identifiable {
             let targetURLs: [URL] = folder.selection.isEmpty
                 ? (folder.currentURL.map { [$0] } ?? [])
                 : folder.cullTargets
-            var result: [Photo] = []
-            var seen = Set<URL>()
-            for url in targetURLs {
-                if let index = projection.indexByURL[url], projection.entries.indices.contains(index) {
-                    let cover = projection.entries[index].photo
-                    if seen.insert(cover.url).inserted { result.append(cover) }
-                } else if let photo = folder.photo(for: url), seen.insert(photo.url).inserted {
-                    result.append(photo)
-                }
-            }
-            return result
+            return projection.coverPhotos(for: targetURLs) { folder.photo(for: $0) }
         case .loupe:
             return fileActionTargets.compactMap { folder.photo(for: $0) }
         case .compare:

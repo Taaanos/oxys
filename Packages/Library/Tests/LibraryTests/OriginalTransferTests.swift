@@ -275,3 +275,57 @@ private struct SeededRNG {
         }
     }
 }
+
+@Suite @MainActor struct LightTableTransferAndSidecarPrimitiveTests {
+    @Test func lightTableTransferURLsUsesSidecarIndexForAlsoPresentAndCaseInsensitiveMatch() throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        let raw = try folder.add("IMG_0010.ARW")
+        let upperXMP = try folder.add("IMG_0010.XMP")
+        let fullXMP = try folder.add("IMG_0010.ARW.xmp")
+
+        let bridge = LightTableSidecarBridge(registry: FolderSourceRegistry())
+        let item = LightTableItem(primaryURL: raw, format: .arw)
+        let transferred = bridge.transferURLs(for: [item], naming: .stem)
+
+        let expected = Set([raw, upperXMP, fullXMP].map(CanonicalURL.resolve))
+        #expect(Set(transferred.map(CanonicalURL.resolve)) == expected)
+        #expect(transferred.count == 3)
+    }
+
+    @Test func sidecarEditAndDecisionChangePreserveExternalLabelsAndSelectionSets() {
+        let url = URL(fileURLWithPath: "/tmp/shot.ARW")
+        let before = Decision(rating: 0, label: nil, sets: [SelectionSet("Keep")!])
+        let afterSameLabel = Decision(rating: 3, label: nil, sets: [SelectionSet("Keep")!])
+        let afterNewLabel = Decision(rating: 3, label: .red, sets: [SelectionSet("Keep")!])
+
+        let preserved = DecisionChange.make(
+            url: url,
+            before: before,
+            after: afterSameLabel,
+            labelPreservationBefore: .unknown("Select")
+        )
+        #expect(preserved?.labelPreservationAfter == .unknown("Select"))
+
+        let managed = DecisionChange.make(
+            url: url,
+            before: before,
+            after: afterNewLabel,
+            labelPreservationBefore: .unknown("Select")
+        )
+        #expect(managed?.labelPreservationAfter == .managed)
+        #expect(DecisionChange.make(url: url, before: before, after: before, labelPreservationBefore: .managed) == nil)
+
+        let editKeep = SidecarEdit.make(decision: afterSameLabel, labelPreservation: .unknown("Select"), hasSelectionSets: false)
+        #expect(editKeep.label == .keep)
+        #expect(editKeep.selectionSets == .replace(["Keep"]))
+        #expect(SidecarEdit.shouldRemoveIfCreatedByUs(restoring: true, decision: .none, labelPreservation: .managed))
+        #expect(!SidecarEdit.shouldRemoveIfCreatedByUs(restoring: true, decision: .none, labelPreservation: .unknown("Select")))
+    }
+
+    @Test func folderLabelLookupHandlesNonDirectoryKeyFallback() {
+        let dir = URL(fileURLWithPath: "/Volumes/Shoot/Day1", isDirectory: true)
+        let nonDir = URL(fileURLWithPath: "/Volumes/Shoot/Day1", isDirectory: false)
+        #expect(FolderLabeler.label(for: dir, in: [nonDir: "Day 1"]) == "Day 1")
+        #expect(FolderLabeler.label(for: dir, in: [:]) == "Day1")
+    }
+}

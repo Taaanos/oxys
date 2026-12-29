@@ -263,11 +263,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
     }
 
     private static func canonicalFolderPath(_ url: URL) -> String {
-        if let real = realpath(url.path, nil) {
-            defer { free(real) }
-            return String(cString: real)
-        }
-        return url.resolvingSymlinksInPath().standardizedFileURL.path
+        CanonicalURL.path(for: url)
     }
 
     /// `photos` is in capture-time order. Returns the photos to show, in display order. `keeping` stays in the
@@ -277,12 +273,7 @@ public struct PhotoFilter: Sendable, Equatable, Codable {
             var result = photos
             if isNarrowing { result = photos.filter { matches($0) || $0.url == keeping } }
             func folderLabel(for photo: Photo) -> String {
-                let dir = photo.url.deletingLastPathComponent()
-                if let hit = folderLabels[dir] { return hit }
-                let standardized = dir.standardizedFileURL
-                if let hit = folderLabels[standardized] { return hit }
-                let nonDir = URL(fileURLWithPath: standardized.path, isDirectory: false)
-                return folderLabels[nonDir] ?? standardized.lastPathComponent
+                FolderLabeler.label(for: photo.url.deletingLastPathComponent(), in: folderLabels)
             }
             func isBeforeByFolder(_ a: Photo, _ b: Photo) -> Bool {
                 let folderOrder = folderLabel(for: a).localizedStandardCompare(folderLabel(for: b))

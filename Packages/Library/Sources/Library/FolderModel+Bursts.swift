@@ -153,26 +153,12 @@ extension FolderModel {
 
     /// Extends the Grid selection to `index` in `gridEntries`.
     public func extendSelectionInGrid(toIndex index: Int) {
-        let shown = gridEntries.map(\.photo)
-        guard shown.indices.contains(index) else { return }
-        let fromURL = currentURL
-        mutateSelection { $0.extend(to: shown[index].url, from: fromURL, in: shown) }
-        assignCurrentURL(shown[index].url)
+        applyExtendSelection(toIndex: index, in: gridEntries.map(\.photo))
     }
 
     /// Handles a Grid click across `gridEntries` so range selection never selects hidden frames inside collapsed bursts.
     public func clickInGrid(_ url: URL, mode: ClickMode) {
-        let shown = gridEntries.map(\.photo)
-        guard shown.contains(where: { $0.url == url }) else { return }
-        let fromURL = currentURL
-        mutateSelection { selection in
-            switch mode {
-            case .replace: selection.select(only: url)
-            case .toggle: selection.toggle(url)
-            case .range: selection.extend(to: url, from: fromURL, in: shown)
-            }
-        }
-        assignCurrentURL(url)
+        applyClick(url, mode: mode, in: gridEntries.map(\.photo))
     }
 
     /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst in Grid, including collapsed stacks.

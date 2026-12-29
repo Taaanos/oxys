@@ -45,7 +45,7 @@ public struct OpenTarget: Sendable, Equatable {
         for url in urls where url.isFileURL {
             if classify(url) == .folder {
                 let standardized = url.standardizedFileURL
-                let canonical = FolderSourceRegistry.canonicalURL(for: standardized)
+                let canonical = CanonicalURL.resolve(standardized)
                 if seenFolders.insert(canonical).inserted {
                     folderURLs.append(standardized)
                 }
@@ -61,7 +61,7 @@ public struct OpenTarget: Sendable, Equatable {
             guard !name.hasPrefix("."),
                   PhotoFormat(pathExtension: url.pathExtension) != nil else { continue }
             let parent = url.deletingLastPathComponent().standardizedFileURL
-            let canonicalParent = url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL
+            let canonicalParent = CanonicalURL.resolve(url.deletingLastPathComponent())
             var names: [String] = []
             var seen = Set<String>()
             for candidate in urls[index...] where candidate.isFileURL {
@@ -69,7 +69,7 @@ public struct OpenTarget: Sendable, Equatable {
                 let candidateName = candidate.lastPathComponent
                 guard !candidateName.hasPrefix("."),
                       PhotoFormat(pathExtension: candidate.pathExtension) != nil,
-                      candidate.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL == canonicalParent else {
+                      CanonicalURL.resolve(candidate.deletingLastPathComponent()) == canonicalParent else {
                     continue
                 }
                 let lowered = candidateName.lowercased()

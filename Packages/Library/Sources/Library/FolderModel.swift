@@ -37,13 +37,7 @@ public final class FolderModel {
 
     /// Short label for `photo`'s source folder within this view.
     public func folderLabel(for photo: Photo) -> String {
-        let dir = photo.url.deletingLastPathComponent()
-        let labels = folderLabels
-        if let label = labels[dir] {
-            return label
-        }
-        let standardized = dir.standardizedFileURL
-        return labels[standardized] ?? standardized.lastPathComponent
+        FolderLabeler.label(for: photo.url.deletingLastPathComponent(), in: folderLabels)
     }
 
     /// Window and tab title derived from open folders and their diff-token labels.
@@ -1008,7 +1002,7 @@ public final class FolderModel {
         var result: [URL] = []
         var seen = Set<String>()
         for target in targets {
-            let folderURL = target.deletingLastPathComponent().standardizedFileURL
+            let folderURL = CanonicalURL.resolve(target.deletingLastPathComponent())
             let index: SidecarIndex
             if let cached = indexesByFolder[folderURL] {
                 index = cached
@@ -1022,8 +1016,7 @@ public final class FolderModel {
                 index = created
             }
             for url in OriginalTransfer.urls(for: [target], photos: photos, sidecarIndex: index, sidecarNaming: sidecarNaming) {
-                let key = url.resolvingSymlinksInPath().standardizedFileURL.path.lowercased()
-                if seen.insert(key).inserted {
+                if seen.insert(CanonicalURL.lowercaseKey(for: url)).inserted {
                     result.append(url)
                 }
             }
@@ -1169,17 +1162,15 @@ public final class FolderModel {
         for update in updates {
             guard let index = position(of: update.url), let owner = source(for: update.url) else { continue }
             let before = photos[index].decision
-            guard update.decision != before else { continue }
             let preservationBefore = photos[index].sidecar.labelPreservation
-            let preservationAfter: SidecarInfo.LabelPreservation = update.decision.label != before.label ? .managed : preservationBefore
-            undoChanges.append(DecisionChange(
+            guard let change = DecisionChange.make(
                 url: update.url,
                 before: before,
                 after: update.decision,
-                labelPreservationBefore: preservationBefore,
-                labelPreservationAfter: preservationAfter
-            ))
-            owner.applyDecision(update.decision, labelPreservation: preservationAfter, to: update.url)
+                labelPreservationBefore: preservationBefore
+            ) else { continue }
+            undoChanges.append(change)
+            owner.applyDecision(update.decision, labelPreservation: change.labelPreservationAfter, to: update.url)
         }
         if !undoChanges.isEmpty {
             undoStack.record(UndoStep(name: undoStepName, changes: undoChanges))
@@ -1331,7 +1322,10 @@ public final class FolderModel {
     /// A click in Grid: `.replace` selects only that photo, `.toggle` (`⌘`) flips it, `.range` (`⇧`) selects
     /// from the last anchor. The clicked photo becomes the current one.
     public func click(_ url: URL, mode: ClickMode) {
-        let shown = visible
+        applyClick(url, mode: mode, in: visible)
+    }
+
+    func applyClick(_ url: URL, mode: ClickMode, in shown: [Photo]) {
         guard shown.contains(where: { $0.url == url }) else { return }
         switch mode {
         case .replace: selection.select(only: url)
@@ -1343,7 +1337,10 @@ public final class FolderModel {
 
     /// `⇧`-arrow: moves the current photo to `index` and selects the range from the anchor to it.
     public func extendSelection(toIndex index: Int) {
-        let shown = visible
+        applyExtendSelection(toIndex: index, in: visible)
+    }
+
+    func applyExtendSelection(toIndex index: Int, in shown: [Photo]) {
         guard shown.indices.contains(index) else { return }
         selection.extend(to: shown[index].url, from: currentURL, in: shown)
         currentURL = shown[index].url
@@ -1415,18 +1412,16 @@ public final class FolderModel {
             let before = photos[index].decision
             let decision = action.applied(to: before)
             first = first ?? decision
-            guard decision != before else { continue }
             let preservationBefore = photos[index].sidecar.labelPreservation
-            let preservationAfter: SidecarInfo.LabelPreservation = decision.label != before.label ? .managed : preservationBefore
-            changes.append(DecisionChange(
+            guard let change = DecisionChange.make(
                 url: url,
                 before: before,
                 after: decision,
-                labelPreservationBefore: preservationBefore,
-                labelPreservationAfter: preservationAfter
-            ))
+                labelPreservationBefore: preservationBefore
+            ) else { continue }
+            changes.append(change)
             if name.isEmpty { name = action.undoName(from: before, to: decision) }
-            owner.applyDecision(decision, labelPreservation: preservationAfter, to: url)
+            owner.applyDecision(decision, labelPreservation: change.labelPreservationAfter, to: url)
         }
         undoStack.record(UndoStep(name: name, changes: changes))
         return first

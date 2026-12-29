@@ -41,56 +41,50 @@ public struct GridGeometry: Sendable, Equatable {
         columns > 1 ? (width - inset - trailingInset - CGFloat(columns) * itemSize) / CGFloat(columns - 1) : spacing
     }
 
+    public var trackMetrics: GridTrackMetrics {
+        GridTrackMetrics(
+            columns: columns,
+            itemSize: itemSize,
+            columnSpacing: columnGap,
+            rowSpacing: spacing,
+            originX: inset,
+            topInset: inset,
+            bottomInset: inset
+        )
+    }
+
     /// The cell of `index` in the scroll view's document coordinates. Plain arithmetic, so a layout built on it costs
     /// time in proportion to the cells on screen and not to the folder (a flow layout took 27 ms for 10,000 photos).
     public func frame(of index: Int) -> CGRect {
-        CGRect(x: inset + CGFloat(index % columns) * (itemSize + columnGap), y: rowOrigin(of: index),
-               width: itemSize, height: itemSize)
+        trackMetrics.frame(of: index)
     }
 
     /// The indices whose rows intersect `rect` (a vertical span, like `visibleRange`).
     public func indices(in rect: CGRect, count: Int) -> Range<Int> {
-        visibleRange(offset: rect.minY, height: rect.height, count: count)
+        trackMetrics.indices(in: rect, count: count)
     }
 
-    public func rows(count: Int) -> Int { count == 0 ? 0 : (count + columns - 1) / columns }
+    public func rows(count: Int) -> Int { trackMetrics.rows(count: count) }
 
-    public var rowPitch: CGFloat { itemSize + spacing }
+    public var rowPitch: CGFloat { trackMetrics.rowPitch }
 
     /// Top of the row that holds `index`, in the scroll view's document coordinates.
-    public func rowOrigin(of index: Int) -> CGFloat { inset + CGFloat(index / columns) * rowPitch }
+    public func rowOrigin(of index: Int) -> CGFloat { trackMetrics.rowOrigin(of: index) }
 
     public func contentHeight(count: Int) -> CGFloat {
-        count == 0 ? 0 : 2 * inset + CGFloat(rows(count: count)) * rowPitch - spacing
+        trackMetrics.contentHeight(count: count)
     }
 
     /// The indices whose cells intersect the vertical span `offset ..< offset + height`.
     public func visibleRange(offset: CGFloat, height: CGFloat, count: Int) -> Range<Int> {
-        guard count > 0, height > 0 else { return 0..<0 }
-        let firstRow = max(Int(((offset - inset) / rowPitch).rounded(.down)), 0)
-        let lastRow = max(Int(((offset + height - inset) / rowPitch).rounded(.down)), 0)
-        let lower = min(firstRow * columns, count)
-        let upper = min((lastRow + 1) * columns, count)
-        return lower..<max(upper, lower)
+        trackMetrics.visibleRange(offset: offset, height: height, count: count)
     }
 
     /// Where an arrow key goes from `index`. Left and right step one photo (and wrap to the neighboring row,
     /// like reading); up and down step one row and stop at the first and last row. A move that cannot be
     /// made returns `index`. `count` must be positive.
     public func moved(from index: Int, _ move: Move, count: Int) -> Int {
-        guard count > 0 else { return index }
-        let clamped = min(max(index, 0), count - 1)
-        switch move {
-        case .left: return max(clamped - 1, 0)
-        case .right: return min(clamped + 1, count - 1)
-        case .up: return clamped - columns >= 0 ? clamped - columns : clamped
-        case .down:
-            // A short last row: land on its last photo, but only when the cursor was not already in that row.
-            let below = clamped + columns
-            if below < count { return below }
-            let lastRow = (count - 1) / columns
-            return clamped / columns < lastRow ? count - 1 : clamped
-        }
+        trackMetrics.moved(from: index, move, count: count)
     }
 
     public enum Move: Sendable { case left, right, up, down }

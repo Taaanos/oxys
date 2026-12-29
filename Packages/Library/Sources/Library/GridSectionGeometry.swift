@@ -48,7 +48,7 @@ public struct GridSectionGeometry: Sendable, Equatable {
             return
         }
 
-        let columns = base.columns
+        let metrics = base.trackMetrics
         let headerWidth = max(base.width - base.inset - base.trailingInset, 1)
         var built: [Section] = []
         built.reserveCapacity(nonEmpty.count)
@@ -59,8 +59,8 @@ public struct GridSectionGeometry: Sendable, Equatable {
             let headerFrame = CGRect(x: base.inset, y: cursorY, width: headerWidth, height: Self.headerHeight)
             let itemsTopY = headerFrame.maxY + Self.headerBottomGap
             let count = input.itemRange.count
-            let rowCount = (count + columns - 1) / columns
-            let itemsHeight = CGFloat(rowCount) * base.rowPitch - base.spacing
+            let rowCount = metrics.rows(count: count)
+            let itemsHeight = CGFloat(rowCount) * metrics.rowPitch - metrics.rowSpacing
             let bottomY = itemsTopY + itemsHeight
             built.append(Section(
                 id: input.id,
@@ -85,10 +85,7 @@ public struct GridSectionGeometry: Sendable, Equatable {
         var currentFolder = photos[0].folderURL
 
         func appendSection(end: Int) {
-            let label = folderLabels[currentFolder]
-                ?? folderLabels[currentFolder.standardizedFileURL]
-                ?? folderLabels[URL(fileURLWithPath: currentFolder.path, isDirectory: false)]
-                ?? currentFolder.lastPathComponent
+            let label = FolderLabeler.label(for: currentFolder, in: folderLabels)
             result.append(SectionInput(
                 id: .folder(currentFolder),
                 title: label,
@@ -139,26 +136,17 @@ public struct GridSectionGeometry: Sendable, Equatable {
     }
 
     public func frame(of index: Int) -> CGRect {
-        guard let (secIdx, section) = sectionAndIndex(for: index) else {
+        guard let (_, section) = sectionAndIndex(for: index) else {
             return base.frame(of: index)
         }
-        _ = secIdx
-        let local = index - section.itemRange.lowerBound
-        let cols = base.columns
-        let col = local % cols
-        let row = local / cols
-        let x = base.inset + CGFloat(col) * (base.itemSize + base.columnGap)
-        let y = section.itemsTopY + CGFloat(row) * base.rowPitch
-        return CGRect(x: x, y: y, width: base.itemSize, height: base.itemSize)
+        return base.trackMetrics.frame(of: index - section.itemRange.lowerBound, topY: section.itemsTopY)
     }
 
     public func rowOrigin(of index: Int) -> CGFloat {
         guard let (_, section) = sectionAndIndex(for: index) else {
             return base.rowOrigin(of: index)
         }
-        let local = index - section.itemRange.lowerBound
-        let row = local / base.columns
-        return section.itemsTopY + CGFloat(row) * base.rowPitch
+        return base.trackMetrics.rowOrigin(of: index - section.itemRange.lowerBound, topY: section.itemsTopY)
     }
 
     public func indices(in rect: CGRect, count: Int) -> Range<Int> {
@@ -188,18 +176,15 @@ public struct GridSectionGeometry: Sendable, Equatable {
 
         var lower = count
         var upper = 0
-        let cols = base.columns
+        let metrics = base.trackMetrics
         for sec in sections[lo...] {
             if sec.headerFrame.minY > maxY { break }
             let secCount = sec.itemRange.count
             guard secCount > 0, sec.bottomY >= minY, sec.itemsTopY <= maxY else { continue }
-            let firstRow = max(Int(((minY - sec.itemsTopY) / base.rowPitch).rounded(.down)), 0)
-            let lastRow = min(max(Int(((maxY - sec.itemsTopY) / base.rowPitch).rounded(.down)), 0), sec.rowCount - 1)
-            if firstRow <= lastRow {
-                let secLower = sec.itemRange.lowerBound + min(firstRow * cols, secCount)
-                let secUpper = sec.itemRange.lowerBound + min((lastRow + 1) * cols, secCount)
-                lower = min(lower, secLower)
-                upper = max(upper, secUpper)
+            let localRange = metrics.visibleRange(offset: minY, height: height, count: secCount, topY: sec.itemsTopY)
+            if !localRange.isEmpty {
+                lower = min(lower, sec.itemRange.lowerBound + localRange.lowerBound)
+                upper = max(upper, sec.itemRange.lowerBound + localRange.upperBound)
             }
         }
         guard lower < upper else { return 0..<0 }

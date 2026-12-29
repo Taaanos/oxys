@@ -60,25 +60,11 @@ struct LightTableWindowView: View {
     }
 
     private var subtitle: String {
-        guard !model.isEmpty else { return "" }
-        var parts = [model.count == 1 ? "1 item" : "\(model.count.formatted()) items"]
-        if !model.state.selectedIDs.isEmpty && model.previewItemID == nil {
-            parts.append("\(model.state.selectedIDs.count.formatted()) selected")
-        }
-        parts.append(Self.sortTitle(model.state.sort))
-        return parts.joined(separator: " · ")
+        model.state.subtitle(isPreviewing: model.previewItemID != nil)
     }
 
     static func sortTitle(_ sort: LightTableSort) -> String {
-        let base: String = switch sort.field {
-        case .custom: "Custom Order"
-        case .captureTime: "Capture Time"
-        case .filename: "Filename"
-        case .rating: "Rating"
-        case .colorLabel: "Color Label"
-        }
-        guard !sort.isCustom else { return base }
-        return "\(base) (\(sort.direction == .ascending ? "↑" : "↓"))"
+        sort.displayTitle
     }
 }
 

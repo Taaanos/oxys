@@ -93,14 +93,6 @@ public struct FolderTreeScanResult: Sendable, Equatable {
 public enum FolderTreeScanner {
     public static let defaultMaxDepth = 16
 
-    private static let resourceKeys: [URLResourceKey] = [
-        .isRegularFileKey,
-        .isDirectoryKey,
-        .isSymbolicLinkKey,
-        .isPackageKey
-    ]
-    private static let resourceKeySet = Set(resourceKeys)
-
     /// Scans `root` off the main thread and returns only photo-bearing subtrees.
     public static func scan(root: URL, maxDepth: Int = defaultMaxDepth) async throws -> FolderTreeScanResult {
         try await scan(roots: [root], maxDepth: maxDepth)
@@ -123,20 +115,14 @@ public enum FolderTreeScanner {
     public static func hasDirectPhotos(in folder: URL) -> Bool {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: folder,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            includingPropertiesForKeys: DirectoryEntryClassifier.baseKeys,
             options: [.skipsHiddenFiles]
         ) else { return false }
 
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
         for url in entries {
-            let name = url.lastPathComponent
-            guard !name.hasPrefix("."),
-                  PhotoFormat(pathExtension: url.pathExtension) != nil,
-                  let values = try? url.resourceValues(forKeys: keys),
-                  values.isSymbolicLink != true,
-                  values.isRegularFile == true
-            else { continue }
-            return true
+            if case .photo = DirectoryEntryClassifier.classify(url, keys: DirectoryEntryClassifier.baseKeySet) {
+                return true
+            }
         }
         return false
     }
@@ -144,7 +130,7 @@ public enum FolderTreeScanner {
     /// Returns true if any non-symlink subfolder within `maxDepth` levels contains at least one supported photo.
     public static func hasPhotoBearingSubfolder(in folder: URL, maxDepth: Int = defaultMaxDepth) -> Bool {
         guard maxDepth > 0 else { return false }
-        var visited: Set<URL> = [FolderSourceRegistry.canonicalURL(for: folder)]
+        var visited: Set<URL> = [CanonicalURL.resolve(folder)]
         return containsSubfolderPhoto(in: folder, depth: 0, maxDepth: maxDepth, visited: &visited)
     }
 
@@ -171,7 +157,7 @@ public enum FolderTreeScanner {
         var uniqueRoots: [URL] = []
         var visited: Set<URL> = []
         for root in roots {
-            let canonical = FolderSourceRegistry.canonicalURL(for: root)
+            let canonical = CanonicalURL.resolve(root)
             if visited.insert(canonical).inserted {
                 uniqueRoots.append(root)
             }
@@ -191,27 +177,20 @@ public enum FolderTreeScanner {
                 visited: &visited,
                 scannedDirectoryCount: &scannedDirectoryCount
             )
-            let nodeRaw = sub.directRaw + sub.children.reduce(0) { $0 + $1.totalRawCount }
-            let nodeNonRaw = sub.directNonRaw + sub.children.reduce(0) { $0 + $1.totalNonRawCount }
-            let nodeVideo = sub.directVideo + sub.children.reduce(0) { $0 + $1.totalVideoCount }
-            guard nodeRaw + nodeNonRaw + nodeVideo > 0 else { continue }
-
-            totalRaw += nodeRaw
-            totalNonRaw += nodeNonRaw
-            totalVideo += nodeVideo
-            rootNodes.append(
-                FolderTreeNode(
-                    url: root,
-                    name: root.lastPathComponent,
-                    directRawCount: sub.directRaw,
-                    directNonRawCount: sub.directNonRaw,
-                    directVideoCount: sub.directVideo,
-                    totalRawCount: nodeRaw,
-                    totalNonRawCount: nodeNonRaw,
-                    totalVideoCount: nodeVideo,
-                    children: sub.children
-                )
+            let node = FolderTreeNode(
+                url: root,
+                name: root.lastPathComponent,
+                directRawCount: sub.directRaw,
+                directNonRawCount: sub.directNonRaw,
+                directVideoCount: sub.directVideo,
+                children: sub.children
             )
+            guard node.totalMediaCount > 0 else { continue }
+
+            totalRaw += node.totalRawCount
+            totalNonRaw += node.totalNonRawCount
+            totalVideo += node.totalVideoCount
+            rootNodes.append(node)
         }
 
         return FolderTreeScanResult(
@@ -228,7 +207,7 @@ public enum FolderTreeScanner {
         let token = Perf.begin(.folderScan)
         defer { Perf.end(token) }
 
-        var visited: Set<URL> = [FolderSourceRegistry.canonicalURL(for: root)]
+        var visited: Set<URL> = [CanonicalURL.resolve(root)]
         var scannedDirectoryCount = 0
         let rootCounts = try scanDirectory(
             root,
@@ -237,12 +216,19 @@ public enum FolderTreeScanner {
             visited: &visited,
             scannedDirectoryCount: &scannedDirectoryCount
         )
+        let rootNode = FolderTreeNode(
+            url: root,
+            directRawCount: rootCounts.directRaw,
+            directNonRawCount: rootCounts.directNonRaw,
+            directVideoCount: rootCounts.directVideo,
+            children: rootCounts.children
+        )
         return FolderTreeScanResult(
             rootURL: root,
             children: rootCounts.children,
-            totalRawCount: rootCounts.directRaw + rootCounts.children.reduce(0) { $0 + $1.totalRawCount },
-            totalNonRawCount: rootCounts.directNonRaw + rootCounts.children.reduce(0) { $0 + $1.totalNonRawCount },
-            totalVideoCount: rootCounts.directVideo + rootCounts.children.reduce(0) { $0 + $1.totalVideoCount },
+            totalRawCount: rootNode.totalRawCount,
+            totalNonRawCount: rootNode.totalNonRawCount,
+            totalVideoCount: rootNode.totalVideoCount,
             scannedDirectoryCount: scannedDirectoryCount
         )
     }
@@ -268,7 +254,7 @@ public enum FolderTreeScanner {
         do {
             entries = try FileManager.default.contentsOfDirectory(
                 at: directory,
-                includingPropertiesForKeys: resourceKeys,
+                includingPropertiesForKeys: DirectoryEntryClassifier.baseKeys,
                 options: [.skipsHiddenFiles]
             )
         } catch {
@@ -282,33 +268,28 @@ public enum FolderTreeScanner {
         var subdirs: [URL] = []
 
         for url in entries {
-            let name = url.lastPathComponent
-            // Skip dot-files and AppleDouble `._*` entries explicitly.
-            guard !name.hasPrefix("."),
-                  let values = try? url.resourceValues(forKeys: resourceKeySet),
-                  values.isSymbolicLink != true,
-                  values.isPackage != true
-            else { continue }
-
-            if values.isRegularFile == true {
-                if let format = PhotoFormat(pathExtension: url.pathExtension) {
-                    if format.isVideo {
-                        directVideo += 1
-                    } else if format.isRaw {
-                        directRaw += 1
-                    } else {
-                        directNonRaw += 1
-                    }
+            switch DirectoryEntryClassifier.classify(url, keys: DirectoryEntryClassifier.baseKeySet) {
+            case .photo(let format, _, _):
+                if format.isVideo {
+                    directVideo += 1
+                } else if format.isRaw {
+                    directRaw += 1
+                } else {
+                    directNonRaw += 1
                 }
-            } else if values.isDirectory == true, depth < maxDepth {
-                subdirs.append(url)
+            case .directory:
+                if depth < maxDepth {
+                    subdirs.append(url)
+                }
+            case .ignored:
+                break
             }
         }
 
         var childNodes: [FolderTreeNode] = []
         for subdir in subdirs {
             try Task.checkCancellation()
-            let canonical = FolderSourceRegistry.canonicalURL(for: subdir)
+            let canonical = CanonicalURL.resolve(subdir)
             guard visited.insert(canonical).inserted else { continue }
 
             let sub = try scanDirectory(
@@ -318,24 +299,16 @@ public enum FolderTreeScanner {
                 visited: &visited,
                 scannedDirectoryCount: &scannedDirectoryCount
             )
-            let childTotalRaw = sub.directRaw + sub.children.reduce(0) { $0 + $1.totalRawCount }
-            let childTotalNonRaw = sub.directNonRaw + sub.children.reduce(0) { $0 + $1.totalNonRawCount }
-            let childTotalVideo = sub.directVideo + sub.children.reduce(0) { $0 + $1.totalVideoCount }
-            guard childTotalRaw + childTotalNonRaw + childTotalVideo > 0 else { continue }
-
-            childNodes.append(
-                FolderTreeNode(
-                    url: subdir,
-                    name: subdir.lastPathComponent,
-                    directRawCount: sub.directRaw,
-                    directNonRawCount: sub.directNonRaw,
-                    directVideoCount: sub.directVideo,
-                    totalRawCount: childTotalRaw,
-                    totalNonRawCount: childTotalNonRaw,
-                    totalVideoCount: childTotalVideo,
-                    children: sub.children
-                )
+            let childNode = FolderTreeNode(
+                url: subdir,
+                name: subdir.lastPathComponent,
+                directRawCount: sub.directRaw,
+                directNonRawCount: sub.directNonRaw,
+                directVideoCount: sub.directVideo,
+                children: sub.children
             )
+            guard childNode.totalMediaCount > 0 else { continue }
+            childNodes.append(childNode)
         }
 
         childNodes.sort {
@@ -352,31 +325,24 @@ public enum FolderTreeScanner {
     ) -> Bool {
         guard let entries = try? FileManager.default.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: resourceKeys,
+            includingPropertiesForKeys: DirectoryEntryClassifier.baseKeys,
             options: [.skipsHiddenFiles]
         ) else { return false }
 
         var subdirs: [URL] = []
         for url in entries {
-            let name = url.lastPathComponent
-            guard !name.hasPrefix("."),
-                  let values = try? url.resourceValues(forKeys: resourceKeySet),
-                  values.isSymbolicLink != true,
-                  values.isPackage != true
-            else { continue }
-
-            if depth > 0,
-               values.isRegularFile == true,
-               PhotoFormat(pathExtension: url.pathExtension) != nil {
-                return true
-            }
-            if values.isDirectory == true, depth < maxDepth {
-                subdirs.append(url)
+            switch DirectoryEntryClassifier.classify(url, keys: DirectoryEntryClassifier.baseKeySet) {
+            case .photo:
+                if depth > 0 { return true }
+            case .directory:
+                if depth < maxDepth { subdirs.append(url) }
+            case .ignored:
+                break
             }
         }
 
         for subdir in subdirs {
-            let canonical = FolderSourceRegistry.canonicalURL(for: subdir)
+            let canonical = CanonicalURL.resolve(subdir)
             guard visited.insert(canonical).inserted else { continue }
             if containsSubfolderPhoto(in: subdir, depth: depth + 1, maxDepth: maxDepth, visited: &visited) {
                 return true

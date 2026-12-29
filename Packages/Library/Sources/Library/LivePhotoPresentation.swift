@@ -14,52 +14,38 @@ public struct LivePhotoExpansionState: Sendable, Equatable {
         }
     }
 
-    public private(set) var defaultMode: DefaultMode
+    private var storage: ExpansionState<URL>
+
+    public var defaultMode: DefaultMode { storage.defaultExpanded ? .expanded : .collapsed }
     /// Still URLs whose Grid expansion state differs from `defaultMode`.
-    public private(set) var overrides: Set<URL>
+    public var overrides: Set<URL> { storage.overrides }
 
     public init(defaultMode: DefaultMode = .collapsed, overrides: Set<URL> = []) {
-        self.defaultMode = defaultMode
-        self.overrides = overrides
+        self.storage = ExpansionState(defaultExpanded: defaultMode == .expanded, overrides: overrides)
     }
 
     public func isExpanded(_ stillURL: URL) -> Bool {
-        switch defaultMode {
-        case .collapsed: overrides.contains(stillURL)
-        case .expanded: !overrides.contains(stillURL)
-        }
+        storage.isExpanded(stillURL)
     }
 
     public func areAllExpanded(in stillURLs: Set<URL>) -> Bool {
-        guard !stillURLs.isEmpty else { return defaultMode == .expanded }
-        return stillURLs.allSatisfy { isExpanded($0) }
+        storage.areAllExpanded(in: stillURLs)
     }
 
     public mutating func toggle(_ stillURL: URL) {
-        if overrides.contains(stillURL) {
-            overrides.remove(stillURL)
-        } else {
-            overrides.insert(stillURL)
-        }
+        storage.toggle(stillURL)
     }
 
     public mutating func setExpanded(_ stillURL: URL) {
-        switch defaultMode {
-        case .collapsed: overrides.insert(stillURL)
-        case .expanded: overrides.remove(stillURL)
-        }
+        storage.setExpanded(stillURL)
     }
 
     public mutating func setCollapsed(_ stillURL: URL) {
-        switch defaultMode {
-        case .collapsed: overrides.remove(stillURL)
-        case .expanded: overrides.insert(stillURL)
-        }
+        storage.setCollapsed(stillURL)
     }
 
     public mutating func setAll(_ mode: DefaultMode) {
-        defaultMode = mode
-        overrides.removeAll()
+        storage.setAll(expanded: mode == .expanded)
     }
 
     @discardableResult
@@ -70,11 +56,11 @@ public struct LivePhotoExpansionState: Sendable, Equatable {
     }
 
     public mutating func resetOverrides() {
-        overrides.removeAll()
+        storage.resetOverrides()
     }
 
     public mutating func removeOverride(_ stillURL: URL) {
-        overrides.remove(stillURL)
+        storage.removeOverride(stillURL)
     }
 }
 
@@ -343,25 +329,7 @@ public enum LivePhotoPlaybackState: Sendable, Equatable {
             return cancelActivePlayback()
 
         case .beginHoldReplay:
-            switch self {
-            case .pendingAutoplay(let s, let v):
-                self = .preparing(stillURL: s, videoURL: v, trigger: .hold)
-                return [.cancelAutoplayDwell, .prepareSilentPlayer(videoURL: v)]
-            case .ready(let s, let v):
-                self = .preparing(stillURL: s, videoURL: v, trigger: .hold)
-                return [.prepareSilentPlayer(videoURL: v)]
-            case .pausedStandby(let s, let v):
-                self = .playing(stillURL: s, videoURL: v, trigger: .hold)
-                return [.replaySilentFromStart]
-            case .preparing(let s, let v, _):
-                self = .preparing(stillURL: s, videoURL: v, trigger: .hold)
-                return []
-            case .playing(let s, let v, _):
-                self = .playing(stillURL: s, videoURL: v, trigger: .hold)
-                return [.replaySilentFromStart]
-            case .idle, .failed:
-                return []
-            }
+            return startReplay(trigger: .hold)
 
         case .endHoldReplay:
             switch self {
@@ -376,25 +344,7 @@ public enum LivePhotoPlaybackState: Sendable, Equatable {
             }
 
         case .triggerCommandReplay:
-            switch self {
-            case .pendingAutoplay(let s, let v):
-                self = .preparing(stillURL: s, videoURL: v, trigger: .command)
-                return [.cancelAutoplayDwell, .prepareSilentPlayer(videoURL: v)]
-            case .ready(let s, let v):
-                self = .preparing(stillURL: s, videoURL: v, trigger: .command)
-                return [.prepareSilentPlayer(videoURL: v)]
-            case .pausedStandby(let s, let v):
-                self = .playing(stillURL: s, videoURL: v, trigger: .command)
-                return [.replaySilentFromStart]
-            case .preparing(let s, let v, _):
-                self = .preparing(stillURL: s, videoURL: v, trigger: .command)
-                return []
-            case .playing(let s, let v, _):
-                self = .playing(stillURL: s, videoURL: v, trigger: .command)
-                return [.replaySilentFromStart]
-            case .idle, .failed:
-                return []
-            }
+            return startReplay(trigger: .command)
 
         case .playerReady(let eventVideo):
             guard case .preparing(let s, let v, let trigger) = self, v == eventVideo else { return [] }
@@ -410,6 +360,28 @@ public enum LivePhotoPlaybackState: Sendable, Equatable {
             guard self.videoURL == eventVideo, let s = self.stillURL else { return [] }
             self = .failed(stillURL: s, videoURL: eventVideo)
             return [.stopPlayer]
+        }
+    }
+
+    private mutating func startReplay(trigger: LivePhotoPlaybackTrigger) -> [LivePhotoPlaybackEffect] {
+        switch self {
+        case .pendingAutoplay(let s, let v):
+            self = .preparing(stillURL: s, videoURL: v, trigger: trigger)
+            return [.cancelAutoplayDwell, .prepareSilentPlayer(videoURL: v)]
+        case .ready(let s, let v):
+            self = .preparing(stillURL: s, videoURL: v, trigger: trigger)
+            return [.prepareSilentPlayer(videoURL: v)]
+        case .pausedStandby(let s, let v):
+            self = .playing(stillURL: s, videoURL: v, trigger: trigger)
+            return [.replaySilentFromStart]
+        case .preparing(let s, let v, _):
+            self = .preparing(stillURL: s, videoURL: v, trigger: trigger)
+            return []
+        case .playing(let s, let v, _):
+            self = .playing(stillURL: s, videoURL: v, trigger: trigger)
+            return [.replaySilentFromStart]
+        case .idle, .failed:
+            return []
         }
     }
 

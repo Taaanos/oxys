@@ -70,10 +70,10 @@ These stories consolidate verified duplicate logic and fix divergence bugs recor
 - Extract `LivePhotoPlaybackState.startReplay(trigger:)` to remove duplicated replay switch arms (L-05).
 
 **Acceptance criteria**
-- [ ] `LightTableSidecarBridge.transferURLs` uses `SidecarIndex` and preserves `alsoPresent` sidecars and case-insensitive matching.
-- [ ] `GridGeometry`, `LightTableLayoutGeometry`, and `GridSectionGeometry` delegate core track math to `GridTrackMetrics`.
-- [ ] Pure Light Table selection and navigation transitions live in `Packages/Library/` with unit tests.
-- [ ] `make verify` passes with zero warnings and zero boundary violations.
+- [x] `LightTableSidecarBridge.transferURLs` uses `SidecarIndex` and preserves `alsoPresent` sidecars and case-insensitive matching.
+- [x] `GridGeometry`, `LightTableLayoutGeometry`, and `GridSectionGeometry` delegate core track math to `GridTrackMetrics`.
+- [x] Pure Light Table selection and navigation transitions live in `Packages/Library/` with unit tests.
+- [x] `make verify` passes with zero warnings and zero boundary violations.
 
 ---
 

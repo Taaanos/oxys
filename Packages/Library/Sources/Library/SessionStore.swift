@@ -30,10 +30,8 @@ public final class SessionStore: Sendable {
     private var workspaceFile: URL { directory.appendingPathComponent("workspace-session.json") }
 
     private func read(_ url: URL) -> SessionState? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let state = try? decoder.decode(SessionState.self, from: data), state.version == SessionState.currentVersion
+        guard let state = AtomicJSONFile.read(SessionState.self, from: url),
+              state.version == SessionState.currentVersion
         else { return nil }
         return state
     }
@@ -54,12 +52,7 @@ public final class SessionStore: Sendable {
     /// Writes the session (atomically) and prunes. Returns false when the disk refused; a session is a convenience, so callers ignore that.
     @discardableResult
     public func save(_ state: SessionState) -> Bool {
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            try encoder.encode(state).write(to: file(forPath: state.identity.path), options: .atomic)
-        } catch { return false }
+        guard AtomicJSONFile.write(state, to: file(forPath: state.identity.path)) else { return false }
         setLastFolder(state.identity)
         if sessionFiles().count > Self.maxCount { prune() }
         return true
@@ -67,7 +60,7 @@ public final class SessionStore: Sendable {
 
     /// The folder open when the app last saved, if it is still there (a card that is gone is not reopened, V-15/Q2).
     public var lastFolder: URL? {
-        guard let data = try? Data(contentsOf: lastFile), let identity = try? JSONDecoder().decode(FolderIdentity.self, from: data)
+        guard let identity = AtomicJSONFile.read(FolderIdentity.self, from: lastFile, iso8601Dates: false)
         else { return nil }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: identity.path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
@@ -76,8 +69,7 @@ public final class SessionStore: Sendable {
 
     /// Remembers the folder to reopen at the next launch.
     public func setLastFolder(_ identity: FolderIdentity) {
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(identity).write(to: lastFile, options: .atomic)
+        AtomicJSONFile.write(identity, to: lastFile, iso8601Dates: false)
     }
 
     /// Forgets the last folder, for a folder that failed to open.
@@ -86,24 +78,13 @@ public final class SessionStore: Sendable {
     /// Writes the open windows, tabs, and merged folder sets atomically (B-29).
     @discardableResult
     public func saveWorkspace(_ workspace: WorkspaceSession) -> Bool {
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            try encoder.encode(workspace).write(to: workspaceFile, options: .atomic)
-            return true
-        } catch {
-            return false
-        }
+        AtomicJSONFile.write(workspace, to: workspaceFile)
     }
 
     /// Loads the saved multi-window/tab workspace, falling back to `lastFolder` if no workspace file exists yet.
     public func loadWorkspace() -> WorkspaceSession? {
         if FileManager.default.fileExists(atPath: workspaceFile.path) {
-            guard let data = try? Data(contentsOf: workspaceFile) else { return nil }
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            guard let workspace = try? decoder.decode(WorkspaceSession.self, from: data),
+            guard let workspace = AtomicJSONFile.read(WorkspaceSession.self, from: workspaceFile),
                   workspace.version == WorkspaceSession.currentVersion,
                   now().timeIntervalSince(workspace.savedAt) <= Self.maxAge
             else { return nil }

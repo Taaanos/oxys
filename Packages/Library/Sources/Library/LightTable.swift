@@ -11,7 +11,7 @@ public struct LightTableItemID: Hashable, Sendable, Codable, Comparable {
     }
 
     public init(url: URL) {
-        self.canonicalPath = FolderSourceRegistry.canonicalURL(for: url).path
+        self.canonicalPath = CanonicalURL.resolve(url).path
     }
 
     public static func < (lhs: Self, rhs: Self) -> Bool {
@@ -190,6 +190,18 @@ public struct LightTableSort: Sendable, Equatable, Hashable, Codable {
 
     public static let custom = LightTableSort(field: .custom, direction: .ascending)
     public var isCustom: Bool { field == .custom }
+
+    public var displayTitle: String {
+        let base: String = switch field {
+        case .custom: "Custom Order"
+        case .captureTime: "Capture Time"
+        case .filename: "Filename"
+        case .rating: "Rating"
+        case .colorLabel: "Color Label"
+        }
+        guard !isCustom else { return base }
+        return "\(base) (\(direction == .ascending ? "↑" : "↓"))"
+    }
 }
 
 /// Keyboard nudge direction for moving items in the Light Table sequence.
@@ -231,40 +243,32 @@ public struct LightTableUndoStep: Sendable, Equatable {
 public struct LightTableUndoStack: Sendable, Equatable {
     public static let limit = 1_000
 
-    public private(set) var undoSteps: [LightTableUndoStep] = []
-    public private(set) var redoSteps: [LightTableUndoStep] = []
+    private var history = HistoryStack<LightTableUndoStep>(limit: limit)
 
     public init() {}
 
-    public var undoName: String? { undoSteps.last?.name }
-    public var redoName: String? { redoSteps.last?.name }
-    public var canUndo: Bool { !undoSteps.isEmpty }
-    public var canRedo: Bool { !redoSteps.isEmpty }
+    public var undoSteps: [LightTableUndoStep] { history.undoSteps }
+    public var redoSteps: [LightTableUndoStep] { history.redoSteps }
+    public var undoName: String? { history.undoSteps.last?.name }
+    public var redoName: String? { history.redoSteps.last?.name }
+    public var canUndo: Bool { history.canUndo }
+    public var canRedo: Bool { history.canRedo }
 
     public mutating func record(_ step: LightTableUndoStep) {
         guard step.before != step.after else { return }
-        undoSteps.append(step)
-        if undoSteps.count > Self.limit {
-            undoSteps.removeFirst(undoSteps.count - Self.limit)
-        }
-        redoSteps.removeAll()
+        history.record(step)
     }
 
     public mutating func popUndo() -> LightTableUndoStep? {
-        guard let step = undoSteps.popLast() else { return nil }
-        redoSteps.append(step)
-        return step
+        history.popUndo()
     }
 
     public mutating func popRedo() -> LightTableUndoStep? {
-        guard let step = redoSteps.popLast() else { return nil }
-        undoSteps.append(step)
-        return step
+        history.popRedo()
     }
 
     public mutating func removeAll() {
-        undoSteps.removeAll()
-        redoSteps.removeAll()
+        history.removeAll()
     }
 }
 
@@ -601,8 +605,10 @@ public struct LightTableState: Sendable, Equatable {
     }
 
     public func selectingAll() -> LightTableState {
+        var selection = OrderedSelection(ids: selectedIDs, anchor: selectionAnchorID, pruneAnchor: false)
+        selection.selectAll(customOrder)
         var next = self
-        next.selectedIDs = Set(next.customOrder)
+        next.selectedIDs = selection.ids
         if next.activeID == nil {
             next.activeID = next.displayedIDs.first
         }
@@ -613,10 +619,90 @@ public struct LightTableState: Sendable, Equatable {
     }
 
     public func clearingSelection() -> LightTableState {
+        var selection = OrderedSelection(ids: selectedIDs, anchor: selectionAnchorID, pruneAnchor: false)
+        selection.removeAll()
         var next = self
-        next.selectedIDs = []
-        next.selectionAnchorID = nil
+        next.selectedIDs = selection.ids
+        next.selectionAnchorID = selection.anchor
         return next
+    }
+
+    public func invertingSelection() -> LightTableState {
+        var selection = OrderedSelection(ids: selectedIDs, anchor: selectionAnchorID, pruneAnchor: false)
+        selection.invert(displayedIDs)
+        return selecting(selection.ids, active: activeID, anchor: selectionAnchorID)
+    }
+
+    public func deselectingActive() -> LightTableState {
+        guard let activeID else { return self }
+        var selection = OrderedSelection(ids: selectedIDs, anchor: selectionAnchorID, pruneAnchor: false)
+        selection.deselect(activeID)
+        return selecting(selection.ids, active: activeID, anchor: selectionAnchorID)
+    }
+
+    public func steppingGrid(_ move: GridGeometry.Move, geometry: LightTableLayoutGeometry) -> LightTableState {
+        let ids = displayedIDs
+        guard !ids.isEmpty else { return self }
+        let currentIndex = activeID.flatMap { ids.firstIndex(of: $0) } ?? 0
+        let targetIndex = geometry.moved(from: currentIndex, move, count: ids.count)
+        return activating(ids[targetIndex], clearSelection: false)
+    }
+
+    public func extendingGrid(_ move: GridGeometry.Move, geometry: LightTableLayoutGeometry) -> LightTableState {
+        let ids = displayedIDs
+        guard !ids.isEmpty else { return self }
+        let currentIndex = activeID.flatMap { ids.firstIndex(of: $0) } ?? 0
+        let targetIndex = geometry.moved(from: currentIndex, move, count: ids.count)
+        let anchorID = selectionAnchorID ?? ids[currentIndex]
+        var selection = OrderedSelection(ids: selectedIDs, anchor: anchorID, pruneAnchor: false)
+        selection.extend(to: ids[targetIndex], from: ids[currentIndex], in: ids)
+        return selecting(selection.ids, active: ids[targetIndex], anchor: anchorID)
+    }
+
+    public func steppingEdge(first: Bool) -> LightTableState {
+        let ids = displayedIDs
+        guard let target = first ? ids.first : ids.last else { return self }
+        return activating(target, clearSelection: false)
+    }
+
+    public func steppingPreview(from current: LightTableItemID?, by delta: Int) -> (state: LightTableState, previewID: LightTableItemID?) {
+        let ids = displayedIDs
+        guard !ids.isEmpty else { return (self, current) }
+        let currentIndex = current.flatMap { ids.firstIndex(of: $0) } ?? 0
+        let nextIndex = min(max(currentIndex + delta, 0), ids.count - 1)
+        let target = ids[nextIndex]
+        guard target != current else { return (self, current) }
+        return (activating(target, clearSelection: false), target)
+    }
+
+    public func jumpingPreview(first: Bool) -> (state: LightTableState, previewID: LightTableItemID?) {
+        let ids = displayedIDs
+        guard let target = first ? ids.first : ids.last else { return (self, nil) }
+        return (activating(target, clearSelection: false), target)
+    }
+
+    /// Items targeted by cull, reveal, external editor, and context-menu commands.
+    public func actionItems(previewItemID: LightTableItemID?) -> [LightTableItem] {
+        if let previewItemID, let previewItem = itemsByID[previewItemID] {
+            return [previewItem]
+        }
+        if !selectedIDs.isEmpty {
+            return displayedItems.filter { selectedIDs.contains($0.id) }
+        }
+        if let activeID, let active = itemsByID[activeID] {
+            return [active]
+        }
+        return []
+    }
+
+    public func subtitle(isPreviewing: Bool) -> String {
+        guard !isEmpty else { return "" }
+        var parts = [count == 1 ? "1 item" : "\(count.formatted()) items"]
+        if !selectedIDs.isEmpty && !isPreviewing {
+            parts.append("\(selectedIDs.count.formatted()) selected")
+        }
+        parts.append(sort.displayTitle)
+        return parts.joined(separator: " · ")
     }
 
     // MARK: - Transitions
@@ -865,23 +951,22 @@ public struct LightTableState: Sendable, Equatable {
     /// Applies a plain, `⌘`, or `⇧` click in the Light Table grid using display order.
     public func clicking(_ id: LightTableItemID, mode: FolderModel.ClickMode) -> LightTableState {
         guard itemsByID[id] != nil else { return self }
-        var next = self
         let displayed = displayedIDs
+        var selection = OrderedSelection(ids: selectedIDs, anchor: selectionAnchorID, pruneAnchor: false)
+        var next = self
         switch mode {
         case .replace:
             return activating(id, clearSelection: true)
         case .toggle:
-            if !next.selectedIDs.insert(id).inserted {
-                next.selectedIDs.remove(id)
-            }
+            selection.toggle(id)
+            next.selectedIDs = selection.ids
             next.activeID = id
-            next.selectionAnchorID = id
+            next.selectionAnchorID = selection.anchor
         case .range:
             let anchor = next.selectionAnchorID ?? next.activeID ?? id
-            if let anchorIdx = displayed.firstIndex(of: anchor),
-               let targetIdx = displayed.firstIndex(of: id) {
-                let range = min(anchorIdx, targetIdx)...max(anchorIdx, targetIdx)
-                next.selectedIDs = Set(displayed[range])
+            if displayed.contains(anchor), displayed.contains(id) {
+                selection.extend(to: id, from: anchor, in: displayed)
+                next.selectedIDs = selection.ids
             } else {
                 next.selectedIDs = [id]
             }

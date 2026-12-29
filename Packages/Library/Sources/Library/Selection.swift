@@ -62,68 +62,121 @@ public struct SelectionCriteria: Sendable, Hashable {
     }
 }
 
-/// Which photos are selected, apart from the active one (M-19). Photos are named by URL so a re-sort cannot
-/// change what is selected. The order of `photos` passed to each operation is the order on screen.
-public struct Selection: Sendable, Equatable {
-    public private(set) var urls: Set<URL> = []
-    /// Where a `⇧` range starts: the last photo that was clicked or toggled on.
-    public private(set) var anchor: URL?
+/// Generic selection state with a range-selection anchor over an externally ordered list of IDs.
+public struct OrderedSelection<ID: Hashable & Sendable>: Sendable, Equatable {
+    public private(set) var ids: Set<ID> = []
+    public private(set) var anchor: ID?
 
-    public init() {}
-
-    public init(urls: Set<URL>, anchor: URL?) {
-        self.urls = urls
-        self.anchor = anchor.flatMap { urls.contains($0) ? $0 : nil }
+    public init(ids: Set<ID> = [], anchor: ID? = nil, pruneAnchor: Bool = true) {
+        self.ids = ids
+        if pruneAnchor {
+            self.anchor = anchor.flatMap { ids.contains($0) ? $0 : nil }
+        } else {
+            self.anchor = anchor
+        }
     }
 
-    public var count: Int { urls.count }
-    public var isEmpty: Bool { urls.isEmpty }
-    public func contains(_ url: URL) -> Bool { urls.contains(url) }
+    public var count: Int { ids.count }
+    public var isEmpty: Bool { ids.isEmpty }
+    public func contains(_ id: ID) -> Bool { ids.contains(id) }
 
     public mutating func removeAll() {
-        urls = []
+        ids = []
         anchor = nil
     }
 
-    public mutating func selectAll(_ photos: [Photo]) { urls = Set(photos.map(\.url)) }
-
-    public mutating func deselect(_ url: URL) { urls.remove(url) }
-
-    public mutating func invert(_ photos: [Photo]) {
-        urls = Set(photos.map(\.url)).subtracting(urls)
+    public mutating func selectAll(_ ordered: [ID]) {
+        ids = Set(ordered)
     }
 
+    public mutating func deselect(_ id: ID) {
+        ids.remove(id)
+    }
+
+    public mutating func invert(_ ordered: [ID]) {
+        ids = Set(ordered).subtracting(ids)
+    }
+
+    public mutating func replaceIDs(_ newIDs: Set<ID>) {
+        ids = newIDs
+    }
+
+    /// `⌘`-click: flips one item and makes it the anchor.
+    public mutating func toggle(_ id: ID) {
+        if !ids.insert(id).inserted { ids.remove(id) }
+        anchor = id
+    }
+
+    /// Plain click: only this item is selected.
+    public mutating func select(only id: ID) {
+        ids = [id]
+        anchor = id
+    }
+
+    /// `⇧`-click or `⇧`-arrow: selects everything from the anchor (or `active`) to `target`.
+    public mutating func extend(to target: ID, from active: ID?, in ordered: [ID], additive: Bool = false) {
+        guard let end = ordered.firstIndex(of: target) else { return }
+        let start = (anchor ?? active).flatMap { ordered.firstIndex(of: $0) } ?? end
+        if anchor == nil { anchor = ordered[start] }
+        let range = ordered[min(start, end)...max(start, end)]
+        ids = additive ? ids.union(range) : Set(range)
+    }
+
+    /// Drops IDs no longer in `present`.
+    public mutating func retain(_ present: Set<ID>) {
+        guard !ids.isEmpty || anchor != nil else { return }
+        ids.formIntersection(present)
+        if let anchor, !present.contains(anchor) { self.anchor = nil }
+    }
+}
+
+/// Which photos are selected, apart from the active one (M-19). Photos are named by URL so a re-sort cannot
+/// change what is selected. The order of `photos` passed to each operation is the order on screen.
+public struct Selection: Sendable, Equatable {
+    private var storage: OrderedSelection<URL>
+
+    public var urls: Set<URL> { storage.ids }
+    /// Where a `⇧` range starts: the last photo that was clicked or toggled on.
+    public var anchor: URL? { storage.anchor }
+
+    public init() {
+        self.storage = OrderedSelection()
+    }
+
+    public init(urls: Set<URL>, anchor: URL?) {
+        self.storage = OrderedSelection(ids: urls, anchor: anchor)
+    }
+
+    public var count: Int { storage.count }
+    public var isEmpty: Bool { storage.isEmpty }
+    public func contains(_ url: URL) -> Bool { storage.contains(url) }
+
+    public mutating func removeAll() { storage.removeAll() }
+
+    public mutating func selectAll(_ photos: [Photo]) { storage.selectAll(photos.map(\.url)) }
+
+    public mutating func deselect(_ url: URL) { storage.deselect(url) }
+
+    public mutating func invert(_ photos: [Photo]) { storage.invert(photos.map(\.url)) }
+
     public mutating func select(matching criteria: SelectionCriteria, in photos: [Photo]) {
-        urls = Set(photos.filter { criteria.matches($0.decision) }.map(\.url))
+        storage.replaceIDs(Set(photos.filter { criteria.matches($0.decision) }.map(\.url)))
     }
 
     /// `⌘`-click: flips one photo and makes it the anchor.
-    public mutating func toggle(_ url: URL) {
-        if !urls.insert(url).inserted { urls.remove(url) }
-        anchor = url
-    }
+    public mutating func toggle(_ url: URL) { storage.toggle(url) }
 
     /// Plain click: only this photo is selected.
-    public mutating func select(only url: URL) {
-        urls = [url]
-        anchor = url
-    }
+    public mutating func select(only url: URL) { storage.select(only: url) }
 
     /// `⇧`-click, or `⇧`-arrow: everything from the anchor to `url` is selected (and what was selected stays
     /// when `additive`). Without an anchor the range starts at `from`, the active photo.
     public mutating func extend(to url: URL, from active: URL?, in photos: [Photo], additive: Bool = false) {
-        guard let end = photos.firstIndex(where: { $0.url == url }) else { return }
-        let start = (anchor ?? active).flatMap { a in photos.firstIndex { $0.url == a } } ?? end
-        if anchor == nil { anchor = photos[start].url }
-        let range = photos[min(start, end)...max(start, end)].map(\.url)
-        urls = additive ? urls.union(range) : Set(range)
+        storage.extend(to: url, from: active, in: photos.map(\.url), additive: additive)
     }
 
     /// Drops what is no longer in the list (a folder reopened, a file deleted, a filter that hides it).
     public mutating func retain(_ photos: [Photo]) {
-        guard !urls.isEmpty || anchor != nil else { return }
-        let present = Set(photos.map(\.url))
-        urls.formIntersection(present)
-        if let anchor, !present.contains(anchor) { self.anchor = nil }
+        storage.retain(Set(photos.map(\.url)))
     }
 }
