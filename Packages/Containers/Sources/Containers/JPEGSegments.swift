@@ -34,41 +34,119 @@ public enum JPEGSegments {
         public var isICC: Bool { kind == .icc }
     }
 
-    static let xmpHeader = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
-    static let iccHeader = Data("ICC_PROFILE\0".utf8)
+    public struct RawSegment: Sendable, Equatable {
+        public let marker: UInt8
+        public let start: Int
+        public let bodyOffset: Int
+        public let bodyLength: Int
+        public let end: Int
+
+        public var range: Range<Int> { start..<end }
+    }
+
+    public enum ScanControl: Sendable, Equatable {
+        case `continue`
+        case stop
+    }
+
+    public static let exifHeader = Data("Exif\0\0".utf8)
+    public static let xmpHeader = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+    public static let iccHeader = Data("ICC_PROFILE\0".utf8)
+
+    /// Scans JPEG marker segments from SOI (`0xFFD8`) at `offset` up to SOS (`0xFFDA`) or EOI (`0xFFD9`).
+    /// Handles `0xFF` fill bytes, standalone markers (`0x01`, `0xD0...0xD8`), and overflow-checked segment lengths.
+    /// Returns `true` when `offset` begins with SOI.
+    @discardableResult
+    public static func scanMarkers(
+        _ reader: ByteReader,
+        from offset: Int = 0,
+        _ body: (RawSegment) -> ScanControl
+    ) -> Bool {
+        guard offset >= 0, reader.u8(offset) == 0xFF, reader.u8(offset + 1) == 0xD8 else { return false }
+        var be = reader
+        be.order = .big
+        let (startPos, startOverflow) = offset.addingReportingOverflow(2)
+        guard !startOverflow else { return true }
+        var pos = startPos
+
+        while let prefix = be.u8(pos), prefix == 0xFF {
+            let (markerPos, markerOverflow) = pos.addingReportingOverflow(1)
+            guard !markerOverflow, let marker = be.u8(markerPos) else { break }
+            if marker == 0xFF {
+                pos = markerPos
+                continue
+            }
+            if marker == 0xDA || marker == 0xD9 { break }
+            if marker == 0x01 || (0xD0...0xD8).contains(marker) {
+                let (next, nextOverflow) = pos.addingReportingOverflow(2)
+                guard !nextOverflow, next <= be.count else { break }
+                pos = next
+                continue
+            }
+            let (lenPos, lenOverflow) = pos.addingReportingOverflow(2)
+            guard !lenOverflow, let rawLength = be.u16(lenPos) else { break }
+            let length = Int(rawLength)
+            guard length >= 2 else { break }
+            let (bodyOffset, bodyOverflow) = pos.addingReportingOverflow(4)
+            let (end, endOverflow) = lenPos.addingReportingOverflow(length)
+            guard !bodyOverflow, !endOverflow, end <= be.count else { break }
+
+            let segment = RawSegment(
+                marker: marker,
+                start: pos,
+                bodyOffset: bodyOffset,
+                bodyLength: length - 2,
+                end: end
+            )
+            if body(segment) == .stop { break }
+            pos = end
+        }
+        return true
+    }
+
+    /// Returns the TIFF header offset inside the first APP1 `Exif\0\0` segment of the JPEG starting at `offset`.
+    public static func firstExifTIFFOffset(in reader: ByteReader, from offset: Int = 0) -> Int? {
+        var be = reader
+        be.order = .big
+        var result: Int?
+        scanMarkers(be, from: offset) { segment in
+            guard segment.marker == 0xE1,
+                  segment.bodyLength >= exifHeader.count,
+                  be.bytes(segment.bodyOffset, exifHeader.count) == exifHeader
+            else { return .continue }
+            result = segment.bodyOffset + exifHeader.count
+            return .stop
+        }
+        return result
+    }
 
     /// The segments from after the SOI up to the start of scan. Nil if `jpeg` does not start with SOI.
     public static func list(_ jpeg: Data) -> [Segment]? {
-        let base = jpeg.startIndex
-        guard jpeg.count > 4, jpeg[base] == 0xFF, jpeg[base + 1] == 0xD8 else { return nil }
+        guard jpeg.count > 4 else { return nil }
+        let reader = ByteReader(data: jpeg, order: .big)
         var out: [Segment] = []
-        var pos = 2
-        while pos + 4 <= jpeg.count, jpeg[base + pos] == 0xFF {
-            let marker = jpeg[base + pos + 1]
-            if marker == 0xFF { pos += 1; continue }
-            if marker == 0xDA || marker == 0xD9 { break }
-            if marker == 0x01 || (0xD0...0xD8).contains(marker) { pos += 2; continue }
-            let length = Int(jpeg[base + pos + 2]) << 8 | Int(jpeg[base + pos + 3])
-            guard length >= 2, pos + 2 + length <= jpeg.count else { break }
-            let body = base + pos + 4
-            let kind: Segment.Kind = switch marker {
+        let isJPEG = scanMarkers(reader, from: 0) { segment in
+            let kind: Segment.Kind = switch segment.marker {
             case 0xE0:
                 .jfif
-            case 0xE1 where length >= 8 && jpeg[body..<(body + 6)].elementsEqual(Data("Exif\0\0".utf8)):
+            case 0xE1 where segment.bodyLength >= exifHeader.count
+                && reader.bytes(segment.bodyOffset, exifHeader.count) == exifHeader:
                 .exif
-            case 0xE1 where length >= 2 + xmpHeader.count && jpeg[body..<(body + xmpHeader.count)].elementsEqual(xmpHeader):
+            case 0xE1 where segment.bodyLength >= xmpHeader.count
+                && reader.bytes(segment.bodyOffset, xmpHeader.count) == xmpHeader:
                 .xmp
-            case 0xE2 where length >= 2 + iccHeader.count && jpeg[body..<(body + iccHeader.count)].elementsEqual(iccHeader):
+            case 0xE2 where segment.bodyLength >= iccHeader.count
+                && reader.bytes(segment.bodyOffset, iccHeader.count) == iccHeader:
                 .icc
             case 0xED:
                 .photoshopIPTC
             default:
-                .other(marker: marker)
+                .other(marker: segment.marker)
             }
-            out.append(Segment(kind: kind, range: pos..<(pos + 2 + length)))
-            pos += 2 + length
+            out.append(Segment(kind: kind, range: segment.range))
+            return .continue
         }
-        return out
+        return isJPEG ? out : nil
     }
 
     /// Returns `jpeg` with `exif`, `xmp`, and `icc` (whole segments, marker included) placed after the JFIF APP0 if present.

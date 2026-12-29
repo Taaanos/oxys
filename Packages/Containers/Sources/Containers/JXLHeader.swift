@@ -23,11 +23,6 @@ public struct JXLHeader: Sendable, Equatable {
         self.isContainer = isContainer
     }
 
-    private static let containerSignature = Data([
-        0x00, 0x00, 0x00, 0x0C,
-        0x4A, 0x58, 0x4C, 0x20,
-        0x0D, 0x0A, 0x87, 0x0A,
-    ])
     private static let headerSampleLimit = 512
 
     /// Inspects `data` for either a bare JXL codestream (`0xFF 0x0A`) or an ISO/IEC 18181-2 container.
@@ -43,8 +38,7 @@ public struct JXLHeader: Sendable, Equatable {
                                     isContainer: false))
         }
 
-        if data.count >= containerSignature.count,
-           data.prefix(containerSignature.count) == containerSignature {
+        if JXLMetadata.isContainer(data) {
             guard let codestreamPrefix = extractContainerCodestreamPrefix(data),
                   codestreamPrefix.count >= 2,
                   codestreamPrefix[codestreamPrefix.startIndex] == 0xFF,
@@ -59,71 +53,63 @@ public struct JXLHeader: Sendable, Equatable {
         return .notJXL
     }
 
+    private enum CodestreamState: Equatable {
+        case none
+        case single
+        case partial(nextIndex: UInt32)
+        case partialComplete
+        case invalid
+    }
+
     /// Walks all top-level ISOBMFF boxes to verify structural integrity and gather up to `headerSampleLimit` bytes
     /// of the primary codestream from either a `jxlc` box or a complete `jxlp` sequence.
     private static func extractContainerCodestreamPrefix(_ data: Data) -> Data? {
         let reader = ByteReader(data: data, order: .big)
-        var pos = 0
         var codestream = Data()
         codestream.reserveCapacity(headerSampleLimit)
-        var sawJxlc = false
-        var sawJxlp = false
-        var sawFinalJxlp = false
-        var expectedJxlpIndex: UInt32 = 0
+        var state: CodestreamState = .none
 
-        while pos < data.count {
-            guard pos + 8 <= data.count,
-                  let size32 = reader.u32(pos),
-                  let typeBytes = reader.bytes(pos + 4, 4)
-            else { return nil }
-
-            var headerSize = 8
-            var size: Int
-            if size32 == 1 {
-                guard pos + 16 <= data.count,
-                      let big = reader.u64(pos + 8),
-                      big <= UInt64(Int.max)
-                else { return nil }
-                size = Int(big)
-                headerSize = 16
-            } else if size32 == 0 {
-                size = data.count - pos
-            } else {
-                size = Int(size32)
-            }
-
-            // Use overflow-safe addition so crafted 64-bit `largesize` boxes cannot trap.
-            let (end, overflowed) = pos.addingReportingOverflow(size)
-            guard size >= headerSize, !overflowed, end <= data.count else { return nil }
-
-            let payload = pos + headerSize
-            let boxType = String(decoding: typeBytes, as: UTF8.self)
-            switch boxType {
+        let walkResult = ISOBMFFBox.walk(reader, in: 0..<data.count) { box in
+            switch box.type {
             case "jxlc":
-                guard !sawJxlc, !sawJxlp else { return nil }
-                sawJxlc = true
-                appendPrefix(from: data, range: payload..<end, into: &codestream)
+                guard state == .none else { state = .invalid; return .stop }
+                state = .single
+                appendPrefix(from: data, range: box.payloadRange, into: &codestream)
             case "jxlp":
-                guard !sawJxlc, !sawFinalJxlp, end - payload >= 4,
-                      let indexField = reader.u32(payload)
-                else { return nil }
-                let sequenceIndex = indexField & 0x7FFF_FFFF
-                guard sequenceIndex == expectedJxlpIndex else { return nil }
-                sawJxlp = true
-                expectedJxlpIndex &+= 1
-                if (indexField & 0x8000_0000) != 0 {
-                    sawFinalJxlp = true
+                let expectedIndex: UInt32
+                switch state {
+                case .none:
+                    expectedIndex = 0
+                case .partial(let nextIndex):
+                    expectedIndex = nextIndex
+                case .single, .partialComplete, .invalid:
+                    state = .invalid
+                    return .stop
                 }
-                appendPrefix(from: data, range: (payload + 4)..<end, into: &codestream)
+                guard box.end - box.payload >= 4,
+                      let indexField = reader.u32(box.payload)
+                else { state = .invalid; return .stop }
+                let sequenceIndex = indexField & 0x7FFF_FFFF
+                guard sequenceIndex == expectedIndex else { state = .invalid; return .stop }
+                if (indexField & 0x8000_0000) != 0 {
+                    state = .partialComplete
+                } else {
+                    state = .partial(nextIndex: expectedIndex &+ 1)
+                }
+                appendPrefix(from: data, range: (box.payload + 4)..<box.end, into: &codestream)
             default:
                 break
             }
-            pos = end
+            return .continue
         }
 
-        if sawJxlp && !sawFinalJxlp { return nil }
-        guard sawJxlc || sawJxlp else { return nil }
-        return codestream
+        guard walkResult == .completed else { return nil }
+        switch state {
+        case .single, .partialComplete:
+            return codestream
+        case .none, .partial, .invalid:
+            return nil
+        }
     }
 
     private static func appendPrefix(from data: Data, range: Range<Int>, into target: inout Data) {

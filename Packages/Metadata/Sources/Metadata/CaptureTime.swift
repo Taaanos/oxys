@@ -64,7 +64,7 @@ public enum CaptureTime {
     }
 
     static func readDirectFields(in data: Data) -> Fields? {
-        guard let exif = exifDirectory(in: data),
+        guard let exif = ContainerIFDLocator.exifDirectory(in: data),
               let original = exif.string(0x9003)
         else { return nil }
         return Fields(
@@ -77,7 +77,7 @@ public enum CaptureTime {
     /// Reads EXIF `OffsetTime` (`0x9010`), `OffsetTimeOriginal` (`0x9011`), and `OffsetTimeDigitized` (`0x9012`)
     /// directly from container headers without calling ImageIO or RawCamera.
     public static func readDirectOffsetTimes(in data: Data) -> OffsetTimes {
-        guard let exif = exifDirectory(in: data) else { return OffsetTimes() }
+        guard let exif = ContainerIFDLocator.exifDirectory(in: data) else { return OffsetTimes() }
         return OffsetTimes(
             offsetTime: validatedOffset(exif.string(0x9010)),
             offsetTimeOriginal: validatedOffset(exif.string(0x9011)),
@@ -114,105 +114,12 @@ public enum CaptureTime {
         )
     }
 
-    static func exifDirectory(in data: Data) -> TIFFDirectory? {
-        if let ifd0 = TIFFDirectory.firstDirectory(in: data, at: 0) {
-            return exifSubdirectory(from: ifd0)
-        }
-        let reader = ByteReader(data: data)
-        if reader.u16(0) == 0xFFD8 {
-            return jpegExifDirectory(reader, data: data, jpegStart: 0)
-        }
-        if reader.bytes(0, 16) == Data("FUJIFILMCCD-RAW ".utf8),
-           let jpeg = reader.u32(0x54).map(Int.init) {
-            return jpegExifDirectory(reader, data: data, jpegStart: jpeg)
-        }
-        if reader.bytes(4, 4) == Data("ftyp".utf8), reader.bytes(8, 4) == Data("crx ".utf8) {
-            return cr3ExifDirectory(reader, data: data)
-        }
-        if let tiff = JXLMetadata.exifTIFFData(from: data),
-           let ifd0 = TIFFDirectory.firstDirectory(in: tiff, at: 0) {
-            return exifSubdirectory(from: ifd0)
-        }
-        return nil
-    }
-
-    private static func exifSubdirectory(from ifd0: TIFFDirectory) -> TIFFDirectory? {
-        guard let pointer = ifd0.integers(0x8769, limit: 1).first else { return nil }
-        let (position, overflowed) = ifd0.base.addingReportingOverflow(pointer)
-        guard !overflowed else { return nil }
-        return TIFFDirectory(reader: ifd0.reader, at: position, base: ifd0.base)
-    }
-
-    private static func jpegExifDirectory(_ reader: ByteReader, data: Data, jpegStart: Int) -> TIFFDirectory? {
-        guard jpegStart >= 0, reader.u16(jpegStart) == 0xFFD8 else { return nil }
-        var position = jpegStart + 2
-        for _ in 0..<64 {
-            guard reader.u8(position) == 0xFF,
-                  let marker = reader.u8(position + 1)
-            else { return nil }
-            if marker == 0xDA || marker == 0xD9 { return nil }
-            if marker == 0x00 || (0xD0...0xD8).contains(marker) {
-                position += 2
-                continue
-            }
-            guard let length = reader.u16(position + 2), length >= 2 else { return nil }
-            if marker == 0xE1, reader.bytes(position + 4, 6) == Data("Exif\0\0".utf8) {
-                guard let ifd0 = TIFFDirectory.firstDirectory(in: data, at: position + 10) else { return nil }
-                return exifSubdirectory(from: ifd0)
-            }
-            let (next, overflowed) = position.addingReportingOverflow(2 + Int(length))
-            guard !overflowed, next <= reader.count else { return nil }
-            position = next
-        }
-        return nil
-    }
-
-    private static func cr3ExifDirectory(_ reader: ByteReader, data: Data) -> TIFFDirectory? {
-        var cmt2: Int?
-        func visit(_ range: Range<Int>, depth: Int) {
-            var pos = range.lowerBound
-            while pos + 8 <= range.upperBound {
-                guard let size32 = reader.u32(pos), let name = reader.bytes(pos + 4, 4) else { break }
-                var size = Int(size32)
-                var payload = pos + 8
-                if size == 1 {
-                    guard let big = reader.u64(pos + 8) else { break }
-                    size = Int(clamping: big)
-                    payload = pos + 16
-                } else if size == 0 {
-                    size = range.upperBound - pos
-                }
-                let (end, overflowed) = pos.addingReportingOverflow(size)
-                guard size >= payload - pos, !overflowed, end <= range.upperBound else { break }
-                let type = String(decoding: name, as: UTF8.self)
-                switch type {
-                case "moov":
-                    if depth < 4 { visit(payload..<end, depth: depth + 1) }
-                case "uuid":
-                    if depth < 4, reader.bytes(payload, 4) == Data([0x85, 0xC0, 0xB6, 0x87]) {
-                        visit((payload + 16)..<end, depth: depth + 1)
-                    }
-                case "CMT2":
-                    cmt2 = payload
-                    return
-                default:
-                    break
-                }
-                if cmt2 != nil { return }
-                pos = end
-            }
-        }
-        visit(0..<reader.count, depth: 0)
-        return cmt2.flatMap { TIFFDirectory.firstDirectory(in: data, at: $0) }
-    }
-
     /// `DateTimeOriginal` exactly as the camera wrote it (`yyyy:MM:dd HH:mm:ss`), read from the TIFF structure of a RAW
     /// already in memory: no file open, no decode. Nil for files that are not TIFF-based (CR3, RAF) or have no date;
     /// ``read(from:)`` covers those through ImageIO. Used by Extract (V-13), where 2.5 ms a file would be most of the job.
     public static func dateTimeOriginalString(in data: Data) -> String? {
         guard let ifd0 = TIFFDirectory.firstDirectory(in: data, at: 0),
-              let pointer = ifd0.integers(0x8769, limit: 1).first,
-              let exif = TIFFDirectory(reader: ifd0.reader, at: ifd0.base + pointer, base: ifd0.base),
+              let exif = ifd0.subdirectory(atPointerTag: 0x8769),
               let text = exif.string(0x9003) else { return nil }
         let parts = text.split(whereSeparator: { $0 == ":" || $0 == " " })
         guard parts.count == 6, parts.allSatisfy({ Int($0) != nil }), let month = Int(parts[1]), (1...12).contains(month),

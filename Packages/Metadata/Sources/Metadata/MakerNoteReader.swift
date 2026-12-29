@@ -27,69 +27,8 @@ public enum MakerNoteReader {
     }
 
     public static func read(from data: Data) -> MakerNoteInfo? {
-        if let ifd0 = TIFFDirectory.firstDirectory(in: data, at: 0) { return decode(ifd0: ifd0) }
-        let reader = ByteReader(data: data)
-        if reader.bytes(0, 16) == Data("FUJIFILMCCD-RAW ".utf8) { return readRAF(reader, data: data) }
-        if reader.bytes(4, 4) == Data("ftyp".utf8), reader.bytes(8, 4) == Data("crx ".utf8) { return readCR3(reader, data: data) }
-        if let tiff = JXLMetadata.exifTIFFData(from: data),
-           let ifd0 = TIFFDirectory.firstDirectory(in: tiff, at: 0) {
-            return decode(ifd0: ifd0)
-        }
-        return nil
-    }
-
-    // MARK: containers
-
-    /// RAF: the embedded JPEG's Exif carries the maker note.
-    private static func readRAF(_ reader: ByteReader, data: Data) -> MakerNoteInfo? {
-        guard let jpeg = reader.u32(0x54).map(Int.init), reader.u16(jpeg) == 0xFFD8 else { return nil }
-        var position = jpeg + 2
-        for _ in 0..<64 {
-            guard reader.u8(position) == 0xFF, let marker = reader.u8(position + 1), let length = reader.u16(position + 2) else { return nil }
-            if marker == 0xE1, reader.bytes(position + 4, 6) == Data("Exif\0\0".utf8) {
-                guard let ifd0 = TIFFDirectory.firstDirectory(in: data, at: position + 10) else { return nil }
-                return decode(ifd0: ifd0)
-            }
-            if marker == 0xDA { return nil }
-            position += 2 + Int(length)
-        }
-        return nil
-    }
-
-    /// CR3: `CMT1` is IFD0, `CMT2` the Exif IFD and `CMT3` the Canon maker note, each a small TIFF.
-    private static func readCR3(_ reader: ByteReader, data: Data) -> MakerNoteInfo? {
-        var cmt: [String: Int] = [:]
-        func visit(_ range: Range<Int>, depth: Int) {
-            var pos = range.lowerBound
-            while pos + 8 <= range.upperBound {
-                guard let size32 = reader.u32(pos), let name = reader.bytes(pos + 4, 4) else { break }
-                var size = Int(size32)
-                var payload = pos + 8
-                if size == 1 {
-                    guard let big = reader.u64(pos + 8) else { break }
-                    size = Int(clamping: big); payload = pos + 16
-                } else if size == 0 {
-                    size = range.upperBound - pos
-                }
-                let (end, overflowed) = pos.addingReportingOverflow(size)
-                guard size >= payload - pos, !overflowed, end <= range.upperBound else { break }
-                let type = String(decoding: name, as: UTF8.self)
-                switch type {
-                case "moov": if depth < 4 { visit(payload..<end, depth: depth + 1) }
-                case "uuid":
-                    // Canon's metadata box: a 16-byte id, then the CMT boxes.
-                    if depth < 4, reader.bytes(payload, 4) == Data([0x85, 0xC0, 0xB6, 0x87]) { visit((payload + 16)..<end, depth: depth + 1) }
-                case "CMT1", "CMT2", "CMT3": cmt[type] = payload
-                default: break
-                }
-                pos = end
-            }
-        }
-        visit(0..<reader.count, depth: 0)
-        guard let one = cmt["CMT1"], let ifd0 = TIFFDirectory.firstDirectory(in: data, at: one) else { return nil }
-        let exif = cmt["CMT2"].flatMap { TIFFDirectory.firstDirectory(in: data, at: $0) }
-        let canon = cmt["CMT3"].flatMap { TIFFDirectory.firstDirectory(in: data, at: $0) }
-        return decode(ifd0: ifd0, exif: exif, makerNote: canon)
+        guard let dirs = ContainerIFDLocator.makerNoteDirectories(in: data) else { return nil }
+        return decode(ifd0: dirs.ifd0, exif: dirs.exif, makerNote: dirs.makerNote)
     }
 
     // MARK: one file
@@ -99,9 +38,7 @@ public enum MakerNoteReader {
         if let o = ifd0.integers(Tag.orientation).first.flatMap({ UInt16(exactly: $0) }).flatMap(ExifOrientation.init(rawValue:)) {
             info.orientation = o
         }
-        let exif = exifOverride ?? ifd0.integers(Tag.exifIFD).first.flatMap {
-            TIFFDirectory(reader: ifd0.reader, at: ifd0.base + $0, base: ifd0.base)
-        }
+        let exif = exifOverride ?? ifd0.subdirectory(atPointerTag: Tag.exifIFD)
         info.lens = exif?.string(Tag.lensModel) ?? exif.flatMap { lens(from: $0.rationals(Tag.lensInfo, limit: 4)) }
 
         let make = (ifd0.string(Tag.make) ?? "").uppercased()
@@ -154,7 +91,9 @@ public enum MakerNoteReader {
     private static func makerNoteDirectory(make: String, reader: ByteReader, start: Int, base: Int) -> TIFFDirectory? {
         if make.contains("SONY") {
             let header = reader.bytes(start, 4) == Data("SONY".utf8) ? 12 : 0
-            return TIFFDirectory(reader: reader, at: start + header, base: base)
+            let (ifdPos, overflow) = start.addingReportingOverflow(header)
+            guard !overflow else { return nil }
+            return TIFFDirectory(reader: reader, at: ifdPos, base: base)
         }
         if make.contains("CANON") {
             return TIFFDirectory(reader: reader, at: start, base: base)
@@ -163,16 +102,22 @@ public enum MakerNoteReader {
             guard reader.bytes(start, 6) == Data("Nikon\0".utf8), let version = reader.u8(start + 6) else { return nil }
             if version == 2 {
                 // Type 3: an embedded TIFF header 10 bytes in; offsets count from it.
-                return TIFFDirectory.firstDirectory(in: reader.data, at: start + 10)
+                let (tiffStart, overflow) = start.addingReportingOverflow(10)
+                guard !overflow else { return nil }
+                return TIFFDirectory.firstDirectory(in: reader.data, at: tiffStart)
             }
-            return TIFFDirectory(reader: reader, at: start + 8, base: base)
+            let (ifdPos, overflow) = start.addingReportingOverflow(8)
+            guard !overflow else { return nil }
+            return TIFFDirectory(reader: reader, at: ifdPos, base: base)
         }
         if make.contains("FUJIFILM") {
             // "FUJIFILM", then the IFD's offset from the note's start. Always little-endian.
             var little = reader
             little.order = .little
             guard little.bytes(start, 8) == Data("FUJIFILM".utf8), let offset = little.u32(start + 8) else { return nil }
-            return TIFFDirectory(reader: little, at: start + Int(offset), base: start)
+            let (ifdPos, overflow) = start.addingReportingOverflow(Int(offset))
+            guard !overflow else { return nil }
+            return TIFFDirectory(reader: little, at: ifdPos, base: start)
         }
         return nil
     }

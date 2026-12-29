@@ -39,11 +39,11 @@ public struct XMPPatchError: Error, Sendable, Hashable, CustomStringConvertible 
 /// A toolkit would re-serialize the whole packet. This scans the bytes once, records where each start tag,
 /// attribute value and element body sits, and then replaces, removes or inserts only those spans.
 public enum XMPPatcher {
-    static let xmpNamespace = "http://ns.adobe.com/xap/1.0/"
-    static let dcNamespace = "http://purl.org/dc/elements/1.1/"
-    static let lrNamespace = "http://ns.adobe.com/lightroom/1.0/"
-    static let digikamNamespace = "http://www.digikam.org/ns/1.0/"
-    static let rdfNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    static let xmpNamespace = XMPNamespaces.xmp
+    static let dcNamespace = XMPNamespaces.dc
+    static let lrNamespace = XMPNamespaces.lr
+    static let digikamNamespace = XMPNamespaces.digikam
+    static let rdfNamespace = XMPNamespaces.rdf
     static let selectionRoot = "Selection"
 
     /// A minimal packet for a photo's first decision: one `rdf:Description` declaring the XMP namespace.
@@ -61,6 +61,10 @@ public enum XMPPatcher {
     /// `existing` is the file's current bytes, or nil to start from the template. Throws when the bytes are not
     /// an XMP packet this can patch safely; the caller then leaves the file alone.
     public static func patch(_ existing: Data?, edit: SidecarEdit, date: Date) throws -> Data {
+        try patch(existing, edit: edit, date: date, preparsedBags: nil)
+    }
+
+    static func patch(_ existing: Data?, edit: SidecarEdit, date: Date, preparsedBags: XMPParsedBags?) throws -> Data {
         let sourceData = existing ?? template
         let bytes = [UInt8](sourceData)
         let doc = try Scanner(bytes).scan()
@@ -93,7 +97,14 @@ public enum XMPPatcher {
 
         var missingChildren: [MissingBag] = []
         if case .replace(let targetNames) = edit.selectionSets {
-            let existingBags = BagReader.read(sourceData)
+            let existingBags: XMPParsedBags
+            if let preparsedBags {
+                existingBags = preparsedBags
+            } else if let existing {
+                existingBags = XMPReader.parseBagsLenient(existing)
+            } else {
+                existingBags = XMPParsedBags()
+            }
             let (newSubjects, newHierarchical, newTagsList) = mergeSelectionSets(
                 existingSubjects: existingBags.subjects,
                 existingHierarchical: existingBags.hierarchical,
@@ -405,79 +416,6 @@ public enum XMPPatcher {
                 result.append(Edit(range: close.lowerBound..<close.lowerBound, text: "\(childText)\n  "))
                 return result
             }
-        }
-    }
-
-    private final class BagReader: NSObject, XMLParserDelegate {
-        private enum BagField { case subject, hierarchical, tagsList }
-
-        var subjects: [String] = []
-        var hierarchical: [String] = []
-        var tagsList: [String] = []
-
-        private var scopes: [[String: String]] = []
-        private var activeBag: (depth: Int, field: BagField)?
-        private var capturingItem: (depth: Int, field: BagField, text: String)?
-
-        static func read(_ data: Data) -> (subjects: [String], hierarchical: [String], tagsList: [String]) {
-            let reader = BagReader()
-            let parser = XMLParser(data: data)
-            parser.shouldProcessNamespaces = false
-            parser.shouldResolveExternalEntities = false
-            parser.delegate = reader
-            _ = parser.parse()
-            return (reader.subjects, reader.hierarchical, reader.tagsList)
-        }
-
-        private func resolve(_ qualified: String) -> (uri: String?, local: String) {
-            let parts = qualified.split(separator: ":", maxSplits: 1).map(String.init)
-            let (prefix, local) = parts.count == 2 ? (parts[0], parts[1]) : ("", qualified)
-            for scope in scopes.reversed() {
-                if let uri = scope[prefix] { return (uri, local) }
-            }
-            return (nil, local)
-        }
-
-        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
-                    qualifiedName: String?, attributes: [String: String]) {
-            var scope: [String: String] = [:]
-            for (key, value) in attributes {
-                if key == "xmlns" { scope[""] = value }
-                else if key.hasPrefix("xmlns:") { scope[String(key.dropFirst(6))] = value }
-            }
-            scopes.append(scope)
-            let (uri, local) = resolve(elementName)
-            if uri == XMPPatcher.rdfNamespace, local == "li", let bag = activeBag {
-                capturingItem = (scopes.count, bag.field, "")
-            } else if uri == XMPPatcher.dcNamespace, local == "subject" {
-                activeBag = (scopes.count, .subject)
-            } else if uri == XMPPatcher.lrNamespace, local == "hierarchicalSubject" {
-                activeBag = (scopes.count, .hierarchical)
-            } else if uri == XMPPatcher.digikamNamespace, local == "TagsList" {
-                activeBag = (scopes.count, .tagsList)
-            }
-        }
-
-        func parser(_ parser: XMLParser, foundCharacters string: String) {
-            capturingItem?.text += string
-        }
-
-        func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?) {
-            if let item = capturingItem, item.depth == scopes.count {
-                let value = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty {
-                    switch item.field {
-                    case .subject: if !subjects.contains(value) { subjects.append(value) }
-                    case .hierarchical: if !hierarchical.contains(value) { hierarchical.append(value) }
-                    case .tagsList: if !tagsList.contains(value) { tagsList.append(value) }
-                    }
-                }
-                capturingItem = nil
-            }
-            if let bag = activeBag, bag.depth == scopes.count {
-                activeBag = nil
-            }
-            scopes.removeLast()
         }
     }
 

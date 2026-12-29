@@ -44,7 +44,12 @@ public enum SidecarWriter {
     }
 
     /// Like `write`, also giving the bytes the file holds afterwards (nil when nothing was written).
-    static func writeReturningBytes(_ edit: SidecarEdit, to target: SidecarTarget, now: Date) -> (outcome: SidecarWriteOutcome, bytes: Data?) {
+    static func writeReturningBytes(
+        _ edit: SidecarEdit,
+        to target: SidecarTarget,
+        now: Date,
+        parsePacket: (Data) throws -> XMPParsedPacket = XMPReader.parsePacket
+    ) -> (outcome: SidecarWriteOutcome, bytes: Data?) {
         let url = resolve(target)
         let token = Perf.begin(.sidecarWrite)
         defer { Perf.end(token) }
@@ -70,14 +75,17 @@ public enum SidecarWriter {
                 OxysLog.sidecar.error("sidecar write refused file=\(url.lastPathComponent): \(reason, privacy: .public)")
                 return (.refused(url, reason: reason), nil)
             }
+            let existingBags: XMPParsedBags
             if let existing {
-                do { _ = try XMPReader.parse(existing) } catch let error as XMPParseError {
+                do { existingBags = try parsePacket(existing).bags } catch let error as XMPParseError {
                     OxysLog.sidecar.error("sidecar write refused file=\(url.lastPathComponent): \(error.message, privacy: .public)")
                     return (.refused(url, reason: error.message), nil)
                 }
+            } else {
+                existingBags = XMPParsedBags()
             }
             let patched: Data
-            do { patched = try XMPPatcher.patch(existing, edit: edit, date: now) }
+            do { patched = try XMPPatcher.patch(existing, edit: edit, date: now, preparsedBags: existingBags) }
             catch let error as XMPPatchError {
                 OxysLog.sidecar.error("sidecar write refused file=\(url.lastPathComponent): \(error.message, privacy: .public)")
                 return (.refused(url, reason: error.message), nil)

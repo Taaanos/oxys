@@ -269,6 +269,19 @@ private func buildSyntheticCR3(rng: inout SeededRNG) -> (data: Data, expectedOff
                     prevEnd = seg.range.upperBound
                 }
             }
+
+            // 4. Shared low-level helpers must never trap and must return strictly in-bounds ranges.
+            let reader = ByteReader(data: data)
+            if let exifOffset = JPEGSegments.firstExifTIFFOffset(in: reader, from: 0) {
+                #expect(exifOffset >= 0 && exifOffset <= data.count,
+                        "seed=\(hex(seed)) case=\(i): out-of-bounds exifOffset \(exifOffset) in \(data.count)")
+            }
+            for box in ISOBMFFBox.boxes(in: reader, range: 0..<data.count) {
+                #expect(box.payload >= 0 && box.payload <= box.end && box.end <= data.count,
+                        "seed=\(hex(seed)) case=\(i): out-of-bounds box \(box.payload)..<\(box.end) in \(data.count)")
+            }
+            _ = CR3MetadataBoxes.locate(in: reader)
+            _ = TIFFDirectory.firstDirectory(in: data, at: 0)
         }
     }
 

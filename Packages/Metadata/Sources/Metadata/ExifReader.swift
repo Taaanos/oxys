@@ -43,7 +43,7 @@ public enum ExifReader {
 
         info.camera = ExifFormat.camera(make: tiff[kCGImagePropertyTIFFMake] as? String,
                                         model: tiff[kCGImagePropertyTIFFModel] as? String)
-        info.lens = (exif[kCGImagePropertyExifLensModel] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        info.lens = (exif[kCGImagePropertyExifLensModel] as? String)?.trimmedNonEmpty
         if let mm = number(exif[kCGImagePropertyExifFocalLength]) {
             info.focalLength = ExifFormat.focalLength(mm, equivalent35mm: number(exif[kCGImagePropertyExifFocalLenIn35mmFilm]))
         }
@@ -81,11 +81,9 @@ public enum ExifReader {
     }
 
     private static func interopIndex(in data: Data) -> String? {
-        guard let exif = CaptureTime.exifDirectory(in: data),
-              let pointer = exif.integers(0xA005, limit: 1).first else { return nil }
-        let (position, overflowed) = exif.base.addingReportingOverflow(pointer)
-        guard !overflowed, let interop = TIFFDirectory(reader: exif.reader, at: position, base: exif.base) else { return nil }
-        return interop.string(0x0001)
+        ContainerIFDLocator.exifDirectory(in: data)?
+            .subdirectory(atPointerTag: 0xA005)?
+            .string(0x0001)
     }
 
     private static func number(_ value: Any?) -> Double? {
@@ -134,8 +132,4 @@ public final class ExifCache: Sendable {
     }
 
     public func removeAll() { state.withLock { $0 = State() } }
-}
-
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

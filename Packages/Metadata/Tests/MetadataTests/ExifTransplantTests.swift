@@ -119,4 +119,27 @@ import Testing
         #expect(try exifIFD(ifd0).entry(0xA431) == nil)
         #expect(ExifTransplant.segment(fromExifSegment: Data("short".utf8), previewWidth: 1, previewHeight: 1, orientation: .up) == nil)
     }
+
+    @Test(arguments: [UInt16(0x4F52), 0x5352, 0x0055])
+    func preservesExifAndGPSForORFLikeAndRW2Magics(magic: UInt16) throws {
+        var raw = rawWithPrivateFields()
+        raw[raw.startIndex + 2] = UInt8(magic & 0xFF)
+        raw[raw.startIndex + 3] = UInt8(magic >> 8)
+
+        let kept = try #require(ExifTransplant.segment(fromRAW: raw, previewWidth: 1200, previewHeight: 800, orientation: .up))
+        let keptIFD0 = try #require(TIFFDirectory.firstDirectory(in: tiff(kept), at: 0))
+        #expect(keptIFD0.reader.u16(2) == 42)
+        #expect(keptIFD0.string(0x010F) == "SONY")
+        #expect(keptIFD0.entry(0x8825) != nil)
+        let keptExif = try exifIFD(keptIFD0)
+        #expect(keptExif.string(0x9003) == "2026:09:30 14:05:09")
+        #expect(keptExif.string(0xA434) == "Viltrox 20mm F2.8 FE")
+
+        let stripped = try #require(ExifTransplant.segment(fromRAW: raw, previewWidth: 1200, previewHeight: 800,
+                                                           orientation: .up, removePrivate: true))
+        let strippedIFD0 = try #require(TIFFDirectory.firstDirectory(in: tiff(stripped), at: 0))
+        #expect(strippedIFD0.entry(0x8825) == nil)
+        #expect(strippedIFD0.entry(0xC62F) == nil)
+        #expect(try exifIFD(strippedIFD0).entry(0xA431) == nil)
+    }
 }

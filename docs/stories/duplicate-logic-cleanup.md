@@ -46,11 +46,11 @@ These stories consolidate verified duplicate logic and fix divergence bugs recor
 - Unify `nilIfEmpty`, `nonEmpty`, and `trimmedIdentifier` in `Packages/Metadata/` (L-02).
 
 **Acceptance criteria**
-- [ ] `ExifTransplant` preserves EXIF and GPS data for Olympus ORF and Panasonic RW2 test fixtures.
-- [ ] JPEG marker scanning handles `0xFF` fill bytes and standalone markers across all callers with unit and fuzz coverage.
-- [ ] All CR3 metadata lookups validate the full 16-byte Canon UUID and use overflow-safe offsets.
-- [ ] `SidecarWriter` parses existing XMP once per write when updating selection sets.
-- [ ] `make verify`, `make test-corpus`, and `make sidecar-gate` pass with zero warnings.
+- [x] `ExifTransplant` preserves EXIF and GPS data for Olympus ORF and Panasonic RW2 test fixtures.
+- [x] JPEG marker scanning handles `0xFF` fill bytes and standalone markers across all callers with unit and fuzz coverage.
+- [x] All CR3 metadata lookups validate the full 16-byte Canon UUID and use overflow-safe offsets.
+- [x] `SidecarWriter` parses existing XMP once per write when updating selection sets.
+- [x] `make verify`, `make test-corpus`, and `make sidecar-gate` pass with zero warnings.
 
 ---
 

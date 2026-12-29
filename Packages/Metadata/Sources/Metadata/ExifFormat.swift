@@ -67,8 +67,8 @@ public enum ExifFormat {
 
     /// "Canon" + "Canon EOS 7D" is "Canon EOS 7D"; "NIKON CORPORATION" + "NIKON D850" is "NIKON D850".
     public static func camera(make: String?, model: String?) -> String? {
-        let make = make?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
-        let model = model?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        let make = make?.trimmedNonEmpty
+        let model = model?.trimmedNonEmpty
         guard let model else { return make }
         guard let make else { return model }
         let brand = make.split(separator: " ").first.map(String.init) ?? make
@@ -82,7 +82,7 @@ public enum ExifFormat {
 
     /// Raw embedded ICC profile name when present; otherwise EXIF `ColorSpace` (0xA001) and InteropIndex (0x0001).
     public static func colorSpace(profileName: String?, exifCode: Int?, interopIndex: String?) -> String? {
-        if let name = profileName?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
+        if let name = profileName?.trimmedNonEmpty {
             return name
         }
         guard let exifCode else { return nil }
@@ -166,8 +166,4 @@ public enum ExifFormat {
         }
         return text
     }
-}
-
-private extension String {
-    var nonEmpty: String? { isEmpty ? nil : self }
 }

@@ -44,52 +44,27 @@ public enum JXLMetadata {
     private static func extractBoxPayload(named targetType: String, from data: Data) -> Data? {
         guard isContainer(data) else { return nil }
         let reader = ByteReader(data: data, order: .big)
-        var pos = 0
+        var result: Data?
 
-        while pos < data.count {
-            guard pos + 8 <= data.count,
-                  let size32 = reader.u32(pos),
-                  let typeBytes = reader.bytes(pos + 4, 4)
-            else { return nil }
-
-            var headerSize = 8
-            let size: Int
-            if size32 == 1 {
-                guard pos + 16 <= data.count,
-                      let big = reader.u64(pos + 8),
-                      big <= UInt64(Int.max)
-                else { return nil }
-                size = Int(big)
-                headerSize = 16
-            } else if size32 == 0 {
-                size = data.count - pos
-            } else {
-                size = Int(size32)
-            }
-
-            // Overflow-safe addition prevents traps on malformed 64-bit `largesize` boxes.
-            let (end, overflowed) = pos.addingReportingOverflow(size)
-            guard size >= headerSize, !overflowed, end <= data.count else { return nil }
-
-            let payloadStart = pos + headerSize
-            let boxType = String(decoding: typeBytes, as: UTF8.self)
-            if boxType == targetType {
-                let length = end - payloadStart
+        ISOBMFFBox.walk(reader, in: 0..<data.count) { box in
+            if box.type == targetType {
+                let length = box.end - box.payload
                 if length > 0, length <= maxBoxBytes {
-                    return Data(data[(data.startIndex + payloadStart)..<(data.startIndex + end)])
+                    result = Data(data[(data.startIndex + box.payload)..<(data.startIndex + box.end)])
+                    return .stop
                 }
-            } else if boxType == "brob", end - payloadStart > 4,
-                      let realTypeBytes = reader.bytes(payloadStart, 4),
+            } else if box.type == "brob", box.end - box.payload > 4,
+                      let realTypeBytes = reader.bytes(box.payload, 4),
                       String(decoding: realTypeBytes, as: UTF8.self) == targetType {
-                let compressed = data[(data.startIndex + payloadStart + 4)..<(data.startIndex + end)]
+                let compressed = data[(data.startIndex + box.payload + 4)..<(data.startIndex + box.end)]
                 if let decompressed = decompressBrotli(compressed, maxOutputBytes: maxBoxBytes), !decompressed.isEmpty {
-                    return decompressed
+                    result = decompressed
+                    return .stop
                 }
             }
-
-            pos = end
+            return .continue
         }
-        return nil
+        return result
     }
 
     /// Decompresses a Brotli stream with a hard output cap. Returns nil on corruption, truncation, or cap overflow.

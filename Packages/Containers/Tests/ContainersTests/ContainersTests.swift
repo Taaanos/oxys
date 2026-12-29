@@ -439,3 +439,89 @@ private func onSmallStack(_ work: @escaping @Sendable () -> Void) {
     #expect(dropped.suffix(14) == jpeg.suffix(14))
 }
 
+// MARK: - Unified ISOBMFF, CR3, JPEG, and TIFF primitives (B-71)
+
+@Test func isobmffBoxHandlesNormalLargeEOFAndOverflow() throws {
+    func be32(_ v: UInt32) -> Data {
+        Data([UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+    }
+    func be64(_ v: UInt64) -> Data {
+        be32(UInt32(v >> 32)) + be32(UInt32(v & 0xFFFF_FFFF))
+    }
+
+    let normal = be32(12) + Data("ftyp".utf8) + Data("isom".utf8)
+    let large = be32(1) + Data("free".utf8) + be64(20) + Data([1, 2, 3, 4])
+    let eof = be32(0) + Data("mdat".utf8) + Data([9, 8, 7])
+    let stream = normal + large + eof
+
+    let parsed = ISOBMFFBox.boxes(in: ByteReader(data: stream, order: .big), range: 0..<stream.count)
+    #expect(parsed.map(\.type) == ["ftyp", "free", "mdat"])
+    #expect(parsed[0].payloadRange == 8..<12)
+    #expect(parsed[1].payloadRange == 28..<32)
+    #expect(parsed[2].payloadRange == 40..<43)
+
+    let overflowBox = be32(1) + Data("bad!".utf8) + be64(UInt64(Int.max) + 1)
+    #expect(ISOBMFFBox.read(from: ByteReader(data: overflowBox, order: .big), at: 0, in: 0..<overflowBox.count) == nil)
+}
+
+@Test func cr3MetadataBoxesRequiresFullCanonUUID() {
+    func be32(_ v: UInt32) -> Data {
+        Data([UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+    }
+    func box(_ type: String, _ payload: Data) -> Data {
+        be32(UInt32(8 + payload.count)) + Data(type.utf8) + payload
+    }
+
+    let ftyp = box("ftyp", Data("crx \0\0\0\0crx isom".utf8))
+    let cmt2 = box("CMT2", Data("II*\0\u{08}\0\0\0".utf8))
+
+    let truncatedUUID = Data([0x85, 0xC0, 0xB6, 0x87]) + Data(repeating: 0, count: 12)
+    let badCR3 = ftyp + box("moov", box("uuid", truncatedUUID + cmt2))
+    #expect(CR3MetadataBoxes.locate(in: badCR3) == nil)
+
+    let goodCR3 = ftyp + box("moov", box("uuid", CR3MetadataBoxes.canonMetadataUUID + cmt2))
+    #expect(CR3MetadataBoxes.locate(in: goodCR3)?.cmt2 != nil)
+}
+
+@Test func jpegScannerHandlesFillBytesAndStandaloneMarkers() {
+    let tiff = Data("MM\0*\0\0\0\u{08}".utf8) + Data([0, 0, 0, 0, 0, 0])
+    let exifBody = JPEGSegments.exifHeader + tiff
+    var jpeg = Data([0xFF, 0xD8])
+    jpeg += Data([0xFF, 0xFF, 0x01])        // fill byte + TEM standalone marker
+    jpeg += Data([0xFF, 0xD0])              // RST0 standalone marker
+    jpeg += Data([0xFF, 0xFF, 0xE1, UInt8((exifBody.count + 2) >> 8), UInt8((exifBody.count + 2) & 0xFF)]) + exifBody
+    jpeg += Data([0xFF, 0xDA, 0, 2, 0xFF, 0xD9])
+
+    let tiffOffset = JPEGSegments.firstExifTIFFOffset(in: ByteReader(data: jpeg), from: 0)
+    #expect(tiffOffset != nil)
+    if let tiffOffset {
+        #expect(jpeg[tiffOffset..<(tiffOffset + 2)].elementsEqual(Data("MM".utf8)))
+    }
+
+    let shortLength = Data([0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01, 0xFF, 0xDA])
+    #expect(JPEGSegments.firstExifTIFFOffset(in: ByteReader(data: shortLength), from: 0) == nil)
+}
+
+@Test(arguments: [ByteOrder.little, ByteOrder.big])
+func tiffWriterAndExifAPP1RoundTripThroughTIFFDirectory(order: ByteOrder) throws {
+    let writer = TIFFWriter(order: order)
+    let ifd0 = [
+        writer.asciiEntry(tag: 0x010F, text: "TestMake"),
+        writer.shortEntry(tag: 0x0112, value: ExifOrientation.right.rawValue),
+        writer.longEntry(tag: 0x8769, value: 0),
+    ]
+    let exif = [writer.asciiEntry(tag: 0x9003, text: "2026:12:29 07:30:00")]
+    let output = try #require(writer.serialize(
+        ifds: [ifd0, exif],
+        links: [TIFFWriter.IFDLink(sourceIFD: 0, pointerTag: 0x8769, targetIFD: 1)]
+    ))
+    let app1 = try #require(ExifAPP1.wrap(output.tiff))
+    let tiffOffset = try #require(JPEGSegments.firstExifTIFFOffset(in: ByteReader(data: Data([0xFF, 0xD8]) + app1)))
+    let dir = try #require(TIFFDirectory.firstDirectory(in: Data([0xFF, 0xD8]) + app1, at: tiffOffset))
+    #expect(dir.reader.order == order)
+    #expect(dir.string(0x010F) == "TestMake")
+    #expect(dir.integers(0x0112, limit: 1) == [6])
+    #expect(dir.subdirectory(atPointerTag: 0x8769)?.string(0x9003) == "2026:12:29 07:30:00")
+    #expect(ExifAPP1.wrap(Data()) == nil)
+}
+

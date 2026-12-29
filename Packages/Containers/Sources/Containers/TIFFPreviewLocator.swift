@@ -24,13 +24,6 @@ public enum TIFFPreviewLocator {
         static let interopIndex: UInt16 = 0x0001
     }
 
-    private struct Entry {
-        var tag: UInt16
-        var type: UInt16
-        var count: Int
-        var valueOffset: Int   // file offset of the 4-byte value/offset field
-    }
-
     /// Real files nest IFD0 → SubIFD → (rarely) one more level; each level costs a stack frame.
     private static let maxDepth = 8
     /// Total IFDs read per file. Real files have well under 20; a crafted one can make every byte offset an IFD.
@@ -47,96 +40,46 @@ public enum TIFFPreviewLocator {
         var subIFDCount = 0
         var ifdCount = 0
 
-        func entries(at ifd: Int) -> [Entry]? {
-            guard let n = reader.u16(ifd), n < 4096 else { return nil }
-            return (0..<Int(n)).compactMap { i in
-                let e = ifd + 2 + i * 12
-                guard let tag = reader.u16(e), let type = reader.u16(e + 2), let count = reader.u32(e + 4) else { return nil }
-                return Entry(tag: tag, type: type, count: Int(count), valueOffset: e + 8)
-            }
-        }
-
-        static func typeSize(_ type: UInt16) -> Int {
-            switch type {
-            case 1, 2, 6, 7: 1
-            case 3, 8: 2
-            case 4, 9, 11, 13: 4
-            case 5, 10, 12: 8
-            default: 0
-            }
-        }
-
-        /// Integer values of a BYTE, SHORT, LONG or IFD entry. Capped so a corrupt count can't allocate wildly.
-        func values(_ e: Entry) -> [Int] {
-            let size = Self.typeSize(e.type)
-            guard size > 0, size <= 4, e.count > 0, e.count <= 1024 else { return [] }
-            let total = size * e.count
-            let start: Int
-            if total <= 4 {
-                start = e.valueOffset
-            } else {
-                guard let p = reader.u32(e.valueOffset) else { return [] }
-                start = Int(p)
-            }
-            return (0..<e.count).compactMap { i in
-                switch size {
-                case 1: reader.u8(start + i).map(Int.init)
-                case 2: reader.u16(start + i * 2).map(Int.init)
-                default: reader.u32(start + i * 4).map(Int.init)
-                }
-            }
-        }
-
-        func string(_ e: Entry) -> String? {
-            guard e.type == 2, e.count > 0, e.count < 256 else { return nil }
-            let start: Int
-            if e.count <= 4 { start = e.valueOffset } else {
-                guard let p = reader.u32(e.valueOffset) else { return nil }
-                start = Int(p)
-            }
-            guard let raw = reader.bytes(start, e.count) else { return nil }
-            let trimmed = raw.prefix { $0 != 0 }
-            return String(decoding: trimmed, as: UTF8.self).trimmingCharacters(in: .whitespaces)
-        }
-
         mutating func walkChain(from first: Int, name: (Int) -> String) {
             var ifd = first
             var index = 0
-            while ifd > 0, ifdCount < TIFFPreviewLocator.maxIFDs, visited.insert(ifd).inserted, let es = entries(at: ifd) {
+            while ifd > 0, ifdCount < TIFFPreviewLocator.maxIFDs, visited.insert(ifd).inserted,
+                  let dir = TIFFDirectory(reader: reader, at: ifd, base: 0, allowEmpty: true) {
                 ifdCount += 1
-                walk(ifd: ifd, entries: es, name: name(index), depth: 0)
-                guard let n = reader.u16(ifd), let next = reader.u32(ifd + 2 + Int(n) * 12) else { break }
-                ifd = Int(next)
+                walk(dir: dir, name: name(index), depth: 0)
+                ifd = dir.nextIFDPosition ?? 0
                 index += 1
             }
         }
 
-        mutating func walk(ifd: Int, entries es: [Entry], name: String, depth: Int) {
-            let reading = self
-            let first: (UInt16) -> Int? = { tag in es.first { $0.tag == tag }.flatMap { reading.values($0).first } }
-            let isMainIFD = name == "IFD0"
-            if isMainIFD {
-                info.make = es.first { $0.tag == Tag.make }.flatMap(string)
-                info.model = es.first { $0.tag == Tag.model }.flatMap(string)
-                info.orientation = first(Tag.orientation).flatMap { UInt16(exactly: $0) }.flatMap(ExifOrientation.init(rawValue:))
+        mutating func walk(dir: TIFFDirectory, name: String, depth: Int) {
+            let es = dir.allEntries
+            let first: (UInt16) -> Int? = { tag in dir.integers(tag, limit: 1).first }
+            if name == "IFD0" {
+                info.make = dir.string(Tag.make, maxLength: 256)
+                info.model = dir.string(Tag.model, maxLength: 256)
+                info.orientation = first(Tag.orientation).flatMap(UInt16.init(exactly:)).flatMap(ExifOrientation.init(rawValue:))
             }
-            classify(es, name: name, first: first, reading: reading)
+            classify(dir, name: name, first: first)
 
             for e in es {
                 switch e.tag {
                 case Tag.subIFDs:
                     guard depth < TIFFPreviewLocator.maxDepth else { break }
-                    for offset in values(e).prefix(TIFFPreviewLocator.maxSubIFDsPerEntry) {
+                    for offset in dir.integers(for: e, limit: 1024).prefix(TIFFPreviewLocator.maxSubIFDsPerEntry) {
                         guard ifdCount < TIFFPreviewLocator.maxIFDs,
-                              visited.insert(offset).inserted, let sub = entries(at: offset) else { continue }
+                              visited.insert(offset).inserted,
+                              let sub = TIFFDirectory(reader: reader, at: offset, base: 0, allowEmpty: true) else { continue }
                         ifdCount += 1
                         let subName = subIFDCount == 0 ? "SubIFD" : "SubIFD\(subIFDCount)"
                         subIFDCount += 1
-                        walk(ifd: offset, entries: sub, name: subName, depth: depth + 1)
+                        walk(dir: sub, name: subName, depth: depth + 1)
                     }
                 case Tag.exifIFD:
-                    if let offset = values(e).first, ifdCount < TIFFPreviewLocator.maxIFDs,
-                       visited.insert(offset).inserted, let exif = entries(at: offset) {
+                    if let offset = dir.integers(for: e, limit: 1).first,
+                       ifdCount < TIFFPreviewLocator.maxIFDs,
+                       visited.insert(offset).inserted,
+                       let exif = TIFFDirectory(reader: reader, at: offset, base: 0, allowEmpty: true) {
                         ifdCount += 1
                         walkExif(exif)
                     }
@@ -146,23 +89,22 @@ public enum TIFFPreviewLocator {
             }
         }
 
-        mutating func walkExif(_ es: [Entry]) {
-            if let cs = es.first(where: { $0.tag == Tag.colorSpace }), let v = values(cs).first {
+        mutating func walkExif(_ exif: TIFFDirectory) {
+            if let v = exif.integers(Tag.colorSpace, limit: 1).first {
                 info.exifColorSpace = UInt16(v)
             }
-            if let ie = es.first(where: { $0.tag == Tag.interopIFD }), let offset = values(ie).first,
-               let interop = entries(at: offset),
-               let idx = interop.first(where: { $0.tag == Tag.interopIndex }) {
-                info.interopIndex = string(idx)
+            if let interop = exif.subdirectory(atPointerTag: Tag.interopIFD, allowEmpty: true) {
+                info.interopIndex = interop.string(Tag.interopIndex, maxLength: 256)
             }
         }
 
-        mutating func classify(_ es: [Entry], name: String, first: (UInt16) -> Int?, reading: Walker) {
+        mutating func classify(_ dir: TIFFDirectory, name: String, first: (UInt16) -> Int?) {
+            let es = dir.allEntries
             let compression = first(Tag.compression)
             let photometric = first(Tag.photometric)
             let subfileType = first(Tag.newSubfileType) ?? 0
-            let tiled = es.contains { $0.tag == Tag.tileWidth }
-            let orientation = first(Tag.orientation).flatMap { UInt16(exactly: $0) }.flatMap(ExifOrientation.init(rawValue:))
+            let tiled = dir.entry(Tag.tileWidth) != nil
+            let orientation = first(Tag.orientation).flatMap(UInt16.init(exactly:)).flatMap(ExifOrientation.init(rawValue:))
 
             // Photometric 32803 is CFA and 34892 Linear Raw: those carry raw samples even when
             // the strips or tiles are JPEG-compressed (lossless JPEG in DNG). 52527 is a
@@ -180,8 +122,8 @@ public enum TIFFPreviewLocator {
             }
 
             var span: (offset: Int, length: Int)?
-            if let blob = es.first(where: { $0.tag == Tag.panasonicJpgFromRaw && $0.type == 7 && $0.count > 4 }),
-               let o = reading.reader.u32(blob.valueOffset) {
+            if let blob = es.first(where: { $0.tag == Tag.panasonicJpgFromRaw && $0.type == .undefined && $0.count > 4 }),
+               let o = reader.u32(blob.field) {
                 // RW2 keeps its JPEG as an undefined-type blob in IFD0: count is the length, the value the offset.
                 span = (Int(o), blob.count)
             } else if let o = first(Tag.jpegInterchangeFormat), let l = first(Tag.jpegInterchangeFormatLength) {
@@ -190,8 +132,8 @@ public enum TIFFPreviewLocator {
                 switch compression {
                 case 6, 7, 34892:
                     guard !tiled else { skipped.append(SkippedImage(location: name, reason: "tiled JPEG (raw data)")); return }
-                    let offs = es.first { $0.tag == Tag.stripOffsets }.map(values) ?? []
-                    let lens = es.first { $0.tag == Tag.stripByteCounts }.map(values) ?? []
+                    let offs = dir.integers(Tag.stripOffsets, limit: 1024)
+                    let lens = dir.integers(Tag.stripByteCounts, limit: 1024)
                     if offs.count == 1, lens.count == 1 { span = (offs[0], lens[0]) }
                     else if !offs.isEmpty { skipped.append(SkippedImage(location: name, reason: "multi-strip JPEG")) }
                 case 52546:
@@ -202,7 +144,9 @@ public enum TIFFPreviewLocator {
                     break
                 }
             }
-            guard let (offset, length) = span, length > 4, offset >= 0, offset + length <= reader.count else { return }
+            guard let (offset, length) = span, length > 4, offset >= 0 else { return }
+            let (end, overflowed) = offset.addingReportingOverflow(length)
+            guard !overflowed, end <= reader.count else { return }
             guard let header = JPEGHeader.parse(reader, at: offset) else {
                 skipped.append(SkippedImage(location: name, reason: "not a JPEG at offset \(offset)"))
                 return
@@ -217,17 +161,9 @@ public enum TIFFPreviewLocator {
     }
 
     public static func locate(in data: Data) -> LocatedPreviews? {
-        var reader = ByteReader(data: data)
-        switch reader.u16(0) {
-        case 0x4949: reader.order = .little
-        case 0x4D4D: reader.order = .big
-        default: return nil
-        }
-        // 42 is TIFF; 0x4F52/0x5352 are Olympus ORF; 0x55 is Panasonic RW2.
-        guard let magic = reader.u16(2), [42, 0x4F52, 0x5352, 0x55].contains(magic),
-              let first = reader.u32(4) else { return nil }
+        guard let (reader, firstIFDPosition) = TIFFDirectory.header(in: data, at: 0) else { return nil }
         var walker = Walker(reader: reader)
-        walker.walkChain(from: Int(first)) { "IFD\($0)" }
+        walker.walkChain(from: firstIFDPosition) { "IFD\($0)" }
         return LocatedPreviews(format: "TIFF", info: walker.info, previews: walker.previews, skipped: walker.skipped)
     }
 }

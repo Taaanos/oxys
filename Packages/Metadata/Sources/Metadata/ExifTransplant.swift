@@ -73,113 +73,67 @@ public enum ExifTransplant {
 
     // MARK: reading
 
-    private static func unit(_ type: UInt16) -> Int {
-        switch type {
-        case 1, 2, 6, 7: 1
-        case 3, 8: 2
-        case 4, 9, 11, 13: 4
-        case 5, 10, 12: 8
-        default: 0
-        }
-    }
+    private static let maxEntryBytes = 1 << 21
 
-    private static func reader(_ data: Data, at start: Int) -> ByteReader? {
-        var r = ByteReader(data: data)
-        switch r.u16(start) {
-        case 0x4949: r.order = .little
-        case 0x4D4D: r.order = .big
-        default: return nil
+    private static func entries(from directory: TIFFDirectory) -> [Entry] {
+        directory.allEntries.compactMap { entry in
+            guard let raw = directory.rawValue(entry, maxBytes: maxEntryBytes),
+                  let count32 = UInt32(exactly: entry.count)
+            else { return nil }
+            return Entry(
+                tag: entry.tag,
+                type: entry.type.rawValue,
+                count: count32,
+                value: raw.data,
+                sourcePosition: raw.sourcePosition
+            )
         }
-        guard r.u16(start + 2) == 42 else { return nil }
-        return r
-    }
-
-    /// The entries of one IFD. `base` is where its offsets count from.
-    private static func entries(_ r: ByteReader, at position: Int, base: Int) -> [Entry]? {
-        guard position >= 0, let n = r.u16(position), n > 0, n < 1024 else { return nil }
-        var out: [Entry] = []
-        for i in 0..<Int(n) {
-            let e = position + 2 + i * 12
-            guard let tag = r.u16(e), let type = r.u16(e + 2), let count = r.u32(e + 4) else { break }
-            let u = unit(type)
-            let (size, overflow) = u.multipliedReportingOverflow(by: Int(count))
-            guard u > 0, !overflow, size <= 1 << 21 else { continue }
-            if size <= 4 {
-                guard let v = r.bytes(e + 8, size) else { continue }
-                out.append(Entry(tag: tag, type: type, count: count, value: v, sourcePosition: nil))
-            } else {
-                guard let offset = r.u32(e + 8), let v = r.bytes(base + Int(offset), size) else { continue }
-                out.append(Entry(tag: tag, type: type, count: count, value: v, sourcePosition: base + Int(offset)))
-            }
-        }
-        return out
-    }
-
-    private static func pointer(_ list: [Entry], _ tag: UInt16, _ r: ByteReader) -> Int? {
-        guard let e = list.first(where: { $0.tag == tag }), e.value.count == 4 else { return nil }
-        return ByteReader(data: e.value, order: r.order).u32(0).map(Int.init)
     }
 
     private static func readTIFF(_ raw: Data) -> Source? {
-        guard let r = reader(raw, at: 0), let first = r.u32(4),
-              let ifd0 = entries(r, at: Int(first), base: 0) else { return nil }
-        var s = Source(order: r.order, ifd0: ifd0)
-        if let p = pointer(ifd0, 0x8769, r), let list = entries(r, at: p, base: 0) {
-            s.exif = list
-            if let q = pointer(list, 0xA005, r) { s.interop = entries(r, at: q, base: 0) ?? [] }
+        guard let ifd0Dir = TIFFDirectory.firstDirectory(in: raw, at: 0, maxEntries: 1024) else { return nil }
+        var source = Source(order: ifd0Dir.reader.order, ifd0: entries(from: ifd0Dir))
+        if let exifDir = ifd0Dir.subdirectory(atPointerTag: 0x8769, maxEntries: 1024) {
+            source.exif = entries(from: exifDir)
+            if let interopDir = exifDir.subdirectory(atPointerTag: 0xA005, maxEntries: 1024) {
+                source.interop = entries(from: interopDir)
+            }
         }
-        if let p = pointer(ifd0, 0x8825, r) { s.gps = entries(r, at: p, base: 0) ?? [] }
-        if let note = s.exif.first(where: { $0.tag == 0x927C }), let at = note.sourcePosition {
-            s.makerNote = RawMakerNote(data: note.value, sourceOffset: at)
+        if let gpsDir = ifd0Dir.subdirectory(atPointerTag: 0x8825, maxEntries: 1024) {
+            source.gps = entries(from: gpsDir)
         }
-        return s
+        if let note = source.exif.first(where: { $0.tag == 0x927C }), let at = note.sourcePosition {
+            source.makerNote = RawMakerNote(data: note.value, sourceOffset: at)
+        }
+        return source
     }
 
     /// CR3: `CMT1` is IFD0, `CMT2` the Exif IFD, `CMT3` the Canon maker note and `CMT4` the GPS IFD; each is a small TIFF
     /// whose offsets count from its own header.
     private static func readCR3(_ data: Data) -> Source? {
-        let r = ByteReader(data: data)
-        guard r.bytes(4, 4) == Data("ftyp".utf8), r.bytes(8, 4) == Data("crx ".utf8) else { return nil }
-        var boxes: [String: Range<Int>] = [:]
-        func visit(_ range: Range<Int>, depth: Int) {
-            var pos = range.lowerBound
-            while pos + 8 <= range.upperBound {
-                guard let size32 = r.u32(pos), let name = r.bytes(pos + 4, 4) else { break }
-                var size = Int(size32), payload = pos + 8
-                if size == 1 {
-                    guard let big = r.u64(pos + 8) else { break }
-                    size = Int(clamping: big); payload = pos + 16
-                } else if size == 0 {
-                    size = range.upperBound - pos
-                }
-                let (end, overflow) = pos.addingReportingOverflow(size)
-                guard size >= payload - pos, !overflow, end <= range.upperBound else { break }
-                switch String(decoding: name, as: UTF8.self) {
-                case "moov": if depth < 4 { visit(payload..<end, depth: depth + 1) }
-                case "uuid":
-                    if depth < 4, r.bytes(payload, 4) == Data([0x85, 0xC0, 0xB6, 0x87]) { visit((payload + 16)..<end, depth: depth + 1) }
-                case let t where ["CMT1", "CMT2", "CMT3", "CMT4"].contains(t): boxes[t] = payload..<end
-                default: break
-                }
-                pos = end
-            }
+        guard let boxes = CR3MetadataBoxes.locate(in: data),
+              let cmt1Range = boxes.cmt1,
+              let ifd0Dir = TIFFDirectory.firstDirectory(in: data, at: cmt1Range.lowerBound, maxEntries: 1024)
+        else { return nil }
+        var source = Source(order: ifd0Dir.reader.order, ifd0: entries(from: ifd0Dir))
+        if let cmt2Range = boxes.cmt2,
+           let exifDir = TIFFDirectory.firstDirectory(in: data, at: cmt2Range.lowerBound, maxEntries: 1024) {
+            source.exif = entries(from: exifDir).filter { $0.tag != 0xA005 }
         }
-        visit(0..<r.count, depth: 0)
-
-        func tiff(_ key: String) -> (ByteReader, Int, [Entry])? {
-            guard let range = boxes[key], let tr = reader(data, at: range.lowerBound), let first = tr.u32(range.lowerBound + 4),
-                  let list = entries(tr, at: range.lowerBound + Int(first), base: range.lowerBound) else { return nil }
-            return (tr, range.lowerBound, list)
+        if let cmt4Range = boxes.cmt4,
+           let gpsDir = TIFFDirectory.firstDirectory(in: data, at: cmt4Range.lowerBound, maxEntries: 1024) {
+            source.gps = entries(from: gpsDir)
         }
-        guard let (ir, _, ifd0) = tiff("CMT1") else { return nil }
-        var s = Source(order: ir.order, ifd0: ifd0)
-        if let (_, _, list) = tiff("CMT2") { s.exif = list.filter { $0.tag != 0xA005 } }
-        if let (_, _, list) = tiff("CMT4") { s.gps = list }
         // The note is the IFD without the TIFF header (offsets count from the header, which is 8 bytes before the IFD).
-        if let range = boxes["CMT3"], reader(data, at: range.lowerBound) != nil, range.count > 8 {
-            s.makerNote = RawMakerNote(data: data.subdata(in: (range.lowerBound + 8)..<range.upperBound), sourceOffset: 8)
+        if let cmt3Range = boxes.cmt3,
+           TIFFDirectory.header(in: data, at: cmt3Range.lowerBound) != nil,
+           cmt3Range.count > 8,
+           cmt3Range.upperBound <= data.count {
+            let start = data.startIndex + cmt3Range.lowerBound + 8
+            let end = data.startIndex + cmt3Range.upperBound
+            source.makerNote = RawMakerNote(data: data.subdata(in: start..<end), sourceOffset: 8)
         }
-        return s
+        return source
     }
 
     // MARK: writing
@@ -205,95 +159,76 @@ public enum ExifTransplant {
             source.exif.removeAll { privateTags.contains($0.tag) }
         }
         let order = source.order
-        func u16(_ v: Int) -> Data { order == .little ? Data([UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)]) : Data([UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)]) }
-        func u32(_ v: Int) -> Data {
-            let b = (0..<4).map { UInt8((v >> ($0 * 8)) & 0xFF) }
-            return Data(order == .little ? b : b.reversed())
+        let writer = TIFFWriter(order: order)
+
+        func writerEntries(_ list: [Entry]) -> [TIFFWriter.Entry] {
+            list.map { TIFFWriter.Entry(tag: $0.tag, type: $0.type, count: $0.count, value: $0.value) }
         }
-        func long(_ tag: UInt16, _ v: Int) -> Entry { Entry(tag: tag, type: 4, count: 1, value: u32(v), sourcePosition: nil) }
 
         var ifd0 = source.ifd0.filter { ifd0Keep.contains($0.tag) }
         if let o = orientation {
-            ifd0.append(Entry(tag: 0x0112, type: 3, count: 1, value: u16(Int(o.rawValue)), sourcePosition: nil))
+            let entry = writer.shortEntry(tag: 0x0112, value: o.rawValue)
+            ifd0.append(Entry(tag: entry.tag, type: entry.type, count: entry.count, value: entry.value, sourcePosition: nil))
         }
         // A JPEG's IFD0 must have this one; a RAW often does not.
-        if !ifd0.contains(where: { $0.tag == 0x0213 }) { ifd0.append(Entry(tag: 0x0213, type: 3, count: 1, value: u16(1), sourcePosition: nil)) }
+        if !ifd0.contains(where: { $0.tag == 0x0213 }) {
+            let entry = writer.shortEntry(tag: 0x0213, value: 1)
+            ifd0.append(Entry(tag: entry.tag, type: entry.type, count: entry.count, value: entry.value, sourcePosition: nil))
+        }
         let embeddedXMP = source.ifd0.first { $0.tag == 0x02BC }?.value
         guard !ifd0.isEmpty || !source.exif.isEmpty else { return nil }
 
-        func assemble(includeNote: Bool, userComment: Bool) -> (tiff: Data, noteOffset: Int?) {
+        func assemble(includeNote: Bool, userComment: Bool) -> (tiff: Data, noteOffset: Int?)? {
             var exif = source.exif.filter { !exifDrop.contains($0.tag) && (userComment || $0.tag != 0x9286) }
-            if previewWidth > 0, previewHeight > 0 { exif += [long(0xA002, previewWidth), long(0xA003, previewHeight)] }
-            if includeNote, let note = source.makerNote {
-                exif.append(Entry(tag: 0x927C, type: 7, count: UInt32(note.data.count), value: note.data, sourcePosition: nil))
+            if previewWidth > 0, previewHeight > 0,
+               let width32 = UInt32(exactly: previewWidth),
+               let height32 = UInt32(exactly: previewHeight) {
+                let w = writer.longEntry(tag: 0xA002, value: width32)
+                let h = writer.longEntry(tag: 0xA003, value: height32)
+                exif.append(Entry(tag: w.tag, type: w.type, count: w.count, value: w.value, sourcePosition: nil))
+                exif.append(Entry(tag: h.tag, type: h.type, count: h.count, value: h.value, sourcePosition: nil))
             }
-            var i0 = ifd0
-            var x = exif
-            let gps = source.gps
-            let interop = source.interop
-            if !interop.isEmpty { x.append(long(0xA005, 0)) }
-            if !x.isEmpty { i0.append(long(0x8769, 0)) }
-            if !gps.isEmpty { i0.append(long(0x8825, 0)) }
-            var chain: [[Entry]] = [i0, x, gps, interop]
-            for k in chain.indices { chain[k].sort { $0.tag < $1.tag } }
-
-            // Layout: header, then IFD0, Exif, GPS, Interop; each IFD is followed by its out-of-line values.
-            func size(_ list: [Entry]) -> Int {
-                list.isEmpty ? 0 : 2 + list.count * 12 + 4 + list.reduce(0) { $0 + ($1.value.count > 4 ? ($1.value.count + 1) & ~1 : 0) }
+            if includeNote, let note = source.makerNote, let count32 = UInt32(exactly: note.data.count) {
+                exif.append(Entry(tag: 0x927C, type: TIFFDirectory.FieldType.undefined.rawValue,
+                                  count: count32, value: note.data, sourcePosition: nil))
             }
-            var starts: [Int] = []
-            var at = 8
-            for list in chain { starts.append(at); at += size(list) }
-            func setPointer(_ list: inout [Entry], _ tag: UInt16, _ value: Int) {
-                if let k = list.firstIndex(where: { $0.tag == tag }) { list[k].value = u32(value) }
+            var i0 = writerEntries(ifd0)
+            var x = writerEntries(exif)
+            let gps = writerEntries(source.gps)
+            let interop = writerEntries(source.interop)
+            var links: [TIFFWriter.IFDLink] = []
+            if !interop.isEmpty {
+                x.append(writer.longEntry(tag: 0xA005, value: 0))
+                links.append(TIFFWriter.IFDLink(sourceIFD: 1, pointerTag: 0xA005, targetIFD: 3))
             }
-            setPointer(&chain[0], 0x8769, starts[1])
-            setPointer(&chain[0], 0x8825, starts[2])
-            setPointer(&chain[1], 0xA005, starts[3])
-
-            var out = Data(order == .little ? [0x49, 0x49, 0x2A, 0x00] : [0x4D, 0x4D, 0x00, 0x2A]) + u32(8)
-            var noteOffset: Int?
-            for (k, list) in chain.enumerated() where !list.isEmpty {
-                var table = u16(list.count)
-                var values = Data()
-                let valuesStart = starts[k] + 2 + list.count * 12 + 4
-                for e in list {
-                    table += u16(Int(e.tag)) + u16(Int(e.type)) + u32(Int(e.count))
-                    if e.value.count <= 4 {
-                        table += e.value + Data(count: 4 - e.value.count)
-                    } else {
-                        let position = valuesStart + values.count
-                        if includeNote, e.tag == 0x927C, k == 1 { noteOffset = position }
-                        table += u32(position)
-                        values += e.value
-                        if values.count % 2 == 1 { values.append(0) }
-                    }
-                }
-                out += table + u32(0) + values
+            if !x.isEmpty {
+                i0.append(writer.longEntry(tag: 0x8769, value: 0))
+                links.append(TIFFWriter.IFDLink(sourceIFD: 0, pointerTag: 0x8769, targetIFD: 1))
             }
-            return (out, noteOffset)
-        }
-
-        func wrap(_ tiff: Data) -> Data? {
-            let length = 2 + 6 + tiff.count
-            guard length <= 0xFFFF else { return nil }
-            return Data([0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)]) + Data("Exif\0\0".utf8) + tiff
+            if !gps.isEmpty {
+                i0.append(writer.longEntry(tag: 0x8825, value: 0))
+                links.append(TIFFWriter.IFDLink(sourceIFD: 0, pointerTag: 0x8825, targetIFD: 2))
+            }
+            guard let output = writer.serialize(ifds: [i0, x, gps, interop], links: links) else { return nil }
+            let noteOffset = includeNote ? output.valueOffsets[TIFFWriter.ValueKey(ifdIndex: 1, tag: 0x927C)] : nil
+            return (output.tiff, noteOffset)
         }
 
         let make = String(decoding: (source.ifd0.first { $0.tag == 0x010F }?.value ?? Data()).prefix { $0 != 0 }, as: UTF8.self).uppercased()
         if let makerNote = source.makerNote {
-            let (placed, offset) = assemble(includeNote: true, userComment: true)
-            if let offset,
+            if let (placed, offset) = assemble(includeNote: true, userComment: true),
+               let offset,
                let moved = rebase(makerNote.data, make: make, order: order, from: makerNote.sourceOffset, to: offset),
-               let final = replacingNote(in: placed, at: offset, with: moved), let segment = wrap(final) {
+               let final = replacingNote(in: placed, at: offset, with: moved),
+               let segment = ExifAPP1.wrap(final) {
                 return Result(segment: segment, makerNote: .copied, embeddedXMP: embeddedXMP)
             }
         }
         // Without the note, and then without the user comment, until the segment fits in 64 KB.
         let fallbackStatus: MakerNoteStatus = source.makerNote == nil ? .absent : .dropped
         for userComment in [true, false] {
-            let (tiff, _) = assemble(includeNote: false, userComment: userComment)
-            if let segment = wrap(tiff) {
+            if let (tiff, _) = assemble(includeNote: false, userComment: userComment),
+               let segment = ExifAPP1.wrap(tiff) {
                 return Result(segment: segment, makerNote: fallbackStatus, embeddedXMP: embeddedXMP)
             }
         }
@@ -332,14 +267,15 @@ public enum ExifTransplant {
         for i in 0..<Int(n) {
             let e = ifd + 2 + i * 12
             guard let type = r.u16(e + 2), let count = r.u32(e + 4) else { return nil }
-            let u = unit(type)
-            guard u > 0 else { return nil }
-            let (size, overflow) = u.multipliedReportingOverflow(by: Int(count))
+            guard let fieldType = TIFFDirectory.FieldType(rawValue: type) else { return nil }
+            let (size, overflow) = fieldType.unitSize.multipliedReportingOverflow(by: Int(count))
             guard !overflow else { return nil }
             if size <= 4 { continue }
             guard let offset = r.u32(e + 8).map(Int.init) else { return nil }
             // The value must lie inside the note; otherwise the note needs more than it carries.
-            guard offset >= from, offset - from + size <= note.count, offset + delta >= 0 else { return nil }
+            guard offset >= from else { return nil }
+            let (valueEnd, valueEndOverflow) = (offset - from).addingReportingOverflow(size)
+            guard !valueEndOverflow, valueEnd <= note.count, offset + delta >= 0 else { return nil }
             put(offset + delta, at: e + 8)
         }
         // Canon ends its note with a footer: a TIFF header and the offset the note had in the file.

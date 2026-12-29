@@ -10,11 +10,11 @@ public enum LivePhotoMetadata {
     public static func parseStillContentIdentifier(from properties: [CFString: Any]) -> String? {
         if let apple = properties[kCGImagePropertyMakerAppleDictionary] as? [CFString: Any],
            let raw = apple[appleMakerContentIdentifierKey as CFString] as? String {
-            return trimmedIdentifier(raw)
+            return raw.trimmedNonEmpty
         }
         if let apple = properties[kCGImagePropertyMakerAppleDictionary] as? [String: Any],
            let raw = apple[appleMakerContentIdentifierKey] as? String {
-            return trimmedIdentifier(raw)
+            return raw.trimmedNonEmpty
         }
         return nil
     }
@@ -39,15 +39,10 @@ public enum LivePhotoMetadata {
             let matchesKey = (item.key as? String) == keyName
             guard matchesIdentifier || matchesKey else { continue }
             if let value = try? await item.load(.stringValue),
-               let trimmed = trimmedIdentifier(value) {
+               let trimmed = value.trimmedNonEmpty {
                 return trimmed
             }
         }
         return nil
-    }
-
-    private static func trimmedIdentifier(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

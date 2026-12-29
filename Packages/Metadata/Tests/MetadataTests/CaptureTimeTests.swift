@@ -368,11 +368,10 @@ import UniformTypeIdentifiers
         let rafDate = try #require(CaptureTime.readDirect(in: raf))
         #expect(abs(rafDate.timeIntervalSince(expected)) < 1e-6)
 
-        // 5. CR3 (ftyp crx -> moov -> uuid 85C0B687... -> CMT2)
+        // 5. CR3 (ftyp crx -> moov -> uuid canonMetadataUUID -> CMT2)
         let ftyp = Self.box(type: "ftyp", payload: Data("crx \0\0\0\0crx isom".utf8))
         let cmt2 = Self.box(type: "CMT2", payload: Self.buildStandaloneExifTIFF())
-        var uuidPayload = Data([0x85, 0xC0, 0xB6, 0x87])
-        uuidPayload.append(Data(repeating: 0, count: 12))
+        var uuidPayload = CR3MetadataBoxes.canonMetadataUUID
         uuidPayload.append(cmt2)
         let uuid = Self.box(type: "uuid", payload: uuidPayload)
         let moov = Self.box(type: "moov", payload: uuid)
@@ -518,6 +517,57 @@ import UniformTypeIdentifiers
             _ = CaptureTime.readDirect(in: buffer)
             _ = iteration
         }
+    }
+
+    @Test func cr3TruncatedCanonUUIDIsRejectedAcrossMetadataReaders() {
+        let ftyp = Self.box(type: "ftyp", payload: Data("crx \0\0\0\0crx isom".utf8))
+        let cmt1 = Self.box(type: "CMT1", payload: Self.buildTIFFWithExif(
+            dateTimeOriginal: "2026:08:25 13:37:24",
+            subseconds: nil,
+            offset: nil
+        ))
+        let cmt2 = Self.box(type: "CMT2", payload: Self.buildStandaloneExifTIFF())
+        var badUUIDPayload = Data([0x85, 0xC0, 0xB6, 0x87])
+        badUUIDPayload.append(Data(repeating: 0, count: 12))
+        badUUIDPayload.append(cmt1)
+        badUUIDPayload.append(cmt2)
+        let badCR3 = ftyp + Self.box(type: "moov", payload: Self.box(type: "uuid", payload: badUUIDPayload))
+
+        #expect(CaptureTime.readDirect(in: badCR3) == nil)
+        #expect(MakerNoteReader.read(from: badCR3) == nil)
+        #expect(ExifTransplant.segment(fromRAW: badCR3, previewWidth: 100, previewHeight: 100, orientation: nil) == nil)
+    }
+
+    @Test func readDirectHandlesJPEGFillBytesStandaloneMarkersAndTIFFPointerOverflow() throws {
+        let exifTIFF = Self.buildTIFFWithExif(
+            dateTimeOriginal: "2026:08:25 13:37:24",
+            subseconds: "500",
+            offset: "+02:00"
+        )
+        let exifBody = Data("Exif\0\0".utf8) + exifTIFF
+        var jpeg = Data([0xFF, 0xD8])
+        jpeg += Data([0xFF, 0xFF, 0x01, 0xFF, 0xD0])
+        jpeg += Data([0xFF, 0xFF, 0xE1, UInt8((exifBody.count + 2) >> 8), UInt8((exifBody.count + 2) & 0xFF)]) + exifBody
+        jpeg += Data([0xFF, 0xDA, 0, 2, 0xFF, 0xD9])
+
+        let expected = try #require(CaptureTime.parse(dateTimeOriginal: "2026:08:25 13:37:24", subseconds: "500", offset: "+02:00"))
+        let jpegDate = try #require(CaptureTime.readDirect(in: jpeg))
+        #expect(abs(jpegDate.timeIntervalSince(expected)) < 1e-6)
+
+        var raf = Data("FUJIFILMCCD-RAW ".utf8)
+        raf.append(Data(repeating: 0, count: 0x54 - raf.count))
+        Self.appendU32BE(0x100, to: &raf)
+        raf.append(Data(repeating: 0, count: 0x100 - raf.count))
+        raf.append(jpeg)
+        let rafDate = try #require(CaptureTime.readDirect(in: raf))
+        #expect(abs(rafDate.timeIntervalSince(expected)) < 1e-6)
+
+        // Crafted TIFF with ExifIFD pointer near UInt32.max must return nil without trapping.
+        var overflowTIFF = Data("II".utf8) + Data([42, 0, 8, 0, 0, 0])
+        overflowTIFF += Data([1, 0])
+        overflowTIFF += Data([0x69, 0x87, 4, 0, 1, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF])
+        overflowTIFF += Data([0, 0, 0, 0])
+        #expect(CaptureTime.dateTimeOriginalString(in: overflowTIFF) == nil)
     }
 }
 

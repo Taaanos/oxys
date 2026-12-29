@@ -190,3 +190,53 @@ private struct SeededRNG {
         }
     }
 }
+
+@Test func sidecarWriterParsesExistingXMPOnceWhenUpdatingSelectionSets() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oxys-b71-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let xmpURL = dir.appendingPathComponent("photo.xmp")
+    let seed = Data("""
+        <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about=""
+           xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+           xmlns:dc="http://purl.org/dc/elements/1.1/"
+           xmlns:lr="http://ns.adobe.com/lightroom/1.0/"
+           xmlns:digiKam="http://www.digikam.org/ns/1.0/"
+           xmp:Rating="2">
+           <dc:subject><rdf:Bag><rdf:li>Travel</rdf:li></rdf:Bag></dc:subject>
+           <lr:hierarchicalSubject><rdf:Bag><rdf:li>Places|Greece</rdf:li></rdf:Bag></lr:hierarchicalSubject>
+           <digiKam:TagsList><rdf:Seq><rdf:li>Places/Greece</rdf:li></rdf:Seq></digiKam:TagsList>
+          </rdf:Description>
+         </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end="w"?>
+        """.utf8)
+    try seed.write(to: xmpURL)
+
+    var parseCount = 0
+    let result = SidecarWriter.writeReturningBytes(
+        SidecarEdit(rating: 5, label: .set("Green"), selectionSets: .replace(["Partner"])),
+        to: SidecarTarget(primary: xmpURL),
+        now: fixedDate,
+        parsePacket: { data in
+            parseCount += 1
+            return try XMPReader.parsePacket(data)
+        }
+    )
+
+    #expect(parseCount == 1)
+    #expect(result.outcome == .written(xmpURL))
+    let updated = try #require(result.bytes)
+    let props = try XMPReader.parse(updated)
+    #expect(props.rating == 5)
+    #expect(props.label == "Green")
+    #expect(props.subjects == ["Travel", "Selection", "Partner"])
+    #expect(props.hierarchicalSubjects == ["Places|Greece", "Selection|Partner"])
+    let text = String(decoding: updated, as: UTF8.self)
+    #expect(text.contains("<rdf:li>Places/Greece</rdf:li>"))
+    #expect(text.contains("<rdf:li>Selection/Partner</rdf:li>"))
+}
