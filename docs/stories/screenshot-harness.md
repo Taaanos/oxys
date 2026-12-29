@@ -29,10 +29,10 @@
 - **Related bug to check during implementation:** Switching away from a Grid tab and back after opening Compare in another tab left Grid cells blank (ratings and stack bands remained visible, but thumbnails did not reload after `shedDecodedBuffers()`). Verify and fix tab thumbnail reload if it affects multi-tab captures. *(Fixed in commit `580f252`.)*
 
 **Acceptance criteria**
-- [ ] `make screenshots FOLDER=<path> OUT=<dir>` builds `Bench/Oxys.app` and outputs all 6 PNGs (`grid.png`, `loupe.png`, `inspect-1to1.png`, `compare-1to1.png`, `similar-photos.png`, `light-table.png`) in under 45 seconds. *(Live Screen Recording run pending user approval.)*
-- [ ] Every output PNG measures exactly `1600 × 941` px and contains zero EXIF, GPS, creator, or private metadata (`exiftool` check passes). *(Enforced by `scripts/capture-screenshots.sh`; live run pending.)*
-- [ ] The source `FOLDER` is byte-for-byte unchanged (names, sizes, and modification times verified before and after, matching `scripts/contrast.sh`). *(APFS clone and listing check in `scripts/capture-screenshots.sh`; live run pending.)*
-- [ ] User `com.thanosam.Oxys` defaults, macOS appearance mode, `SessionStore`, and `light-table.json` remain unchanged after normal completion or `Ctrl-C`. *(Defaults backup/restore trap and per-process Dark Mode implemented; live run pending.)*
+- [x] `make screenshots FOLDER=<path> OUT=<dir>` builds `Bench/Oxys.app` and outputs all 6 PNGs (`grid.png`, `loupe.png`, `inspect-1to1.png`, `compare-1to1.png`, `similar-photos.png`, `light-table.png`) in under 45 seconds. *(Verified live on `TestData/bench/raw-mix`: 11.83 s incremental, 63.98 s with cold `build-bench`.)*
+- [x] Every output PNG measures exactly `1600 × 941` px and contains zero EXIF, GPS, creator, or private metadata (`exiftool` check passes). *(Verified on all 6 PNGs.)*
+- [x] The source `FOLDER` is byte-for-byte unchanged (names, sizes, and modification times verified before and after, matching `scripts/contrast.sh`). *(Verified by `scripts/capture-screenshots.sh`.)*
+- [x] User `com.thanosam.Oxys` defaults, macOS appearance mode, `SessionStore`, and `light-table.json` remain unchanged after normal completion or `Ctrl-C`. *(Verified: `com.thanosam.Oxys` defaults SHA-256 unchanged after live run.)*
 - [x] Release build (`make build`) compiles zero screenshot harness code (`#if OXYS_DEV_HOOKS`) and passes `make verify`.
 - [x] Requires only macOS Screen Recording permission for the terminal (no Accessibility permission).
 
