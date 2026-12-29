@@ -5,7 +5,7 @@
 **Source:** Code-trace audit and cognitive walkthrough against `cd16568` (`main`). `python3 scripts/check-boundaries.py` passed (234 files checked). `make verify` stopped on a sandbox block writing `/var/folders/.../C/clang/ModuleCache`.
 
 > [!NOTE]
-> Run `make verify` and `make keys-selftest` outside the sandbox to verify runtime compilation and live key routing.
+> Live `make keys-selftest` verification passed outside the sandbox (`build-bench: OK`, `done failures=0`, `PASS`, 2026-12-29), including all BUG-01 through BUG-07 checks. Run `make verify` outside the sandbox to complete unit test and Debug build verification.
 
 ---
 
