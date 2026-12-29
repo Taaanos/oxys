@@ -6,10 +6,16 @@ import Library
 @MainActor
 final class PhotoContextMenu: NSObject {
     private unowned let model: SessionModel
+    private let builder: CommandMenuBuilder
     private var sharePicker: NSSharingServicePicker?
 
     init(model: SessionModel) {
         self.model = model
+        self.builder = CommandMenuBuilder(
+            commands: model.commands,
+            editors: model.store.editors,
+            onOpenInEditor: { [unowned model] editor in model.edit(in: editor) }
+        )
     }
 
     /// Returns a populated context menu for `clickedURL` (or the active photo when nil).
@@ -33,42 +39,23 @@ final class PhotoContextMenu: NSObject {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let rateMenu = NSMenu()
-        let rateIDs: [CommandID] = ["cull.rate.1", "cull.rate.2", "cull.rate.3", "cull.rate.4", "cull.rate.5"]
-        for id in rateIDs {
-            rateMenu.addItem(commandItem(id))
-        }
-        rateMenu.addItem(.separator())
-        rateMenu.addItem(commandItem("cull.rate.0"))
-        let rateRoot = NSMenuItem(title: "Rate", action: nil, keyEquivalent: "")
-        rateRoot.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
-        rateRoot.submenu = rateMenu
-        menu.addItem(rateRoot)
-
-        menu.addItem(commandItem("cull.reject"))
-        menu.addItem(commandItem("cull.rejectBurstRest"))
-        let clearGroupItem = commandItem("cull.clearGroupStars")
+        menu.addItem(builder.rateSubmenu())
+        menu.addItem(builder.commandItem("cull.reject"))
+        menu.addItem(builder.commandItem("cull.rejectBurstRest"))
+        let clearGroupItem = builder.commandItem("cull.clearGroupStars")
         if clearGroupItem.isEnabled {
             menu.addItem(clearGroupItem)
         }
-        let demoteGroupItem = commandItem("cull.demoteGroupStars")
+        let demoteGroupItem = builder.commandItem("cull.demoteGroupStars")
         if demoteGroupItem.isEnabled {
             menu.addItem(demoteGroupItem)
         }
 
-        let labelMenu = NSMenu()
-        let labelIDs: [CommandID] = ["cull.label.red", "cull.label.yellow", "cull.label.green", "cull.label.blue", "cull.label.purple"]
-        for id in labelIDs {
-            labelMenu.addItem(commandItem(id))
-        }
-        let labelRoot = NSMenuItem(title: "Label", action: nil, keyEquivalent: "")
-        labelRoot.image = NSImage(systemSymbolName: "tag", accessibilityDescription: nil)
-        labelRoot.submenu = labelMenu
-        menu.addItem(labelRoot)
+        menu.addItem(builder.labelSubmenu())
 
         let setsMenu = NSMenu()
         setsMenu.autoenablesItems = false
-        setsMenu.addItem(commandItem("cull.toggleSet"))
+        setsMenu.addItem(builder.commandItem("cull.toggleSet"))
         let availableSets = model.folder.availableSelectionSets(
             activeTarget: model.activeSelectionSet,
             knownSets: model.recentSelectionSets
@@ -77,147 +64,93 @@ final class PhotoContextMenu: NSObject {
             setsMenu.addItem(.separator())
             for set in availableSets {
                 let action = model.folder.selectionSetAction(for: targets, target: set)
-                let item = NSMenuItem(title: set.name, action: #selector(toggleNamedSet(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = set.name
-                if case .removeFromSet = action { item.state = .on }
-                setsMenu.addItem(item)
+                let isInSet: Bool
+                if case .removeFromSet = action {
+                    isInSet = true
+                } else {
+                    isInSet = false
+                }
+                setsMenu.addItem(CommandMenuBuilder.actionItem(
+                    title: set.name,
+                    symbol: nil,
+                    target: self,
+                    action: #selector(toggleNamedSet(_:)),
+                    representedObject: set.name,
+                    isOn: isInSet
+                ))
             }
         }
         setsMenu.addItem(.separator())
-        setsMenu.addItem(commandItem("cull.chooseSet"))
-        let setsRoot = NSMenuItem(title: "Sets", action: nil, keyEquivalent: "")
-        setsRoot.image = NSImage(systemSymbolName: "bookmark", accessibilityDescription: nil)
-        setsRoot.submenu = setsMenu
-        menu.addItem(setsRoot)
-        menu.addItem(commandItem("cull.toggleLightTable"))
+        setsMenu.addItem(builder.commandItem("cull.chooseSet"))
+        menu.addItem(CommandMenuBuilder.submenuItem(title: "Sets", symbol: "bookmark", menu: setsMenu))
+        menu.addItem(builder.commandItem("cull.toggleLightTable"))
 
         menu.addItem(.separator())
-        menu.addItem(commandItem("file.reveal"))
-        menu.addItem(commandItem("file.copyOriginals"))
-        menu.addItem(commandItem("file.copyPath"))
+        menu.addItem(builder.commandItem("file.reveal"))
+        menu.addItem(builder.commandItem("file.copyOriginals"))
+        menu.addItem(builder.commandItem("file.copyPath"))
 
         if inGrid {
-            let toggleItem = commandItem("view.livePhotoToggleExpand")
+            let toggleItem = builder.commandItem("view.livePhotoToggleExpand")
             if toggleItem.isEnabled {
                 menu.addItem(toggleItem)
             }
         } else if model.commands.mode == .loupe {
-            let replayItem = commandItem("video.livePhotoReplay")
+            let replayItem = builder.commandItem("video.livePhotoReplay")
             if replayItem.isEnabled {
                 menu.addItem(replayItem)
             }
         }
-        let splitItem = commandItem("photo.livePhotoSplit")
+        let splitItem = builder.commandItem("photo.livePhotoSplit")
         if splitItem.isEnabled {
             menu.addItem(splitItem)
         }
-        let rejoinItem = commandItem("photo.livePhotoRejoin")
+        let rejoinItem = builder.commandItem("photo.livePhotoRejoin")
         if rejoinItem.isEnabled {
             menu.addItem(rejoinItem)
         }
 
-        let airDropItem = commandItem("file.airDrop")
+        let airDropItem = builder.commandItem("file.airDrop", fallbackSymbol: "square.and.arrow.up")
         // AppKit defaults NSMenuItem(keyEquivalent: "") to [.command], which prevents Option alternates from activating.
         airDropItem.keyEquivalentModifierMask = []
-        if airDropItem.image == nil {
-            airDropItem.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
-        }
         menu.addItem(airDropItem)
 
-        let airDropOriginalsItem = commandItem("file.airDropOriginals")
+        let airDropOriginalsItem = builder.commandItem("file.airDropOriginals", fallbackSymbol: "square.and.arrow.up")
         airDropOriginalsItem.isAlternate = true
         airDropOriginalsItem.keyEquivalentModifierMask = [.option]
-        if airDropOriginalsItem.image == nil {
-            airDropOriginalsItem.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
-        }
         menu.addItem(airDropOriginalsItem)
 
         if model.store.localSend.isInstalled {
-            let localSendItem = commandItem("file.localSend")
+            let localSendItem = builder.commandItem("file.localSend", fallbackSymbol: "paperplane")
             // AppKit defaults NSMenuItem(keyEquivalent: "") to [.command], which prevents Option alternates from activating.
             localSendItem.keyEquivalentModifierMask = []
-            if localSendItem.image == nil {
-                localSendItem.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: nil)
-            }
             menu.addItem(localSendItem)
 
-            let localSendOriginalsItem = commandItem("file.localSendOriginals")
+            let localSendOriginalsItem = builder.commandItem("file.localSendOriginals", fallbackSymbol: "paperplane")
             localSendOriginalsItem.isAlternate = true
             localSendOriginalsItem.keyEquivalentModifierMask = [.option]
-            if localSendOriginalsItem.image == nil {
-                localSendOriginalsItem.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: nil)
-            }
             menu.addItem(localSendOriginalsItem)
         }
 
-        if targets.isEmpty {
-            sharePicker = nil
-            let shareItem = NSMenuItem(title: "Share", action: nil, keyEquivalent: "")
+        let picker = NSSharingServicePicker(items: targets)
+        sharePicker = picker
+        let shareItem = picker.standardShareMenuItem
+        if shareItem.image == nil {
             shareItem.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
-            shareItem.isEnabled = false
-            menu.addItem(shareItem)
-        } else {
-            let picker = NSSharingServicePicker(items: targets)
-            sharePicker = picker
-            let shareItem = picker.standardShareMenuItem
-            if shareItem.image == nil {
-                shareItem.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
-            }
-            menu.addItem(shareItem)
         }
+        menu.addItem(shareItem)
 
         menu.addItem(.separator())
-        menu.addItem(commandItem("file.edit"))
-
-        let editInMenu = NSMenu()
-        for editor in model.store.editors.editors {
-            let item = NSMenuItem(title: editor.name, action: #selector(openInEditor(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = editor.id
-            item.isEnabled = !targets.isEmpty && model.store.editors.isInstalled(editor)
-            editInMenu.addItem(item)
-        }
-        let editInRoot = NSMenuItem(title: "Edit In", action: nil, keyEquivalent: "")
-        editInRoot.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
-        editInRoot.submenu = editInMenu
-        editInRoot.isEnabled = !targets.isEmpty
-        menu.addItem(editInRoot)
+        menu.addItem(builder.commandItem("file.edit"))
+        menu.addItem(builder.editInSubmenu(hasTargets: true))
 
         if MediaActionPolicy.allowsExport(targets: targets, in: model.folder.photos) {
             menu.addItem(.separator())
-            menu.addItem(commandItem("file.extract"))
+            menu.addItem(builder.commandItem("file.extract"))
         }
         menu.addItem(.separator())
-        menu.addItem(commandItem("file.moveToTrash"))
+        menu.addItem(builder.commandItem("file.moveToTrash"))
         return menu
-    }
-
-    private func commandItem(_ id: CommandID) -> NSMenuItem {
-        let center = model.commands
-        guard let cmd = CommandTable.standard[id] else {
-            return NSMenuItem(title: id.rawValue, action: nil, keyEquivalent: "")
-        }
-        let item = NSMenuItem(title: center.title(for: cmd), action: #selector(runCommand(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = id
-        if let symbol = cmd.symbol {
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        }
-        item.isEnabled = center.isEnabled(cmd)
-        if center.isOn(cmd) { item.state = NSControl.StateValue.on }
-        return item
-    }
-
-    @objc private func runCommand(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? CommandID else { return }
-        model.commands.perform(id)
-    }
-
-    @objc private func openInEditor(_ sender: NSMenuItem) {
-        guard let editorID = sender.representedObject as? String,
-              let editor = model.store.editors.editors.first(where: { $0.id == editorID }) else { return }
-        model.edit(in: editor)
     }
 
     @objc private func toggleNamedSet(_ sender: NSMenuItem) {

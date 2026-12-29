@@ -462,9 +462,7 @@ final class LightTableModel {
     }
 
     private func clearControlFocus() {
-        if attachedWindow?.firstResponder is NSControl {
-            attachedWindow?.makeFirstResponder(nil)
-        }
+        attachedWindow?.resignTransientFocus()
     }
 
     func stepPreview(by delta: Int) {
@@ -552,10 +550,7 @@ final class LightTableModel {
     // MARK: - Hand-off (Reveal, External Editor, Export)
 
     func revealInFinder() {
-        let urls = LightTableSidecarBridge.revealURLs(for: actionItems)
-        guard !urls.isEmpty else { return }
-        NSWorkspace.shared.activateFileViewerSelecting(urls)
-        announce(urls.count == 1 ? "Revealed 1 file in Finder" : "Revealed \(urls.count.formatted()) files in Finder")
+        FileHandoffActions.revealInFinder(LightTableSidecarBridge.revealURLs(for: actionItems), announce: announce)
     }
 
     func transferURLs(for items: [LightTableItem]) -> [URL] {
@@ -567,40 +562,30 @@ final class LightTableModel {
     func copyOriginals() {
         let targets = availableActionItems
         let urls = transferURLs(for: targets)
-        guard !urls.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects(urls as [NSURL])
-        let phrase = targets.count == 1 ? "Copied original" : "Copied \(targets.count.formatted()) originals"
-        HUD.shared.show(phrase)
-        announce(phrase)
+        FileHandoffActions.copyOriginals(urls: urls, itemCount: targets.count, announce: announce)
     }
 
     func copyPath() {
-        let paths = availableActionItems.map(\.primaryURL.path)
-        guard !paths.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
-        let phrase = paths.count == 1 ? "Copied path" : "Copied \(paths.count.formatted()) paths"
-        HUD.shared.show(phrase)
-        announce(phrase)
+        FileHandoffActions.copyPaths(availableActionItems.map(\.primaryURL.path), announce: announce)
     }
 
     func edit(in editor: ExternalEditor) {
-        let urls = LightTableSidecarBridge.editorURLs(for: actionItems)
-        guard !urls.isEmpty else { return }
-        flushSidecarWrites()
-        for source in folderRegistry.activeSources { source.flushSidecarWrites() }
-        let count = urls.count
-        editors.open(urls, in: editor) { [weak self] error in
-            self?.announce(error ?? (count == 1 ? "Opened 1 file in \(editor.name)" : "Opened \(count.formatted()) files in \(editor.name)"))
-        }
+        FileHandoffActions.openInEditor(
+            LightTableSidecarBridge.editorURLs(for: actionItems),
+            editor: editor,
+            editors: editors,
+            flushSidecars: {
+                flushSidecarWrites()
+                for source in folderRegistry.activeSources { source.flushSidecarWrites() }
+            },
+            announce: { [weak self] message in self?.announce(message) }
+        )
     }
 
     func chooseEditor(at index: Int) {
-        let list = editors.editors
-        guard list.indices.contains(index), editors.isInstalled(list[index]) else { return }
+        guard let editor = FileHandoffActions.installedEditor(at: index, in: editors) else { return }
         showEditorChooser = false
-        edit(in: list[index])
+        edit(in: editor)
     }
 
     func closeEditorChooser() {
@@ -620,24 +605,13 @@ final class LightTableModel {
         }
         guard !targets.isEmpty else { return }
 
-        let defaults = UserDefaults.standard
         let sidecars = sidecarBridge.sidecars(for: targets, naming: SessionModel.configuredNaming)
-        let rememberedPrefix = defaults.object(forKey: "lightTableExportSequencePrefix") as? Bool ?? true
-        let picker = ExportPanel(
+        guard let selection = FileHandoffActions.runExportPanel(
             sources: targets.map(\.primaryURL),
             sessionFolders: [],
             sidecars: sidecars,
-            remembered: defaults.string(forKey: "exportFormat"),
-            rememberedRemovePrivate: defaults.bool(forKey: "exportRemovePrivate"),
-            rememberedLayout: nil,
-            showsSequencePrefix: true,
-            rememberedSequencePrefix: rememberedPrefix
-        )
-        guard let selection = picker.run(lastFolder: defaults.string(forKey: "extractFolder")) else { return }
-        defaults.set(selection.destination.path, forKey: "extractFolder")
-        defaults.set(selection.format.rawValue, forKey: "exportFormat")
-        defaults.set(selection.removePrivate, forKey: "exportRemovePrivate")
-        defaults.set(selection.prefixWithSequenceNumber, forKey: "lightTableExportSequencePrefix")
+            showsSequencePrefix: true
+        ) else { return }
 
         flushSidecarWrites()
         for source in folderRegistry.activeSources { source.flushSidecarWrites() }
@@ -648,7 +622,7 @@ final class LightTableModel {
             targets,
             into: selection.destination,
             format: selection.format,
-            exactBytes: defaults.bool(forKey: "extractExactBytes"),
+            exactBytes: UserDefaults.standard.bool(forKey: "extractExactBytes"),
             sizing: selection.sizing,
             sidecars: sidecars,
             removePrivate: selection.removePrivate,
@@ -871,16 +845,9 @@ final class LightTableModel {
         commands.register("grid.smaller") { [unowned self] _ in resizeThumbnails(by: -1) }
         commands.register("grid.larger") { [unowned self] _ in resizeThumbnails(by: 1) }
 
-        let cullActions: [(String, CullAction)] = [
-            ("cull.rate.0", .setRating(0)), ("cull.rate.1", .setRating(1)), ("cull.rate.2", .setRating(2)),
-            ("cull.rate.3", .setRating(3)), ("cull.rate.4", .setRating(4)), ("cull.rate.5", .setRating(5)),
-            ("cull.rate.down", .stepRating(-1)), ("cull.rate.up", .stepRating(1)), ("cull.reject", .toggleReject),
-            ("cull.label.red", .toggleLabel(.red)), ("cull.label.yellow", .toggleLabel(.yellow)),
-            ("cull.label.green", .toggleLabel(.green)), ("cull.label.blue", .toggleLabel(.blue)),
-            ("cull.label.purple", .toggleLabel(.purple)),
-        ]
-        for (id, action) in cullActions {
-            commands.register(CommandID(rawValue: id), isAvailable: { [unowned self] in !availableActionItems.isEmpty }) { [unowned self] phase in
+        for entry in CullCommand.all {
+            let action = CullAction(entry.action)
+            commands.register(entry.id, isAvailable: { [unowned self] in !availableActionItems.isEmpty }) { [unowned self] phase in
                 applyCull(action)
                 if phase == .performAdvancing {
                     if previewItemID != nil {
@@ -910,32 +877,16 @@ final class LightTableModel {
         ) { [unowned self] _ in
             attachedWindow?.toggleFullScreen(nil)
         }
-        commands.register(
-            "file.edit",
-            isAvailable: { [unowned self] in
-                SessionCommandRules.allowsExternalEdit(
-                    hasFileTargets: !availableActionItems.isEmpty,
-                    hasDefaultEditor: editors.defaultEditor != nil
-                )
-            },
-            title: { [unowned self] in
-                SessionCommandRules.editInDefaultTitle(editorName: editors.defaultEditor?.name)
+        FileHandoffActions.registerEditorCommands(
+            on: commands,
+            editors: editors,
+            hasTargets: { [unowned self] in !availableActionItems.isEmpty },
+            onEditDefault: { [unowned self] editor in edit(in: editor) },
+            onOpenChooser: { [unowned self] in
+                editorChooserIndex = editors.initialChooserIndex
+                showEditorChooser = true
             }
-        ) { [unowned self] _ in
-            if let editor = editors.defaultEditor { edit(in: editor) }
-        }
-        commands.register(
-            "file.editIn",
-            isAvailable: { [unowned self] in
-                SessionCommandRules.allowsEditInChooser(
-                    hasFileTargets: !availableActionItems.isEmpty,
-                    hasInstalledEditor: editors.hasInstalledEditor
-                )
-            }
-        ) { [unowned self] _ in
-            editorChooserIndex = editors.initialChooserIndex
-            showEditorChooser = true
-        }
+        )
         commands.register("file.extract", isAvailable: { [unowned self] in
             !extract.isRunning && !state.isEmpty
         }) { [unowned self] _ in

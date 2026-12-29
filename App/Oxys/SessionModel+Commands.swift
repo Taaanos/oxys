@@ -136,46 +136,24 @@ extension SessionModel {
         }
         registerSelection()
         commands.register("file.reveal", isAvailable: { [unowned self] in !fileActionTargets.isEmpty }) { [unowned self] _ in
-            let urls = folder.revealURLs(for: fileActionTargets)
-            NSWorkspace.shared.activateFileViewerSelecting(urls)
-            announce(urls.count == 1 ? "Revealed 1 file in Finder" : "Revealed \(urls.count.formatted()) files in Finder")
+            FileHandoffActions.revealInFinder(folder.revealURLs(for: fileActionTargets), announce: announce)
         }
         commands.register("file.copyOriginals", isAvailable: { [unowned self] in !copyTargetPhotos.isEmpty }) { [unowned self] _ in
             copyOriginals()
         }
         commands.register("file.copyPath", isAvailable: { [unowned self] in !fileActionTargets.isEmpty }) { [unowned self] _ in
-            let paths = fileActionTargets.map(\.path)
-            guard !paths.isEmpty else { return }
-            copyToPasteboard(paths.joined(separator: "\n"))
-            let phrase = paths.count == 1 ? "Copied path" : "Copied \(paths.count.formatted()) paths"
-            HUD.shared.show(phrase)
-            announce(phrase)
+            FileHandoffActions.copyPaths(fileActionTargets.map(\.path), announce: announce)
         }
         registerFilter()
         commands.modalActive = { [unowned self] in modalOverlay != .none }
         commands.modalKey = { [unowned self] input in handleModalKey(input) }
-        commands.register(
-            "file.edit",
-            isAvailable: { [unowned self] in
-                SessionCommandRules.allowsExternalEdit(
-                    hasFileTargets: !fileActionTargets.isEmpty,
-                    hasDefaultEditor: store.editors.defaultEditor != nil
-                )
-            },
-            title: { [unowned self] in
-                SessionCommandRules.editInDefaultTitle(editorName: store.editors.defaultEditor?.name)
-            }
-        ) { [unowned self] _ in
-            if let editor = store.editors.defaultEditor { edit(in: editor) }
-        }
-        commands.register("file.editIn", isAvailable: { [unowned self] in
-            SessionCommandRules.allowsEditInChooser(
-                hasFileTargets: !fileActionTargets.isEmpty,
-                hasInstalledEditor: store.editors.hasInstalledEditor
-            )
-        }) { [unowned self] _ in
-            openEditorChooser()
-        }
+        FileHandoffActions.registerEditorCommands(
+            on: commands,
+            editors: store.editors,
+            hasTargets: { [unowned self] in !fileActionTargets.isEmpty },
+            onEditDefault: { [unowned self] editor in edit(in: editor) },
+            onOpenChooser: { [unowned self] in openEditorChooser() }
+        )
         commands.register(
             "file.airDrop",
             isAvailable: { [unowned self] in
@@ -634,16 +612,9 @@ extension SessionModel {
             HUD.shared.show(phrase)
             announce(phrase)
         }
-        let cullActions: [(String, CullAction)] = [
-            ("cull.rate.0", .setRating(0)), ("cull.rate.1", .setRating(1)), ("cull.rate.2", .setRating(2)),
-            ("cull.rate.3", .setRating(3)), ("cull.rate.4", .setRating(4)), ("cull.rate.5", .setRating(5)),
-            ("cull.rate.down", .stepRating(-1)), ("cull.rate.up", .stepRating(1)), ("cull.reject", .toggleReject),
-            ("cull.label.red", .toggleLabel(.red)), ("cull.label.yellow", .toggleLabel(.yellow)),
-            ("cull.label.green", .toggleLabel(.green)), ("cull.label.blue", .toggleLabel(.blue)),
-            ("cull.label.purple", .toggleLabel(.purple)),
-        ]
-        for (id, action) in cullActions {
-            commands.register(CommandID(rawValue: id)) { [unowned self] phase in
+        for entry in CullCommand.all {
+            let action = CullAction(entry.action)
+            commands.register(entry.id) { [unowned self] phase in
                 if commands.mode == .compare {
                     let advance = SessionCommandRules.shouldAdvanceAfterCull(
                         autoAdvanceSetting: autoAdvance,

@@ -10,9 +10,7 @@ private final class GridCollectionView: NSCollectionView {
     private var pinchTracker = PinchNavigationTracker()
 
     override func mouseDown(with event: NSEvent) {
-        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
-            window?.makeFirstResponder(nil)
-        }
+        resignTransientFocus()
         super.mouseDown(with: event)
     }
 

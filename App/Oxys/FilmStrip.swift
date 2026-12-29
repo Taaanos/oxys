@@ -58,9 +58,7 @@ private final class FilmStripCollectionView: NSCollectionView {
     override var acceptsFirstResponder: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
-        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
-            window?.makeFirstResponder(nil)
-        }
+        resignTransientFocus()
         super.mouseDown(with: event)
     }
 }

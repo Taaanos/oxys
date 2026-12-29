@@ -10,144 +10,38 @@ final class LightTableGridItem: NSCollectionViewItem {
 /// One tile in the Light Table grid: thumbnail, active glass lens (D-13), sequence index badge, optional
 /// Live Photo and video duration badges, decision marks capsule, selection checkmark, and missing-file placeholder.
 @MainActor
-final class LightTableCellView: NSView {
+final class LightTableCellView: ThumbnailCellShell {
     struct Content {
         let item: LightTableItem
         let sequenceIndex: Int
         let totalCount: Int
-        let surface: GridCellView.Surface
+        let surface: ThumbnailCellShell.Surface
         let isFailed: Bool
         let videoDuration: VideoDuration?
         let isActive: Bool
         let isSelected: Bool
     }
 
-    private let tileLayer = CALayer()
-    private let imageLayer = CALayer()
-    private let checkBadge = SelectionCheckmarkView()
     private let indexPill = SequenceIndexPillView()
-    private let livePhotoBadge = LivePhotoBadgeView()
-    private let videoBadge = VideoBadgeView()
-    private let badges = GridBadgeView()
     private let missingView = MissingPlaceholderView()
 
     private(set) var itemID: LightTableItemID?
-    private var primaryURL: URL?
-    private var pointerTracker = GridPointerTracker()
-    private var isCellSelected = false
-    private var isGlassSurface = false
-    private var onPointerAction: ((GridPointerTracker.Action, NSEvent, NSView) -> Bool)?
     private var onContextMenu: ((LightTableItemID) -> NSMenu?)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = CellAppearance.cornerRadius
-        layer?.masksToBounds = true
-        layer?.backgroundColor = nil
-
-        tileLayer.cornerRadius = CellAppearance.cornerRadius
-        tileLayer.masksToBounds = true
-        tileLayer.backgroundColor = CellAppearance.tileFill(gray: GridCellView.tileGray, isSelected: false, appearance: nil).cgColor
-        layer?.addSublayer(tileLayer)
-
-        imageLayer.contentsGravity = .resizeAspect
-        imageLayer.magnificationFilter = .trilinear
-        imageLayer.minificationFilter = .trilinear
-        tileLayer.addSublayer(imageLayer)
-
         missingView.isHidden = true
-        addSubview(missingView)
-        addSubview(indexPill)
-        livePhotoBadge.isHidden = true
-        livePhotoBadge.onPress = nil
-        addSubview(livePhotoBadge)
-        videoBadge.isHidden = true
-        addSubview(videoBadge)
-        addSubview(badges)
-        checkBadge.isHidden = true
-        addSubview(checkBadge)
-
-        setAccessibilityRole(.cell)
-        setAccessibilityElement(true)
+        addBackgroundSubview(missingView)
+        addLeadingTopLeftPill(indexPill)
     }
 
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-
-    private func applyTileFill() {
-        tileLayer.backgroundColor = isGlassSurface
-            ? nil
-            : CellAppearance.tileFill(gray: GridCellView.tileGray, isSelected: isCellSelected, appearance: effectiveAppearance).cgColor
-    }
-
-    private func updateImageLayerFrame() {
-        if isGlassSurface {
-            imageLayer.frame = tileLayer.bounds
-        } else {
-            let inset = CellAppearance.imageInset
-            let b = tileLayer.bounds
-            imageLayer.frame = (b.width > inset * 2 && b.height > inset * 2) ? b.insetBy(dx: inset, dy: inset) : b
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        applyTileFill()
-        CATransaction.commit()
-    }
-
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        tileLayer.frame = bounds
-        updateImageLayerFrame()
-        CATransaction.commit()
-
-        checkBadge.frame = NSRect(
-            x: bounds.maxX - CellAppearance.checkSize - CellAppearance.checkInset,
-            y: bounds.maxY - CellAppearance.checkSize - CellAppearance.checkInset,
-            width: CellAppearance.checkSize,
-            height: CellAppearance.checkSize
-        )
+    override func layoutExtraSubviews(front: NSRect) {
         missingView.frame = bounds
-        badges.frame = NSRect(x: 0, y: GridBadgeView.lift, width: bounds.width, height: GridBadgeView.height)
-
-        let pad: CGFloat = CellAppearance.checkInset
-        let indexSize = indexPill.intrinsicContentSize
-        indexPill.frame = NSRect(
-            x: pad,
-            y: bounds.maxY - indexSize.height - pad,
-            width: indexSize.width,
-            height: indexSize.height
-        )
-        var topLeftX = indexPill.frame.maxX + 4
-        if !livePhotoBadge.isHidden {
-            let liveSize = livePhotoBadge.intrinsicContentSize
-            livePhotoBadge.frame = NSRect(
-                x: topLeftX,
-                y: bounds.maxY - liveSize.height - pad,
-                width: liveSize.width,
-                height: liveSize.height
-            )
-            topLeftX = livePhotoBadge.frame.maxX + 4
-        }
-        if !videoBadge.isHidden {
-            let videoSize = videoBadge.intrinsicContentSize
-            videoBadge.frame = NSRect(
-                x: topLeftX,
-                y: bounds.maxY - videoSize.height - pad,
-                width: videoSize.width,
-                height: videoSize.height
-            )
-        }
     }
 
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        imageLayer.contentsScale = window?.backingScaleFactor ?? 2
+    override func makeContextMenu() -> NSMenu? {
+        guard let itemID else { return nil }
+        return onContextMenu?(itemID)
     }
 
     func configure(
@@ -155,29 +49,46 @@ final class LightTableCellView: NSView {
         onPointerAction: @escaping (GridPointerTracker.Action, NSEvent, NSView) -> Bool,
         onContextMenu: @escaping (LightTableItemID) -> NSMenu?
     ) {
-        if itemID != content.item.id { pointerTracker.cancel() }
-        self.itemID = content.item.id
-        self.primaryURL = content.item.primaryURL
-        self.isCellSelected = content.isSelected
-        self.onPointerAction = onPointerAction
+        let identityChanged = itemID != content.item.id
+        itemID = content.item.id
         self.onContextMenu = onContextMenu
 
         let isMissing = content.item.availability == .missing
         let isGlass = content.surface.isGlass
-        isGlassSurface = isGlass
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        imageLayer.contents = isMissing && !isGlass ? nil : content.surface.image
-        // A reject is dimmed; on the lens the bitmap carries the dimming with the marks.
-        imageLayer.opacity = (content.item.decision.isReject && !isGlass) ? 0.35 : 1.0
-        imageLayer.contentsScale = window?.backingScaleFactor ?? 2
-        layer?.backgroundColor = nil
-        layer?.cornerRadius = content.surface.corner
-        applyTileFill()
-        updateImageLayerFrame()
-        tileLayer.cornerRadius = content.surface.corner
-        CATransaction.commit()
-        checkBadge.isHidden = !content.isSelected
+        let badgesHidden: Bool
+        let badgeContent: GridBadgeView.Content?
+        if isMissing {
+            badgesHidden = true
+            badgeContent = nil
+        } else if content.isFailed {
+            badgesHidden = false
+            badgeContent = .failed
+        } else {
+            badgesHidden = isGlass
+            badgeContent = .badges(decision: content.item.decision, isPair: content.item.isPair, isOnLightTable: false)
+        }
+
+        applyShell(
+            ShellPresentation(
+                pointerURL: content.item.primaryURL,
+                identityChanged: identityChanged,
+                surface: content.surface,
+                displayedImage: isMissing && !isGlass ? nil : content.surface.image,
+                isRejected: content.item.decision.isReject,
+                isSelected: content.isSelected,
+                outerCornerRadius: content.surface.corner,
+                badgesHidden: badgesHidden,
+                badgeContent: badgeContent,
+                accessibilityLabel: content.item.cellLabel(
+                    sequenceIndex: content.sequenceIndex,
+                    totalCount: content.totalCount,
+                    videoDuration: content.videoDuration,
+                    isFailed: content.isFailed
+                ),
+                accessibilitySelected: content.isActive || content.isSelected
+            ),
+            onPointerAction: onPointerAction
+        )
 
         missingView.isHidden = !isMissing
         missingView.showsDashedBorder = !isGlass
@@ -187,96 +98,12 @@ final class LightTableCellView: NSView {
 
         indexPill.configure(index: content.sequenceIndex + 1)
 
-        if content.item.isLivePhoto && !isMissing {
-            livePhotoBadge.isHidden = false
-            livePhotoBadge.onPress = nil
-            livePhotoBadge.configure(state: .collapsed(stillURL: content.item.primaryURL), compact: true)
-        } else {
-            livePhotoBadge.isHidden = true
-            livePhotoBadge.onPress = nil
-        }
-
-        if content.item.isVideo && !isMissing {
-            videoBadge.isHidden = false
-            videoBadge.configure(duration: content.videoDuration)
-        } else {
-            videoBadge.isHidden = true
-        }
-
-        if isMissing {
-            badges.isHidden = true
-        } else if content.isFailed {
-            badges.isHidden = false
-            badges.content = .failed
-        } else {
-            badges.isHidden = isGlass
-            badges.content = .badges(decision: content.item.decision, isPair: content.item.isPair, isOnLightTable: false)
-        }
-
-        setAccessibilityLabel(content.item.cellLabel(
-            sequenceIndex: content.sequenceIndex,
-            totalCount: content.totalCount,
-            videoDuration: content.videoDuration,
-            isFailed: content.isFailed
-        ))
-        setAccessibilitySelected(content.isActive || content.isSelected)
-        needsLayout = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
-            window?.makeFirstResponder(nil)
-        } else if window?.firstResponder is NSControl {
-            window?.makeFirstResponder(nil)
-        }
-        guard let primaryURL else { return }
-        var modifiers: GridPointerTracker.Modifiers = []
-        if event.modifierFlags.contains(.shift) { modifiers.insert(.shift) }
-        if event.modifierFlags.contains(.command) { modifiers.insert(.command) }
-        let point = convert(event.locationInWindow, from: nil)
-        let actions = pointerTracker.mouseDown(
-            url: primaryURL,
-            clickCount: event.clickCount,
-            modifiers: modifiers,
-            isSelected: isCellSelected,
-            at: point
+        configureLivePhotoBadge(
+            state: (content.item.isLivePhoto && !isMissing) ? .collapsed(stillURL: content.item.primaryURL) : nil,
+            compact: true,
+            onPress: nil
         )
-        applyPointerActions(actions, event: event)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        applyPointerActions(pointerTracker.mouseDragged(to: point), event: event)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        applyPointerActions(pointerTracker.mouseUp(), event: event)
-    }
-
-    private func applyPointerActions(_ actions: [GridPointerTracker.Action], event: NSEvent) {
-        for action in actions {
-            let handled = onPointerAction?(action, event, self) ?? false
-            if case .beginDrag = action, !handled {
-                pointerTracker.cancel()
-            }
-        }
-    }
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        pointerTracker.cancel()
-        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
-            window?.makeFirstResponder(nil)
-        } else if window?.firstResponder is NSControl {
-            window?.makeFirstResponder(nil)
-        }
-        guard let itemID else { return nil }
-        return onContextMenu?(itemID)
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard let primaryURL else { return false }
-        _ = onPointerAction?(.open(primaryURL), NSApp.currentEvent ?? NSEvent(), self)
-        return true
+        configureVideoBadge(isVideo: content.item.isVideo && !isMissing, duration: content.videoDuration)
     }
 }
 

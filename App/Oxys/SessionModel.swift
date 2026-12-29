@@ -1008,44 +1008,37 @@ final class SessionModel: Identifiable {
     // MARK: editors, export, transfer
 
     func chooseEditor(at index: Int) {
-        let list = store.editors.editors
-        guard list.indices.contains(index), store.editors.isInstalled(list[index]) else { return }
+        guard let editor = FileHandoffActions.installedEditor(at: index, in: store.editors) else { return }
         closeEditorChooser()
-        edit(in: list[index])
+        edit(in: editor)
     }
 
     func edit(in editor: ExternalEditor) {
-        let urls = fileActionTargets
-        guard !urls.isEmpty else { return }
-        folder.flushSidecarWrites()
-        let count = urls.count
-        store.editors.open(urls, in: editor) { [weak self] error in
-            self?.announce(error ?? (count == 1 ? "Opened 1 file in \(editor.name)" : "Opened \(count.formatted()) files in \(editor.name)"))
-        }
+        FileHandoffActions.openInEditor(
+            fileActionTargets,
+            editor: editor,
+            editors: store.editors,
+            flushSidecars: { folder.flushSidecarWrites() },
+            announce: { [weak self] message in self?.announce(message) }
+        )
     }
 
     func exportPhotos() {
         let sources = MediaActionPolicy.exportablePhotoURLs(from: fileActionTargets, in: folder.photos)
         guard !sources.isEmpty, !extract.isRunning else { return }
-        let defaults = UserDefaults.standard
         let wanted = Set(sources)
         let sidecars = Dictionary(folder.photos.compactMap { p in wanted.contains(p.url) ? p.sidecar.file.map { (p.url, $0) } : nil },
                                   uniquingKeysWith: { first, _ in first })
-        let picker = ExportPanel(sources: sources, sessionFolders: folder.folders, sidecars: sidecars,
-                                 remembered: defaults.string(forKey: "exportFormat"),
-                                 rememberedRemovePrivate: defaults.bool(forKey: "exportRemovePrivate"),
-                                 rememberedLayout: defaults.string(forKey: "exportLayout"))
-        guard let selection = picker.run(lastFolder: defaults.string(forKey: "extractFolder")) else { return }
-        defaults.set(selection.destination.path, forKey: "extractFolder")
-        defaults.set(selection.format.rawValue, forKey: "exportFormat")
-        defaults.set(selection.removePrivate, forKey: "exportRemovePrivate")
-        if folder.folders.count >= 2 {
-            defaults.set(selection.layout.rawValue, forKey: "exportLayout")
-        }
+        guard let selection = FileHandoffActions.runExportPanel(
+            sources: sources,
+            sessionFolders: folder.folders,
+            sidecars: sidecars
+        ) else { return }
         let noun = ExtractJob.noun(selection.format, plural: sources.count != 1)
         announce(sources.count == 1 ? "Exporting 1 \(noun)" : "Exporting \(sources.count.formatted()) \(noun)")
         folder.flushSidecarWrites()
-        extract.start(sources, into: selection.destination, format: selection.format, exactBytes: defaults.bool(forKey: "extractExactBytes"),
+        extract.start(sources, into: selection.destination, format: selection.format,
+                      exactBytes: UserDefaults.standard.bool(forKey: "extractExactBytes"),
                       sizing: selection.sizing, layout: selection.layout, sessionFolders: folder.folders,
                       sidecars: sidecars, removePrivate: selection.removePrivate) { [weak self] summary in
             self?.announce(summary)
@@ -1099,12 +1092,7 @@ final class SessionModel: Identifiable {
     func copyOriginals() {
         let targets = copyTargetPhotos
         let urls = folder.transferURLs(for: targets)
-        guard !urls.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects(urls as [NSURL])
-        let phrase = targets.count == 1 ? "Copied original" : "Copied \(targets.count.formatted()) originals"
-        HUD.shared.show(phrase)
-        announce(phrase)
+        FileHandoffActions.copyOriginals(urls: urls, itemCount: targets.count, announce: announce)
     }
 
     func beginPhotoDrag(targets: [URL], event: NSEvent, in sourceView: NSView) -> Bool {

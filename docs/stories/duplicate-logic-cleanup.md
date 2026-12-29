@@ -92,7 +92,7 @@ These stories consolidate verified duplicate logic and fix divergence bugs recor
 - Collapse `GridThumbnailLoader` and `VideoThumbnailLoader` `reset()`/`shedMemory()` bodies and `LightTableWindowAccessor` key/main observer closures (L-05).
 
 **Acceptance criteria**
-- [ ] `LightTableContextMenu` queries `model.commands` for titles, availability, and actions (ADR-016).
+- [x] `LightTableContextMenu` queries `model.commands` for titles, availability, and actions (ADR-016).
 - [ ] All top-left cell pills render through `CellPillBadgeView` using `GridBadgeView.font(...)`.
 - [ ] Light Table grid recovers from idle thumbnail starvation and updates layout on `viewDidMoveToWindow()`.
 - [ ] `make verify` and `make build` pass with zero warnings.

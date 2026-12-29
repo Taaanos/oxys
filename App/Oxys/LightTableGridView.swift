@@ -57,11 +57,7 @@ private final class LightTableCollectionView: NSCollectionView {
     private var pinchTracker = PinchNavigationTracker()
 
     override func mouseDown(with event: NSEvent) {
-        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
-            window?.makeFirstResponder(nil)
-        } else if window?.firstResponder is NSControl {
-            window?.makeFirstResponder(nil)
-        }
+        resignTransientFocus()
         let point = convert(event.locationInWindow, from: nil)
         if indexPathForItem(at: point) == nil,
            event.modifierFlags.isDisjoint(with: [.shift, .command]) {
@@ -657,9 +653,15 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
 @MainActor
 final class LightTableContextMenu: NSObject {
     private unowned let model: LightTableModel
+    private let builder: CommandMenuBuilder
 
     init(model: LightTableModel) {
         self.model = model
+        self.builder = CommandMenuBuilder(
+            commands: model.commands,
+            editors: model.editors,
+            onOpenInEditor: { [unowned model] editor in model.edit(in: editor) }
+        )
     }
 
     func menu(inPreview: Bool = false) -> NSMenu {
@@ -667,156 +669,48 @@ final class LightTableContextMenu: NSObject {
         menu.autoenablesItems = false
 
         if inPreview {
-            let back = NSMenuItem(title: "Back to Light Table", action: #selector(closePreview), keyEquivalent: "")
-            back.target = self
-            back.image = NSImage(systemSymbolName: "rectangle.3.group", accessibilityDescription: nil)
-            menu.addItem(back)
+            menu.addItem(builder.commandItem("view.grid", fallbackSymbol: "rectangle.3.group"))
         } else {
-            let preview = NSMenuItem(title: "Preview", action: #selector(openPreview), keyEquivalent: "")
-            preview.target = self
-            preview.image = NSImage(systemSymbolName: "eye", accessibilityDescription: nil)
-            preview.isEnabled = !model.actionItems.isEmpty
-            menu.addItem(preview)
+            menu.addItem(builder.commandItem("view.loupe", fallbackSymbol: "eye"))
         }
 
         menu.addItem(.separator())
-
-        let rateMenu = NSMenu()
-        for stars in 1...5 {
-            let item = NSMenuItem(title: stars == 1 ? "1 Star" : "\(stars) Stars", action: #selector(setRating(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = stars
-            item.isEnabled = !model.availableActionItems.isEmpty
-            rateMenu.addItem(item)
-        }
-        rateMenu.addItem(.separator())
-        let clearRating = NSMenuItem(title: "Clear Rating", action: #selector(setRating(_:)), keyEquivalent: "")
-        clearRating.target = self
-        clearRating.tag = 0
-        clearRating.isEnabled = !model.availableActionItems.isEmpty
-        rateMenu.addItem(clearRating)
-        let rateRoot = NSMenuItem(title: "Rate", action: nil, keyEquivalent: "")
-        rateRoot.image = NSImage(systemSymbolName: "star", accessibilityDescription: nil)
-        rateRoot.submenu = rateMenu
-        menu.addItem(rateRoot)
-
-        let reject = NSMenuItem(title: "Reject", action: #selector(toggleReject), keyEquivalent: "")
-        reject.target = self
-        reject.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: nil)
-        reject.isEnabled = !model.availableActionItems.isEmpty
-        menu.addItem(reject)
-
-        let labelMenu = NSMenu()
-        for label in ColorLabel.allCases {
-            let item = NSMenuItem(title: "\(label.name) Label", action: #selector(toggleLabel(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = label.rawValue
-            item.isEnabled = !model.availableActionItems.isEmpty
-            labelMenu.addItem(item)
-        }
-        let labelRoot = NSMenuItem(title: "Label", action: nil, keyEquivalent: "")
-        labelRoot.image = NSImage(systemSymbolName: "tag", accessibilityDescription: nil)
-        labelRoot.submenu = labelMenu
-        menu.addItem(labelRoot)
+        menu.addItem(builder.rateSubmenu())
+        menu.addItem(builder.commandItem("cull.reject"))
+        menu.addItem(builder.labelSubmenu())
 
         if !inPreview {
             menu.addItem(.separator())
-
-            let back = NSMenuItem(title: "Move Backward", action: #selector(moveBackward), keyEquivalent: "")
-            back.target = self
-            back.image = NSImage(systemSymbolName: "arrow.left", accessibilityDescription: nil)
-            back.isEnabled = model.canNudgeBackward
-            menu.addItem(back)
-
-            let forward = NSMenuItem(title: "Move Forward", action: #selector(moveForward), keyEquivalent: "")
-            forward.target = self
-            forward.image = NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil)
-            forward.isEnabled = model.canNudgeForward
-            menu.addItem(forward)
+            menu.addItem(CommandMenuBuilder.actionItem(
+                title: "Move Backward",
+                symbol: "arrow.left",
+                target: self,
+                action: #selector(moveBackward),
+                isEnabled: model.canNudgeBackward
+            ))
+            menu.addItem(CommandMenuBuilder.actionItem(
+                title: "Move Forward",
+                symbol: "arrow.right",
+                target: self,
+                action: #selector(moveForward),
+                isEnabled: model.canNudgeForward
+            ))
         }
 
         menu.addItem(.separator())
-
-        let reveal = NSMenuItem(title: "Reveal in Finder", action: #selector(reveal), keyEquivalent: "")
-        reveal.target = self
-        reveal.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
-        reveal.isEnabled = !model.availableActionItems.isEmpty
-        menu.addItem(reveal)
-
-        let copyOriginals = NSMenuItem(title: "Copy Originals", action: #selector(copyOriginals), keyEquivalent: "")
-        copyOriginals.target = self
-        copyOriginals.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
-        copyOriginals.isEnabled = !model.availableActionItems.isEmpty
-        menu.addItem(copyOriginals)
-
-        let copyPath = NSMenuItem(title: "Copy Path", action: #selector(copyPath), keyEquivalent: "")
-        copyPath.target = self
-        copyPath.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
-        copyPath.isEnabled = !model.availableActionItems.isEmpty
-        menu.addItem(copyPath)
-
-        let editItem = NSMenuItem(
-            title: SessionCommandRules.editInDefaultTitle(editorName: model.editors.defaultEditor?.name),
-            action: #selector(editDefault),
-            keyEquivalent: ""
-        )
-        editItem.target = self
-        editItem.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
-        editItem.isEnabled = !model.availableActionItems.isEmpty && model.editors.defaultEditor != nil
-        menu.addItem(editItem)
-
-        let editInMenu = NSMenu()
-        for editor in model.editors.editors {
-            let item = NSMenuItem(title: editor.name, action: #selector(openInEditor(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = editor.id
-            item.isEnabled = !model.availableActionItems.isEmpty && model.editors.isInstalled(editor)
-            editInMenu.addItem(item)
-        }
-        let editInRoot = NSMenuItem(title: "Edit In", action: nil, keyEquivalent: "")
-        editInRoot.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
-        editInRoot.submenu = editInMenu
-        editInRoot.isEnabled = !model.availableActionItems.isEmpty
-        menu.addItem(editInRoot)
-
-        let exportItem = NSMenuItem(title: "Export…", action: #selector(export), keyEquivalent: "")
-        exportItem.target = self
-        exportItem.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
-        exportItem.isEnabled = !model.isEmpty && !model.extract.isRunning
-        menu.addItem(exportItem)
+        menu.addItem(builder.commandItem("file.reveal"))
+        menu.addItem(builder.commandItem("file.copyOriginals"))
+        menu.addItem(builder.commandItem("file.copyPath"))
+        menu.addItem(builder.commandItem("file.edit"))
+        menu.addItem(builder.editInSubmenu(hasTargets: !model.availableActionItems.isEmpty))
+        menu.addItem(builder.commandItem("file.extract"))
 
         menu.addItem(.separator())
-
-        let remove = NSMenuItem(title: "Remove from Light Table", action: #selector(remove), keyEquivalent: "")
-        remove.target = self
-        remove.image = NSImage(systemSymbolName: "minus.circle", accessibilityDescription: nil)
-        remove.isEnabled = !model.actionItems.isEmpty
-        menu.addItem(remove)
+        menu.addItem(builder.commandItem("cull.toggleLightTable", symbolOverride: "minus.circle"))
 
         return menu
     }
 
-    @objc private func openPreview() { model.openPreview() }
-    @objc private func closePreview() { model.closePreview() }
-    @objc private func setRating(_ sender: NSMenuItem) { model.applyCull(.setRating(sender.tag)) }
-    @objc private func toggleReject() { model.applyCull(.toggleReject) }
-    @objc private func toggleLabel(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let label = ColorLabel(rawValue: raw) else { return }
-        model.applyCull(.toggleLabel(label))
-    }
     @objc private func moveBackward() { model.nudge(.backward) }
     @objc private func moveForward() { model.nudge(.forward) }
-    @objc private func reveal() { model.revealInFinder() }
-    @objc private func copyOriginals() { model.copyOriginals() }
-    @objc private func copyPath() { model.copyPath() }
-    @objc private func editDefault() {
-        if let editor = model.editors.defaultEditor { model.edit(in: editor) }
-    }
-    @objc private func openInEditor(_ sender: NSMenuItem) {
-        guard let editorID = sender.representedObject as? String,
-              let editor = model.editors.editors.first(where: { $0.id == editorID }) else { return }
-        model.edit(in: editor)
-    }
-    @objc private func export() { model.exportSequence() }
-    @objc private func remove() { model.removeSelectedOrActive() }
 }
