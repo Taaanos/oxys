@@ -71,8 +71,8 @@ class ThumbnailCellShell: NSView {
     let imageLayer = CALayer()
     private let checkBadge = SelectionCheckmarkView()
     private let badges = GridBadgeView()
-    private let livePhotoBadge = LivePhotoBadgeView()
-    private let videoBadge = VideoBadgeView()
+    private let livePhotoBadge = CellPillBadgeView()
+    private let videoBadge = CellPillBadgeView()
     private var leadingTopLeftPills: [NSView] = []
 
     private var pointerURL: URL?
@@ -177,7 +177,7 @@ class ThumbnailCellShell: NSView {
         if let state {
             livePhotoBadge.isHidden = false
             livePhotoBadge.onPress = onPress
-            livePhotoBadge.configure(state: state, compact: compact)
+            livePhotoBadge.configure(.livePhoto(state: state, compact: compact))
         } else {
             livePhotoBadge.isHidden = true
             livePhotoBadge.onPress = nil
@@ -187,7 +187,7 @@ class ThumbnailCellShell: NSView {
     func configureVideoBadge(isVideo: Bool, duration: VideoDuration?) {
         if isVideo {
             videoBadge.isHidden = false
-            videoBadge.configure(duration: duration)
+            videoBadge.configure(.video(duration: duration))
         } else {
             videoBadge.isHidden = true
         }

@@ -51,8 +51,8 @@ struct SelectByView: View {
                                 let (label, color, name) = Self.labels[i]
                                 let on = criteria.label == label
                                 item(isOn: on, label: "\(name) label") {
-                                    Circle().strokeBorder(color.map(Self.swatch) ?? .secondary, lineWidth: 2)
-                                        .background(Circle().fill(on ? (color.map(Self.swatch) ?? .secondary) : .clear))
+                                    Circle().strokeBorder(color?.swiftUIColor ?? .secondary, lineWidth: 2)
+                                        .background(Circle().fill(on ? (color?.swiftUIColor ?? .secondary) : .clear))
                                         .frame(width: 18, height: 18)
                                 } action: { choose(label: label) }
                             }
@@ -92,16 +92,6 @@ struct SelectByView: View {
             .accessibilityLabel(label)
             .accessibilityAddTraits(isOn ? .isSelected : [])
             .help(label)
-    }
-
-    private static func swatch(_ label: ColorLabel) -> Color {
-        switch label {
-        case .red: .red
-        case .yellow: .yellow
-        case .green: .green
-        case .blue: .blue
-        case .purple: .purple
-        }
     }
 
     private func starIsLit(_ n: Int, criteria: SelectionCriteria) -> Bool {

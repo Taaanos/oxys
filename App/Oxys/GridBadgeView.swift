@@ -217,15 +217,3 @@ final class GridBadgeView: NSView {
         string.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
     }
 }
-
-private extension ColorLabel {
-    var nsColor: NSColor {
-        switch self {
-        case .red: .systemRed
-        case .yellow: .systemYellow
-        case .green: .systemGreen
-        case .blue: .systemBlue
-        case .purple: .systemPurple
-        }
-    }
-}

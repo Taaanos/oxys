@@ -798,20 +798,15 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         primary: GridThumbnailLoader.Key,
         fallbacks: [GridThumbnailTier]
     ) -> (key: GridThumbnailLoader.Key, image: CGImage)? {
-        if photo.isVideo {
-            if let image = videoLoader.image(for: primary) { return (primary, image) }
-            for fallback in fallbacks {
-                let candidate = key(for: photo, edge: fallback.longEdge)
-                if let image = videoLoader.image(for: candidate) { return (candidate, image) }
-            }
-            return nil
+        ThumbnailCacheLookup.cachedEntry(
+            isVideo: photo.isVideo,
+            photoLoader: loader,
+            videoLoader: videoLoader,
+            primary: primary,
+            fallbacks: fallbacks
+        ) { edge in
+            key(for: photo, edge: edge)
         }
-        if let image = loader.image(for: primary) { return (primary, image) }
-        for fallback in fallbacks {
-            let candidate = key(for: photo, edge: fallback.longEdge)
-            if let image = loader.image(for: candidate) { return (candidate, image) }
-        }
-        return nil
     }
 
     private func dragTargets(startingAt anchorURL: URL) -> [URL] {

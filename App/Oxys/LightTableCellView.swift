@@ -22,7 +22,7 @@ final class LightTableCellView: ThumbnailCellShell {
         let isSelected: Bool
     }
 
-    private let indexPill = SequenceIndexPillView()
+    private let indexPill = CellPillBadgeView()
     private let missingView = MissingPlaceholderView()
 
     private(set) var itemID: LightTableItemID?
@@ -96,7 +96,7 @@ final class LightTableCellView: ThumbnailCellShell {
             missingView.configure(fileName: content.item.fileName)
         }
 
-        indexPill.configure(index: content.sequenceIndex + 1)
+        indexPill.configure(.sequenceIndex(content.sequenceIndex + 1))
 
         configureLivePhotoBadge(
             state: (content.item.isLivePhoto && !isMissing) ? .collapsed(stillURL: content.item.primaryURL) : nil,
@@ -104,48 +104,6 @@ final class LightTableCellView: ThumbnailCellShell {
             onPress: nil
         )
         configureVideoBadge(isVideo: content.item.isVideo && !isMissing, duration: content.videoDuration)
-    }
-}
-
-@MainActor
-private final class SequenceIndexPillView: NSView {
-    private static let height: CGFloat = 17
-    private static let padding: CGFloat = 6
-    private var numberText = "1"
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override var intrinsicContentSize: NSSize {
-        let size = attributedText.size()
-        return NSSize(width: max(20, ceil(size.width) + Self.padding * 2), height: Self.height)
-    }
-
-    func configure(index: Int) {
-        let next = "\(index)"
-        guard next != numberText else { return }
-        numberText = next
-        invalidateIntrinsicContentSize()
-        needsDisplay = true
-    }
-
-    private var attributedText: NSAttributedString {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-        return NSAttributedString(string: numberText, attributes: [.font: font, .foregroundColor: NSColor.white])
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let pill = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
-                                xRadius: bounds.height / 2, yRadius: bounds.height / 2)
-        NSColor.black.withAlphaComponent(0.62).setFill()
-        pill.fill()
-        NSColor.white.withAlphaComponent(0.22).setStroke()
-        pill.lineWidth = 0.5
-        pill.stroke()
-
-        let text = attributedText
-        let size = text.size()
-        text.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
     }
 }
 

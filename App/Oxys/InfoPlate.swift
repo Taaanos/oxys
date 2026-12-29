@@ -56,10 +56,11 @@ struct PlateLabel: View {
     let text: String
     let systemImage: String
     let tint: Color
+    var textColor: Color = Plate.secondary
 
     var body: some View {
         Label {
-            Text(text).foregroundStyle(Plate.secondary)
+            Text(text).foregroundStyle(textColor)
         } icon: {
             Image(systemName: systemImage).foregroundStyle(tint)
         }

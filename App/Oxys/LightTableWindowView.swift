@@ -241,34 +241,22 @@ private struct LightTableWindowAccessor: NSViewRepresentable {
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.model.windowWillClose() }
             })
-            observers.append(center.addObserver(
-                forName: NSWindow.didBecomeKeyNotification,
-                object: window,
-                queue: .main
-            ) { [weak self, weak window] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let window else { return }
-                    if self.model.attachedWindow !== window {
-                        self.model.attachWindow(window)
-                    } else {
-                        self.model.reconcileAvailability()
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+                observers.append(center.addObserver(
+                    forName: name,
+                    object: window,
+                    queue: .main
+                ) { [weak self, weak window] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let window else { return }
+                        if self.model.attachedWindow !== window {
+                            self.model.attachWindow(window)
+                        } else {
+                            self.model.reconcileAvailability()
+                        }
                     }
-                }
-            })
-            observers.append(center.addObserver(
-                forName: NSWindow.didBecomeMainNotification,
-                object: window,
-                queue: .main
-            ) { [weak self, weak window] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let window else { return }
-                    if self.model.attachedWindow !== window {
-                        self.model.attachWindow(window)
-                    } else {
-                        self.model.reconcileAvailability()
-                    }
-                }
-            })
+                })
+            }
         }
 
         func detach() {

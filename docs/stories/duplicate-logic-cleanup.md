@@ -87,15 +87,15 @@ These stories consolidate verified duplicate logic and fix divergence bugs recor
 - Move the canonical `(CommandID, CullAction)` mapping into `Packages/Commands/` and extract a shared `CommandMenuBuilder` and `FileHandoffActions` helper in `App/Oxys/` so `LightTableContextMenu` routes through `CommandCenter` (H-05).
 - Extract a shared `ThumbnailCellShell` and `NSView.resignTransientFocus()` helper for `GridCellView` and `LightTableCellView` (H-06).
 - Consolidate `BurstStackBadgeView`, `SequenceIndexPillView`, `LivePhotoBadgeView`, and `VideoBadgeView` into one `CellPillBadgeView` using `GridBadgeView.font(...)` to preserve the CoreText safety workaround (Audit Bug #8, M-04).
-- Extract `ResolvedKeyBatcher<Key>`, reuse `GridScrollView` in `LightTableGridView` (restoring `viewDidMoveToWindow()`), add starvation recovery and scroll-direction tracking to `LightTableGridController`, and back `VideoThumbnailLoader` with `ThumbnailLoadScheduler` (Audit Bug #10, M-03).
-- Centralize `ColorLabel` SwiftUI/AppKit color mappings, remove `PlateIconStyle` in favor of `PlateLabel`, and add shared `.glassBadge(in:)` and `AccessibilityAnnouncer` helpers (L-01, L-05).
+- Extract `ResolvedKeyBatcher<Key>` and `ThumbnailCacheLookup`, reuse `GridScrollView` in `LightTableGridView` (restoring `viewDidMoveToWindow()`), and add starvation recovery and scroll-direction tracking to `LightTableGridController` (Audit Bug #10, M-03). Keep `VideoThumbnailLoader`'s single-lane loop instead of adopting `ThumbnailLoadScheduler`.
+- Centralize `ColorLabel` SwiftUI/AppKit color mappings and remove `PlateIconStyle` in favor of `PlateLabel` (L-01). Skip `.glassBadge(in:)` and `AccessibilityAnnouncer` because existing helpers already avoid duplication without extra indirection.
 - Collapse `GridThumbnailLoader` and `VideoThumbnailLoader` `reset()`/`shedMemory()` bodies and `LightTableWindowAccessor` key/main observer closures (L-05).
 
 **Acceptance criteria**
 - [x] `LightTableContextMenu` queries `model.commands` for titles, availability, and actions (ADR-016).
-- [ ] All top-left cell pills render through `CellPillBadgeView` using `GridBadgeView.font(...)`.
-- [ ] Light Table grid recovers from idle thumbnail starvation and updates layout on `viewDidMoveToWindow()`.
-- [ ] `make verify` and `make build` pass with zero warnings.
+- [x] All top-left cell pills render through `CellPillBadgeView` using `GridBadgeView.font(...)`.
+- [x] Light Table grid recovers from idle thumbnail starvation and updates layout on `viewDidMoveToWindow()`.
+- [x] `make verify` and `make build` pass with zero warnings.
 
 ---
 

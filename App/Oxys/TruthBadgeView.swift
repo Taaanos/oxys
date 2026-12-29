@@ -10,8 +10,7 @@ struct TruthBadgeView: View {
     var body: some View {
         Group {
             if badge.isWarning {
-                Label(badge.text, systemImage: "exclamationmark.triangle.fill")
-                    .labelStyle(PlateIconStyle(tint: Plate.warning))
+                PlateLabel(text: badge.text, systemImage: "exclamationmark.triangle.fill", tint: Plate.warning, textColor: .white)
             } else {
                 Text(badge.text).foregroundStyle(.white)
             }
@@ -40,16 +39,5 @@ struct AutoAdvanceBadge: View {
             .contrastProbe("auto-advance", .glass, shape: .capsule, uses: [.text(.secondary)])
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Auto-advance is on. Shift applies a rating without advancing.")
-    }
-}
-
-private struct PlateIconStyle: LabelStyle {
-    let tint: Color
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
-            configuration.icon.foregroundStyle(tint)
-            configuration.title.foregroundStyle(.white)
-        }
     }
 }

@@ -13,10 +13,6 @@ struct FilterBar: View {
     @State private var handledFind = 0
     @State private var showFolderPicker = false
 
-    private static let swatches: [ColorLabel: Color] = [
-        .red: .red, .yellow: .yellow, .green: .green, .blue: .blue, .purple: .purple,
-    ]
-
     var body: some View {
         let filter = model.folder.filter
         let folderDisplayMode = FolderFilterDisplayMode.resolve(folderCount: model.folder.sources.count)
@@ -133,7 +129,7 @@ struct FilterBar: View {
         HStack(spacing: 6) {
             ForEach(ColorLabel.allCases, id: \.self) { label in
                 let on = filter.labels.contains(label)
-                let color = Self.swatches[label] ?? .gray
+                let color = label.swiftUIColor
                 Button {
                     model.setFilter { if !$0.labels.insert(label).inserted { $0.labels.remove(label) } }
                 } label: {

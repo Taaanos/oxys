@@ -41,7 +41,7 @@ final class GridCellView: ThumbnailCellShell {
 
     private let stackBackLayer = CALayer()
     private let stackMidLayer = CALayer()
-    private let stackBadge = BurstStackBadgeView()
+    private let stackBadge = CellPillBadgeView()
     private(set) var url: URL?
     private var burstState: BurstCellState?
     private var livePhotoState: LivePhotoCellState?
@@ -146,10 +146,10 @@ final class GridCellView: ThumbnailCellShell {
         switch content.burst {
         case .collapsed(_, let count, _):
             stackBadge.isHidden = false
-            stackBadge.configure(count: count, collapsed: true)
+            stackBadge.configure(.burst(count: count, collapsed: true))
         case .expanded(_, let count, true, _):
             stackBadge.isHidden = false
-            stackBadge.configure(count: count, collapsed: false)
+            stackBadge.configure(.burst(count: count, collapsed: false))
         default:
             stackBadge.isHidden = true
         }
@@ -167,102 +167,5 @@ final class GridCellView: ThumbnailCellShell {
             onPress: livePhotoPress
         )
         configureVideoBadge(isVideo: content.isVideo, duration: content.videoDuration)
-    }
-}
-
-/// Interactive top-left count pill on burst cells: clicking expands a collapsed stack or collapses an expanded burst.
-@MainActor
-private final class BurstStackBadgeView: NSView {
-    private static let pillHeight: CGFloat = 17
-    private static let horizontalPadding: CGFloat = 5
-    private static let iconGap: CGFloat = 3
-
-    private var count = 0
-    private var collapsed = true
-    private var hovered = false
-    private var trackingArea: NSTrackingArea?
-    var onPress: (() -> Void)?
-
-    override var isFlipped: Bool { true }
-
-    override var intrinsicContentSize: NSSize {
-        let label = attributedCount
-        let textW = ceil(label.size().width)
-        let iconW: CGFloat = 11
-        return NSSize(width: Self.horizontalPadding * 2 + iconW + Self.iconGap + textW, height: Self.pillHeight)
-    }
-
-    func configure(count: Int, collapsed: Bool) {
-        guard count != self.count || collapsed != self.collapsed else { return }
-        self.count = count
-        self.collapsed = collapsed
-        toolTip = collapsed ? "Expand stack (\(count) photos)" : "Collapse stack (\(count) photos)"
-        setAccessibilityRole(.button)
-        setAccessibilityElement(true)
-        setAccessibilityLabel(collapsed ? "Expand stack of \(count) photos" : "Collapse stack of \(count) photos")
-        invalidateIntrinsicContentSize()
-        needsDisplay = true
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        hovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        hovered = false
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onPress?()
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onPress?()
-        return true
-    }
-
-    private var attributedCount: NSAttributedString {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-        let color = NSColor.white.withAlphaComponent(hovered ? 0.95 : 0.85)
-        return NSAttributedString(string: "\(count)", attributes: [.font: font, .foregroundColor: color])
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
-                                 xRadius: bounds.height / 2, yRadius: bounds.height / 2)
-        NSColor.black.withAlphaComponent(hovered ? 0.65 : 0.5).setFill()
-        shape.fill()
-        NSColor.white.withAlphaComponent(hovered ? 0.35 : 0.2).setStroke()
-        shape.lineWidth = 0.5
-        shape.stroke()
-
-        let symbolName = collapsed ? "square.stack.fill" : "square.stack"
-        let config = NSImage.SymbolConfiguration(pointSize: 8.5, weight: .medium)
-            .applying(.init(paletteColors: [NSColor.white.withAlphaComponent(hovered ? 0.95 : 0.82)]))
-        let iconSize: CGFloat = 10
-        if let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config) {
-            let iconRect = NSRect(x: Self.horizontalPadding, y: (bounds.height - iconSize) / 2,
-                                  width: iconSize, height: iconSize)
-            symbol.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1.0,
-                        respectFlipped: true, hints: nil)
-        }
-
-        let label = attributedCount
-        let textSize = label.size()
-        let textX = Self.horizontalPadding + iconSize + Self.iconGap
-        let textY = (bounds.height - textSize.height) / 2
-        label.draw(at: NSPoint(x: textX, y: textY))
     }
 }

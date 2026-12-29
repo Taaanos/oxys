@@ -519,23 +519,11 @@ private struct LabelChip: View {
                 .font(.caption.bold().monospaced())
                 .foregroundStyle(.black)
                 .frame(width: 18, height: 18)
-                .background(label.color, in: Circle())
+                .background(label.swiftUIColor, in: Circle())
         } else {
             Circle()
-                .fill(label.color)
+                .fill(label.swiftUIColor)
                 .frame(width: 14, height: 14)
-        }
-    }
-}
-
-private extension ColorLabel {
-    var color: Color {
-        switch self {
-        case .red: .red
-        case .yellow: .yellow
-        case .green: .green
-        case .blue: .blue
-        case .purple: .purple
         }
     }
 }

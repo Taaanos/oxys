@@ -47,11 +47,16 @@ final class VideoThumbnailLoader {
     private let priority: TaskPriority
     private(set) var isPaused = false
 
-    var onResolved: ((GridThumbnailLoader.Key) -> Void)?
+    var onResolved: ((GridThumbnailLoader.Key) -> Void)? {
+        get { batcher.onResolved }
+        set { batcher.onResolved = newValue }
+    }
 
-    weak var batchHost: NSView?
-    private var pending: [GridThumbnailLoader.Key] = []
-    private var ticker: FlushTicker?
+    var batchHost: NSView? {
+        get { batcher.batchHost }
+        set { batcher.batchHost = newValue }
+    }
+    private let batcher = ResolvedKeyBatcher<GridThumbnailLoader.Key>()
 
     static let defaultBudget = 64 << 20
 
@@ -98,24 +103,16 @@ final class VideoThumbnailLoader {
     }
 
     func reset() {
-        for entry in inflight.values { entry.task.cancel() }
-        inflight = [:]
-        wanted = []
+        shedMemory()
         failed = []
         durations = [:]
-        pending = []
-        ticker?.stop()
-        ticker = nil
-        cache.removeAll()
     }
 
     func shedMemory() {
         for entry in inflight.values { entry.task.cancel() }
         inflight = [:]
         wanted = []
-        pending = []
-        ticker?.stop()
-        ticker = nil
+        batcher.clear()
         cache.removeAll()
     }
 
@@ -157,39 +154,12 @@ final class VideoThumbnailLoader {
         } else {
             failed.insert(key)
         }
-        notify(key)
+        batcher.enqueue(key)
         pump()
     }
 
-    private func notify(_ key: GridThumbnailLoader.Key) {
-        guard let host = batchHost else {
-            onResolved?(key)
-            return
-        }
-        pending.append(key)
-        guard ticker == nil else { return }
-        let ticker = FlushTicker { [weak self] in self?.flush() }
-        guard ticker.start(on: host) else {
-            flush()
-            return
-        }
-        self.ticker = ticker
-    }
-
     func flushPendingIfNeeded() {
-        guard !pending.isEmpty else { return }
-        flush()
-    }
-
-    private func flush() {
-        ticker?.stop()
-        ticker = nil
-        let keys = pending
-        pending = []
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for key in keys { onResolved?(key) }
-        CATransaction.commit()
+        batcher.flushIfNeeded()
     }
 
     private nonisolated static func load(

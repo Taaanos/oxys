@@ -39,15 +39,6 @@ final class LightTableCollectionLayout: NSCollectionViewLayout {
     }
 }
 
-private final class LightTableScrollView: NSScrollView {
-    var onLayout: (() -> Void)?
-
-    override func layout() {
-        super.layout()
-        onLayout?()
-    }
-}
-
 private final class LightTableCollectionView: NSCollectionView {
     var onValidateDrop: ((any NSDraggingInfo) -> NSDragOperation)?
     var onPerformDrop: ((any NSDraggingInfo) -> Bool)?
@@ -144,7 +135,7 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
     private var contextMenu: LightTableContextMenu?
 
     private struct Attached {
-        let scrollView: LightTableScrollView
+        let scrollView: GridScrollView
         let collectionView: LightTableCollectionView
         let boundsObserver: Any
     }
@@ -154,6 +145,8 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
     private var indexByShownPath: [String: Int] = [:]
     private var wantedRange: Range<Int> = 0..<0
     private var wantedEdge = 0
+    private var lastLowerBound = 0
+    private var direction: GridPrefetch.Direction = .down
     private var shownRevision = -1
     private var shownStep = -1
     private var shownColumns: LightTableColumns?
@@ -205,7 +198,7 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
         collection.wantsLayer = true
         collection.layer?.addSublayer(dropIndicator)
 
-        let scroll = LightTableScrollView()
+        let scroll = GridScrollView()
         scroll.onLayout = { [weak self] in self?.syncGeometry() }
         scroll.documentView = collection
         scroll.hasVerticalScroller = true
@@ -362,11 +355,22 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
         let g = layout.geometry
         let range = g.visibleRange(offset: bounds.minY, height: bounds.height, count: items.count)
         let edge = activeTier.longEdge
-        guard force || range != wantedRange || edge != wantedEdge else { return }
+        let photoStarved = model.photoLoader.isIdle && !range.allSatisfy {
+            let item = items[$0]
+            return item.availability != .available || item.isVideo || model.photoLoader.isResolved(model.thumbnailKey(for: item, edge: edge))
+        }
+        let videoStarved = model.videoLoader.isIdle && !range.allSatisfy {
+            let item = items[$0]
+            return item.availability != .available || !item.isVideo || model.videoLoader.isResolved(model.thumbnailKey(for: item, edge: edge))
+        }
+        let starved = photoStarved || videoStarved
+        guard force || starved || range != wantedRange || edge != wantedEdge else { return }
+        if range.lowerBound != lastLowerBound { direction = range.lowerBound > lastLowerBound ? .down : .up }
+        lastLowerBound = range.lowerBound
         wantedRange = range
         wantedEdge = edge
 
-        let order = GridPrefetch.order(visible: range, count: items.count, columns: g.columns, direction: .down)
+        let order = GridPrefetch.order(visible: range, count: items.count, columns: g.columns, direction: direction)
         var photoKeys: [GridThumbnailLoader.Key] = []
         var videoKeys: [GridThumbnailLoader.Key] = []
         for idx in order {
@@ -398,20 +402,15 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
         primary: GridThumbnailLoader.Key,
         fallbacks: [GridThumbnailTier]
     ) -> (key: GridThumbnailLoader.Key, image: CGImage)? {
-        if item.isVideo {
-            if let img = model.videoLoader.image(for: primary) { return (primary, img) }
-            for tier in fallbacks {
-                let candidate = model.thumbnailKey(for: item, edge: tier.longEdge)
-                if let img = model.videoLoader.image(for: candidate) { return (candidate, img) }
-            }
-            return nil
+        ThumbnailCacheLookup.cachedEntry(
+            isVideo: item.isVideo,
+            photoLoader: model.photoLoader,
+            videoLoader: model.videoLoader,
+            primary: primary,
+            fallbacks: fallbacks
+        ) { edge in
+            model.thumbnailKey(for: item, edge: edge)
         }
-        if let img = model.photoLoader.image(for: primary) { return (primary, img) }
-        for tier in fallbacks {
-            let candidate = model.thumbnailKey(for: item, edge: tier.longEdge)
-            if let img = model.photoLoader.image(for: candidate) { return (candidate, img) }
-        }
-        return nil
     }
 
     private func dragThumbnail(for item: LightTableItem) -> NSImage? {

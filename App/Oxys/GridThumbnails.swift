@@ -49,14 +49,19 @@ final class GridThumbnailLoader {
     var isPaused: Bool { scheduler.runMode == .paused }
 
     /// Called on the main actor each time a thumbnail becomes available (or is known to be impossible).
-    var onResolved: ((Key) -> Void)?
+    var onResolved: ((Key) -> Void)? {
+        get { batcher.onResolved }
+        set { batcher.onResolved = newValue }
+    }
 
     /// Grid's scroll view (P-08). While it is set, the thumbnails that finish within one display refresh reach
     /// `onResolved` together at the next refresh, inside one Core Animation transaction, instead of one commit each.
     /// Nil (the film strip) tells at once.
-    weak var batchHost: NSView?
-    private var pending: [Key] = []
-    private var ticker: FlushTicker?
+    var batchHost: NSView? {
+        get { batcher.batchHost }
+        set { batcher.batchHost = newValue }
+    }
+    private let batcher = ResolvedKeyBatcher<Key>()
 
     /// One cold loader per performance core: the efficiency cores are left to the main thread, the window server and
     /// the rest of the system, so a first pass over a big folder does not take frames from them (P-08).
@@ -115,14 +120,8 @@ final class GridThumbnailLoader {
 
     /// A new folder: forget everything. Draining tasks still release their scheduler slots on exit.
     func reset() {
-        generation &+= 1
-        let effects = scheduler.cancelAll()
-        apply(effects)
+        shedMemory()
         failed = []
-        pending = []
-        ticker?.stop()
-        ticker = nil
-        cache.removeAll()
     }
 
     /// Background tab or memory pressure: cancel active decodes and drop decoded pixel buffers; disk cache stays warm.
@@ -130,9 +129,7 @@ final class GridThumbnailLoader {
         generation &+= 1
         let effects = scheduler.cancelAll()
         apply(effects)
-        pending = []
-        ticker?.stop()
-        ticker = nil
+        batcher.clear()
         cache.removeAll()
     }
 
@@ -190,13 +187,13 @@ final class GridThumbnailLoader {
             switch result {
             case .exact(let image):
                 cache.insert(image, cost: image.width * image.height * 4, for: key)
-                notify(key)
+                batcher.enqueue(key)
                 outcome = .hit
             case .placeholder(let edge, let image):
                 let placeholderKey = Key(frame: key.frame, edge: edge)
                 if !cache.contains(placeholderKey) {
                     cache.insert(image, cost: image.width * image.height * 4, for: placeholderKey)
-                    notify(placeholderKey)
+                    batcher.enqueue(placeholderKey)
                 }
                 outcome = .miss
             case .miss:
@@ -222,10 +219,10 @@ final class GridThumbnailLoader {
             switch result {
             case .loaded(let image):
                 cache.insert(image, cost: image.width * image.height * 4, for: key)
-                notify(key)
+                batcher.enqueue(key)
             case .failed:
                 failed.insert(key)
-                notify(key)
+                batcher.enqueue(key)
             case .cancelled:
                 break
             }
@@ -236,36 +233,8 @@ final class GridThumbnailLoader {
         apply(effects)
     }
 
-    private func notify(_ key: Key) {
-        guard let host = batchHost else {
-            onResolved?(key)
-            return
-        }
-        pending.append(key)
-        guard ticker == nil else { return }
-        let ticker = FlushTicker { [weak self] in self?.flush() }
-        // Without a window there is no display to follow: tell at once.
-        guard ticker.start(on: host) else {
-            flush()
-            return
-        }
-        self.ticker = ticker
-    }
-
     func flushPendingIfNeeded() {
-        guard !pending.isEmpty else { return }
-        flush()
-    }
-
-    private func flush() {
-        ticker?.stop()
-        ticker = nil
-        let keys = pending
-        pending = []
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for key in keys { onResolved?(key) }
-        CATransaction.commit()
+        batcher.flushIfNeeded()
     }
 
     private nonisolated static func loadDisk(
