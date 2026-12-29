@@ -19,7 +19,15 @@ let package = Package(
         // M-01 tool: times a folder scan and the capture-time pass.
         .executableTarget(name: "ScanBench", dependencies: ["Library"]),
         // V-13 tool: times extraction of a folder against a plain copy, and compares the bytes with an oracle.
-        .executableTarget(name: "ExtractBench", dependencies: ["Library", "Containers", "Imaging"]),
+        .executableTarget(
+            name: "ExtractBench",
+            dependencies: [
+                "Library",
+                "Containers",
+                .product(name: "PreviewOracle", package: "Containers"),
+                "Imaging",
+            ]
+        ),
         .testTarget(name: "LibraryTests", dependencies: ["Library", "Containers", "Imaging"]),
     ]
 )

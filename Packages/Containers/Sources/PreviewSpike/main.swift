@@ -6,9 +6,10 @@ import Containers
 import CryptoKit
 import Foundation
 import ImageIO
+import PreviewOracle
 
 let args = CommandLine.arguments.dropFirst()
-if CommandLine.arguments.contains("verify"), ProcessInfo.processInfo.environment["PREVIEW_ORACLE"] == nil {
+if CommandLine.arguments.contains("verify"), PreviewOracle.toolPath == nil {
     FileHandle.standardError.write(Data("verify needs PREVIEW_ORACLE=<path to the reference extractor>\n".utf8))
     exit(2)
 }
@@ -34,26 +35,6 @@ func list(_ url: URL) throws {
     for s in found.skipped { print("  - \(s.location): \(s.reason)") }
 }
 
-/// The oracle is an external tool, never a dependency: its path comes from `PREVIEW_ORACLE`.
-func oracleBytes(_ url: URL, group: String, tag: String) -> Data? {
-    guard let tool = ProcessInfo.processInfo.environment["PREVIEW_ORACLE"] else { return nil }
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: tool)
-    p.arguments = ["-b", "-\(group):\(tag)", url.path]
-    let pipe = Pipe()
-    p.standardOutput = pipe
-    p.standardError = FileHandle.nullDevice
-    do { try p.run() } catch { return nil }
-    let out = pipe.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
-    return out.isEmpty ? nil : out
-}
-
-/// The oracle sometimes appends zero padding after the JPEG's EOI (CR3 `PRVW`); the bytes up to it must match.
-func isSame(_ theirs: Data, _ mine: Data) -> Bool {
-    theirs == mine || (theirs.starts(with: mine) && theirs.dropFirst(mine.count).allSatisfy { $0 == 0 })
-}
-
 func verify(_ url: URL) throws -> Bool {
     print("== \(url.lastPathComponent)")
     let data = try Data(contentsOf: url, options: .alwaysMapped)
@@ -61,14 +42,7 @@ func verify(_ url: URL) throws -> Bool {
     var ok = true
     for p in found.previews {
         let mine = PreviewLocator.bytes(of: p, in: data)
-        var matched: String?
-        // The oracle files some locations under another group name.
-        let groups = [p.location] + (["RAF": ["File"], "THMB": ["Canon"], "PRVW": ["QuickTime"]][p.location] ?? [])
-        search: for group in groups {
-            for tag in ["PreviewImage", "JpgFromRaw", "ThumbnailImage", "OtherImage"] {
-                if let theirs = oracleBytes(url, group: group, tag: tag), isSame(theirs, mine) { matched = "\(group):\(tag)"; break search }
-            }
-        }
+        let matched = PreviewOracle.matchingTag(for: url, location: p.location, extracted: mine)
         print("  \(matched != nil ? "OK  " : "FAIL") \(p.location) \(p.width)x\(p.height) \(p.length) bytes \(matched.map { "= \($0)" } ?? "no oracle tag gives identical bytes")")
         if matched == nil { ok = false }
     }

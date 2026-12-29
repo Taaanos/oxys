@@ -17,6 +17,7 @@ import Foundation
 import ImageIO
 import Imaging
 import Library
+import PreviewOracle
 
 var paths = Array(CommandLine.arguments.dropFirst())
 let exact = paths.contains("--exact") || paths.contains("--verify")
@@ -32,7 +33,7 @@ guard !paths.isEmpty else {
     FileHandle.standardError.write(Data("usage: ExtractBench <folder or files...> [--exact] [--verify]\n".utf8))
     exit(2)
 }
-if verify, ProcessInfo.processInfo.environment["PREVIEW_ORACLE"] == nil {
+if verify, PreviewOracle.toolPath == nil {
     FileHandle.standardError.write(Data("--verify needs PREVIEW_ORACLE=<path to the reference extractor>\n".utf8))
     exit(2)
 }
@@ -71,20 +72,12 @@ func privateLeft(in url: URL) -> [String] {
             left.append("ImageIO: IPTC \(key)")
         }
     }
-    if let oracle = ProcessInfo.processInfo.environment["PREVIEW_ORACLE"] {
-        let task = Process(), pipe = Pipe()
-        task.executableURL = URL(fileURLWithPath: oracle)
-        task.arguments = ["-a", "-G1", "-s", url.path]
-        task.standardOutput = pipe
-        task.standardError = FileHandle.nullDevice
-        if (try? task.run()) != nil {
-            let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            task.waitUntilExit()
-            let words = ["gps", "serial", "owner", "uniqueid", "makernote", "drone", "contactinfo", "sublocation", "locationshown", "locationcreated"]
-            for line in text.split(separator: "\n") {
-                let lower = line.lowercased()
-                if words.contains(where: lower.contains) { left.append("reference reader: \(line.prefix(100))") }
-            }
+    if let output = PreviewOracle.run(arguments: ["-a", "-G1", "-s", url.path]) {
+        let text = String(decoding: output, as: UTF8.self)
+        let words = ["gps", "serial", "owner", "uniqueid", "makernote", "drone", "contactinfo", "sublocation", "locationshown", "locationcreated"]
+        for line in text.split(separator: "\n") {
+            let lower = line.lowercased()
+            if words.contains(where: lower.contains) { left.append("reference reader: \(line.prefix(100))") }
         }
     }
     return left
@@ -206,31 +199,12 @@ print(String(format: "extract %.3f s   cp -R of the same bytes %.3f s   ratio %.
 for f in summary.failed { print("FAILED \(f.name): \(f.detail)") }
 
 if verify {
-    func oracle(_ url: URL, group: String, tag: String) -> Data? {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["PREVIEW_ORACLE"]!)
-        p.arguments = ["-b", "-\(group):\(tag)", url.path]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return data.isEmpty ? nil : data
-    }
-    func same(_ theirs: Data, _ mine: Data) -> Bool {
-        theirs == mine || (theirs.starts(with: mine) && theirs.dropFirst(mine.count).allSatisfy { $0 == 0 })
-    }
     var bad = 0, checked = 0
     for source in sources where !summary.withoutEmbeddedJPEG.contains(source.lastPathComponent) {
         let stem = source.deletingPathExtension().lastPathComponent
         guard let mine = try? Data(contentsOf: out.appendingPathComponent("\(stem).jpg")),
               let found = try? PreviewLocator.locate(at: source), let best = found.largest else { continue }
-        let groups = [best.location] + (["RAF": ["File"], "THMB": ["Canon"], "PRVW": ["QuickTime"]][best.location] ?? [])
-        var ok = false
-        search: for g in groups { for t in ["PreviewImage", "JpgFromRaw", "ThumbnailImage", "OtherImage"] {
-            if let theirs = oracle(source, group: g, tag: t), same(theirs, mine) { ok = true; break search }
-        } }
+        let ok = PreviewOracle.matchingTag(for: source, location: best.location, extracted: mine) != nil
         checked += 1
         if !ok { bad += 1; print("DIFFERS \(source.lastPathComponent)") }
     }
