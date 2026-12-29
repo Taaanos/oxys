@@ -8,6 +8,7 @@ import Accelerate
 import CoreGraphics
 import CoreImage
 import Darwin
+import Diagnostics
 import Foundation
 import ImageIO
 import Imaging
@@ -56,12 +57,6 @@ struct SplitMix64 {
     }
 }
 
-struct SparseEdge: Sendable, Hashable {
-    let a: UInt32
-    let b: UInt32
-    let similarity: Float16
-}
-
 struct MatrixBenchmarkResult {
     let count: Int
     let dimension: Int
@@ -76,14 +71,6 @@ struct MatrixBenchmarkResult {
 
 @main
 struct SimilaritySpike {
-    static let rawExtensions: Set<String> = [
-        "arw", "cr2", "cr3", "dng", "nef", "raf", "orf", "rw2", "pef", "srw",
-    ]
-    static let imageExtensions: Set<String> = rawExtensions.union([
-        "jpg", "jpeg", "heic", "heif", "tif", "tiff", "png", "jxl",
-    ])
-    static let sparseFloor: Float = 0.70
-
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         guard let command = args.first else {
@@ -280,13 +267,13 @@ struct SimilaritySpike {
                 guard let cached = cache.thumbnail(path: photo.url.path, size: photo.fileSize, modified: photo.modified, longEdge: 512),
                       let source = try? PreviewSource.open(photo.url, isRaw: photo.isRaw),
                       let raw320 = try? source.decodeGrid(longEdge: 320, sourceAtLeast: 320),
-                      let vecCached = extractNormalizedFloat32(image: cached.image, orientation: cached.orientation),
-                      let vecRaw512 = extractNormalizedFloat32(image: raw512.image, orientation: raw512.orientation),
-                      let vecRaw320 = extractNormalizedFloat32(image: raw320.image, orientation: raw320.orientation)
+                      let vecCached = extractFeatureVector(image: cached.image, orientation: cached.orientation),
+                      let vecRaw512 = extractFeatureVector(image: raw512.image, orientation: raw512.orientation),
+                      let vecRaw320 = extractFeatureVector(image: raw320.image, orientation: raw320.orientation)
                 else { return }
-                sim512CacheVsRaw.append(dot(vecCached, vecRaw512))
-                sim512CacheVs320.append(dot(vecCached, vecRaw320))
-                sim512RawVs320.append(dot(vecRaw512, vecRaw320))
+                sim512CacheVsRaw.append(vecCached.cosineSimilarity(to: vecRaw512))
+                sim512CacheVs320.append(vecCached.cosineSimilarity(to: vecRaw320))
+                sim512RawVs320.append(vecRaw512.cosineSimilarity(to: vecRaw320))
             }
         }
 
@@ -315,7 +302,7 @@ struct SimilaritySpike {
         for concurrency in 1...4 {
             let result = benchmarkPool(count: imagesSnapshot.count, concurrency: concurrency) { idx in
                 let item = imagesSnapshot[idx]
-                return extractNormalizedFloat32(image: item.image, orientation: item.orientation) != nil
+                return extractFeatureVector(image: item.image, orientation: item.orientation) != nil
             }
             printConcurrencyRow(concurrency: concurrency, result: result)
         }
@@ -328,7 +315,7 @@ struct SimilaritySpike {
                 guard let hit = cache.thumbnail(path: photo.url.path, size: photo.fileSize, modified: photo.modified, longEdge: 512) else {
                     return false
                 }
-                return extractNormalizedFloat32(image: hit.image, orientation: hit.orientation) != nil
+                return extractFeatureVector(image: hit.image, orientation: hit.orientation) != nil
             }
             printConcurrencyRow(concurrency: concurrency, result: result)
         }
@@ -341,7 +328,7 @@ struct SimilaritySpike {
                 guard let source = try? PreviewSource.open(photo.url, isRaw: photo.isRaw),
                       let decoded = try? source.decodeGrid(longEdge: 320, sourceAtLeast: 320)
                 else { return false }
-                return extractNormalizedFloat32(image: decoded.image, orientation: decoded.orientation) != nil
+                return extractFeatureVector(image: decoded.image, orientation: decoded.orientation) != nil
             }
             printConcurrencyRow(concurrency: concurrency, result: result)
         }
@@ -415,11 +402,11 @@ struct SimilaritySpike {
     }
 
     static func printConcurrencyRow(concurrency: Int, result: PoolResult) {
-        let sorted = result.latenciesMs.sorted()
+        let stats = LatencyStats(samples: result.latenciesMs)
         let imgPerSec = result.totalMs > 0 ? Double(result.processed) / (result.totalMs / 1000.0) : 0
-        let mean = sorted.isEmpty ? 0 : sorted.reduce(0, +) / Double(sorted.count)
-        let p50 = percentile(sorted, 0.50)
-        let p95 = percentile(sorted, 0.95)
+        let mean = result.latenciesMs.isEmpty ? 0 : result.latenciesMs.reduce(0, +) / Double(result.latenciesMs.count)
+        let p50 = stats?.p50 ?? 0
+        let p95 = stats?.p95 ?? 0
         print(String(
             format: "%d | %8.1f | %5.1f | %7.2f | %6.2f | %6.2f | %17.1f | %12.1f",
             concurrency, result.totalMs, imgPerSec, mean, p50, p95, result.peakFootprintMB, result.maxRssMB
@@ -432,17 +419,21 @@ struct SimilaritySpike {
         print("=== Tiled cblas_sgemm Benchmark ===")
         print("Vector dimension: \(dimension)")
         print("Storage format: L2-normalized Float16")
-        print("Sparse floor: >= \(String(format: "%.2f", sparseFloor))")
+        print("Sparse floor: >= \(String(format: "%.2f", SimilarityMatrix.defaultMinSimilarity))")
 
         // Verify tiled matching against naive pairwise dot products on 256 vectors.
         let verifyVectors = makeSyntheticVectors(count: 256, dimension: dimension, seed: 0xB58_0256)
-        let naiveEdges = naiveEdges(vectors: verifyVectors, count: 256, dimension: dimension, threshold: sparseFloor)
-        let tiledVerify = tiledMatch(vectors: verifyVectors, count: 256, dimension: dimension, tileSize: 64, threshold: sparseFloor)
-        let naiveSet = Set(naiveEdges.map { "\($0.a)-\($0.b)" })
-        let tiledSet = Set(tiledVerify.edges.map { "\($0.a)-\($0.b)" })
+        let naive = naiveEdges(vectors: verifyVectors, threshold: SimilarityMatrix.defaultMinSimilarity)
+        let tiledVerify = SimilarityMatrix.candidateEdges(
+            vectors: verifyVectors,
+            minSimilarity: SimilarityMatrix.defaultMinSimilarity,
+            tileSize: 64
+        )
+        let naiveSet = Set(naive.map { "\($0.a)-\($0.b)" })
+        let tiledSet = Set(tiledVerify.map { "\($0.a)-\($0.b)" })
         var maxAbsDiff: Float = 0
-        let tiledByPair = Dictionary(uniqueKeysWithValues: tiledVerify.edges.map { ("\($0.a)-\($0.b)", Float($0.similarity)) })
-        for edge in naiveEdges {
+        let tiledByPair = Dictionary(uniqueKeysWithValues: tiledVerify.map { ("\($0.a)-\($0.b)", Float($0.similarity)) })
+        for edge in naive {
             let key = "\(edge.a)-\(edge.b)"
             if let tv = tiledByPair[key] {
                 maxAbsDiff = max(maxAbsDiff, abs(Float(edge.similarity) - tv))
@@ -450,7 +441,7 @@ struct SimilaritySpike {
         }
         print(String(
             format: "Verification (N=256, tile=64 vs naive): naive=%d tiled=%d exactSet=%@ maxDiff=%.6f",
-            naiveEdges.count, tiledVerify.edges.count, naiveSet == tiledSet ? "YES" : "NO", maxAbsDiff
+            naive.count, tiledVerify.count, naiveSet == tiledSet ? "YES" : "NO", maxAbsDiff
         ))
 
         print("\nN     | tile | vec MiB | elapsed ms | edges | before MB | peak MB | after drop MB")
@@ -469,22 +460,21 @@ struct SimilaritySpike {
     }
 
     static func benchmarkMatrix(count: Int, dimension: Int, tileSize: Int) -> MatrixBenchmarkResult {
-        var vectors: [Float16]? = makeSyntheticVectors(count: count, dimension: dimension, seed: 0xB58_0000 ^ UInt64(count))
-        let storageMB = Double((vectors?.count ?? 0) * MemoryLayout<Float16>.size) / (1024.0 * 1024.0)
+        var vectors = makeSyntheticVectors(count: count, dimension: dimension, seed: 0xB58_0000 ^ UInt64(count))
+        let storageMB = Double(vectors.reduce(0) { $0 + $1.byteCount }) / (1024.0 * 1024.0)
         let beforeMB = currentFootprintMB()
 
-        var peakMB = beforeMB
-        var edgeCount = 0
-        var elapsed = 0.0
-        if let vecs = vectors {
-            let t0 = ContinuousClock.now
-            let result = tiledMatch(vectors: vecs, count: count, dimension: dimension, tileSize: tileSize, threshold: sparseFloor)
-            elapsed = elapsedMs(since: t0)
-            edgeCount = result.edges.count
-            peakMB = max(beforeMB, result.peakFootprintMB)
-        }
+        let t0 = ContinuousClock.now
+        let edges = SimilarityMatrix.candidateEdges(
+            vectors: vectors,
+            minSimilarity: SimilarityMatrix.defaultMinSimilarity,
+            tileSize: tileSize
+        )
+        let elapsed = elapsedMs(since: t0)
+        let edgeCount = edges.count
+        let peakMB = max(beforeMB, currentFootprintMB())
         // Drop dense vector storage immediately after extracting sparse edges.
-        vectors = nil
+        vectors.removeAll(keepingCapacity: false)
         let afterDropMB = currentFootprintMB()
 
         return MatrixBenchmarkResult(
@@ -500,9 +490,10 @@ struct SimilaritySpike {
         )
     }
 
-    static func makeSyntheticVectors(count: Int, dimension: Int, seed: UInt64) -> [Float16] {
+    static func makeSyntheticVectors(count: Int, dimension: Int, seed: UInt64) -> [FeatureVector] {
         var rng = SplitMix64(state: seed)
-        var output = [Float16](repeating: 0, count: count * dimension)
+        var output: [FeatureVector] = []
+        output.reserveCapacity(count)
         var temp = [Float](repeating: 0, count: dimension)
 
         // Create ~10% clustered near-duplicates (groups of 5) and the rest random unit vectors.
@@ -530,118 +521,30 @@ struct SimilaritySpike {
             } else {
                 for d in 0..<dimension { temp[d] = rng.nextGaussian() }
             }
-            normalizeInPlace(&temp)
-            let offset = i * dimension
-            for d in 0..<dimension {
-                output[offset + d] = Float16(temp[d])
+            if let vector = FeatureVector(normalizing: temp) {
+                output.append(vector)
+            } else if dimension > 0 {
+                var fallback = [Float](repeating: 0, count: dimension)
+                fallback[0] = 1.0
+                if let unit = FeatureVector(normalizing: fallback) {
+                    output.append(unit)
+                }
             }
         }
         return output
     }
 
-    static func naiveEdges(vectors: [Float16], count: Int, dimension: Int, threshold: Float) -> [SparseEdge] {
-        var f32 = [Float](repeating: 0, count: count * dimension)
-        for i in 0..<vectors.count { f32[i] = Float(vectors[i]) }
-        var edges: [SparseEdge] = []
-        for i in 0..<count {
-            for j in (i + 1)..<count {
-                var sum: Float = 0
-                let oi = i * dimension
-                let oj = j * dimension
-                for d in 0..<dimension {
-                    sum += f32[oi + d] * f32[oj + d]
-                }
-                if sum >= threshold {
-                    edges.append(SparseEdge(a: UInt32(i), b: UInt32(j), similarity: Float16(sum)))
+    static func naiveEdges(vectors: [FeatureVector], threshold: Float) -> [SimilarityEdge] {
+        var edges: [SimilarityEdge] = []
+        for i in 0..<vectors.count {
+            for j in (i + 1)..<vectors.count {
+                let sim = vectors[i].cosineSimilarity(to: vectors[j])
+                if sim >= threshold {
+                    edges.append(SimilarityEdge(a: UInt32(i), b: UInt32(j), similarity: Float16(sim)))
                 }
             }
         }
         return edges
-    }
-
-    struct TiledResult {
-        let edges: [SparseEdge]
-        let peakFootprintMB: Double
-    }
-
-    static func tiledMatch(vectors: [Float16], count: Int, dimension: Int, tileSize: Int, threshold: Float) -> TiledResult {
-        var edges: [SparseEdge] = []
-        var tileA = [Float](repeating: 0, count: tileSize * dimension)
-        var tileB = [Float](repeating: 0, count: tileSize * dimension)
-        var tileOut = [Float](repeating: 0, count: tileSize * tileSize)
-        var peakMB = currentFootprintMB()
-
-        var rowStart = 0
-        while rowStart < count {
-            let m = min(tileSize, count - rowStart)
-            let srcAStart = rowStart * dimension
-            let countA = m * dimension
-            for idx in 0..<countA {
-                tileA[idx] = Float(vectors[srcAStart + idx])
-            }
-
-            var colStart = rowStart
-            while colStart < count {
-                let n = min(tileSize, count - colStart)
-                if colStart == rowStart {
-                    cblas_sgemm(
-                        CblasRowMajor,
-                        CblasNoTrans,
-                        CblasTrans,
-                        Int32(m),
-                        Int32(n),
-                        Int32(dimension),
-                        1.0,
-                        tileA,
-                        Int32(dimension),
-                        tileA,
-                        Int32(dimension),
-                        0.0,
-                        &tileOut,
-                        Int32(n)
-                    )
-                } else {
-                    let srcBStart = colStart * dimension
-                    let countB = n * dimension
-                    for idx in 0..<countB {
-                        tileB[idx] = Float(vectors[srcBStart + idx])
-                    }
-                    cblas_sgemm(
-                        CblasRowMajor,
-                        CblasNoTrans,
-                        CblasTrans,
-                        Int32(m),
-                        Int32(n),
-                        Int32(dimension),
-                        1.0,
-                        tileA,
-                        Int32(dimension),
-                        tileB,
-                        Int32(dimension),
-                        0.0,
-                        &tileOut,
-                        Int32(n)
-                    )
-                }
-
-                for r in 0..<m {
-                    let globalI = rowStart + r
-                    let startC = (colStart == rowStart) ? (r + 1) : 0
-                    let rowOffset = r * n
-                    for c in startC..<n {
-                        let sim = tileOut[rowOffset + c]
-                        if sim >= threshold {
-                            edges.append(SparseEdge(a: UInt32(globalI), b: UInt32(colStart + c), similarity: Float16(sim)))
-                        }
-                    }
-                }
-                peakMB = max(peakMB, currentFootprintMB())
-                colStart += tileSize
-            }
-            rowStart += tileSize
-        }
-
-        return TiledResult(edges: edges, peakFootprintMB: peakMB)
     }
 
     // MARK: - Subcommand: calibrate
@@ -652,7 +555,7 @@ struct SimilaritySpike {
         let orientation: CGImagePropertyOrientation
         let observation: VNFeaturePrintObservation
         let f32: [Float]
-        let f16: [Float16]
+        let vector: FeatureVector
     }
 
     static func runCalibrate(folder: URL) {
@@ -674,16 +577,16 @@ struct SimilaritySpike {
                 guard let source = try? PreviewSource.open(photo.url, isRaw: photo.isRaw),
                       let decoded = try? source.decodeGrid(longEdge: 512),
                       case .success(let wrapped) = extractObservation(image: decoded.image, orientation: decoded.orientation),
-                      let f32 = normalizedFloat32(from: wrapped.observation)
+                      let f32 = normalizedFloat32(from: wrapped.observation),
+                      let vector = featureVector(from: wrapped.observation)
                 else { return }
-                let f16 = f32.map { Float16($0) }
                 items.append(ExtractedPhoto(
                     entry: photo,
                     image: decoded.image,
                     orientation: decoded.orientation,
                     observation: wrapped.observation,
                     f32: f32,
-                    f16: f16
+                    vector: vector
                 ))
             }
         }
@@ -709,7 +612,7 @@ struct SimilaritySpike {
         for i in 0..<items.count {
             for j in (i + 1)..<items.count {
                 let c32 = dot(items[i].f32, items[j].f32)
-                let c16 = dotF16(items[i].f16, items[j].f16)
+                let c16 = items[i].vector.cosineSimilarity(to: items[j].vector)
                 var dist: Float = .nan
                 try? items[i].observation.computeDistance(&dist, to: items[j].observation)
                 pairs.append(PairMetric(a: items[i].entry.name, b: items[j].entry.name, cos32: c32, cos16: c16, visionDist: dist))
@@ -719,7 +622,8 @@ struct SimilaritySpike {
 
         let sortedErr = quantErrors.sorted()
         let meanErr = sortedErr.reduce(0, +) / Float(max(1, sortedErr.count))
-        print(String(format: "\nFloat16 quantization |cos32 - cos16|: mean=%.6f p95=%.6f max=%.6f", meanErr, percentile(sortedErr, 0.95), sortedErr.last ?? 0))
+        let errP95 = LatencyStats.nearestRank(0.95, of: sortedErr) ?? 0
+        print(String(format: "\nFloat16 quantization |cos32 - cos16|: mean=%.6f p95=%.6f max=%.6f", meanErr, errP95, sortedErr.last ?? 0))
 
         pairs.sort { $0.cos32 > $1.cos32 }
         print("\n--- Top 20 Real Pairs in \(folder.lastPathComponent) ---")
@@ -773,9 +677,9 @@ struct SimilaritySpike {
                 autoreleasepool {
                     guard let variant = transform(item.image, ciContext),
                           case .success(let wrapped) = extractObservation(image: variant, orientation: item.orientation),
-                          let vec = normalizedFloat32(from: wrapped.observation)
+                          let vec = featureVector(from: wrapped.observation)
                     else { return }
-                    let cosVal = dot(item.f32, vec)
+                    let cosVal = item.vector.cosineSimilarity(to: vec)
                     var dist: Float = .nan
                     try? item.observation.computeDistance(&dist, to: wrapped.observation)
                     stats.cosines.append(cosVal)
@@ -788,10 +692,10 @@ struct SimilaritySpike {
         }
 
         // Summarize recommended presets from the measured distributions.
-        let burstP10 = percentile((categoryResults["burst_tiny"]?.cosines ?? []).sorted(), 0.10)
-        let slightP50 = percentile((categoryResults["reframe_slight"]?.cosines ?? []).sorted(), 0.50)
-        let moderateP50 = percentile((categoryResults["reframe_moderate"]?.cosines ?? []).sorted(), 0.50)
-        let unrelatedP95 = percentile(unrelated.map(\.cos32).sorted(), 0.95)
+        let burstP10 = LatencyStats.nearestRank(0.10, of: (categoryResults["burst_tiny"]?.cosines ?? []).sorted()) ?? 0
+        let slightP50 = LatencyStats.nearestRank(0.50, of: (categoryResults["reframe_slight"]?.cosines ?? []).sorted()) ?? 0
+        let moderateP50 = LatencyStats.nearestRank(0.50, of: (categoryResults["reframe_moderate"]?.cosines ?? []).sorted()) ?? 0
+        let unrelatedP95 = LatencyStats.nearestRank(0.95, of: unrelated.map(\.cos32).sorted()) ?? 0
         let unrelatedMax = unrelated.map(\.cos32).max() ?? 0
         print("\n--- Calibration Summary ---")
         print(String(format: "burst_tiny p10=%.4f, reframe_slight p50=%.4f, reframe_moderate p50=%.4f", burstP10, slightP50, moderateP50))
@@ -838,11 +742,16 @@ struct SimilaritySpike {
         }
     }
 
-    static func extractNormalizedFloat32(image: CGImage, orientation: CGImagePropertyOrientation) -> [Float]? {
+    static func extractFeatureVector(image: CGImage, orientation: CGImagePropertyOrientation) -> FeatureVector? {
         guard case .success(let wrapped) = extractObservation(image: image, orientation: orientation) else {
             return nil
         }
-        return normalizedFloat32(from: wrapped.observation)
+        return featureVector(from: wrapped.observation)
+    }
+
+    static func featureVector(from observation: VNFeaturePrintObservation) -> FeatureVector? {
+        guard observation.elementType == .float else { return nil }
+        return FeatureVector(normalizingFloat32Data: observation.data, elementCount: observation.elementCount)
     }
 
     static func normalizedFloat32(from observation: VNFeaturePrintObservation) -> [Float]? {
@@ -870,15 +779,6 @@ struct SimilaritySpike {
     static func dot(_ a: [Float], _ b: [Float]) -> Float {
         var result: Float = 0
         vDSP_dotpr(a, 1, b, 1, &result, vDSP_Length(min(a.count, b.count)))
-        return result
-    }
-
-    static func dotF16(_ a: [Float16], _ b: [Float16]) -> Float {
-        var result: Float = 0
-        let count = min(a.count, b.count)
-        for i in 0..<count {
-            result += Float(a[i]) * Float(b[i])
-        }
         return result
     }
 
@@ -961,14 +861,14 @@ struct SimilaritySpike {
         var entries: [PhotoEntry] = []
         for url in urls {
             let ext = url.pathExtension.lowercased()
-            guard imageExtensions.contains(ext),
+            guard PreviewSource.photoExtensions.contains(ext),
                   let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
                   values.isRegularFile == true
             else { continue }
             entries.append(PhotoEntry(
                 url: url,
                 name: url.lastPathComponent,
-                isRaw: rawExtensions.contains(ext),
+                isRaw: PreviewSource.rawExtensions.contains(ext),
                 fileSize: values.fileSize ?? 0,
                 modified: values.contentModificationDate ?? .distantPast
             ))
@@ -985,28 +885,15 @@ struct SimilaritySpike {
         return Double(d.components.seconds) * 1000.0 + Double(d.components.attoseconds) / 1e15
     }
 
-    static func percentile(_ sorted: [Double], _ p: Double) -> Double {
-        guard !sorted.isEmpty else { return 0 }
-        let idx = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * p).rounded())))
-        return sorted[idx]
-    }
-
-    static func percentile(_ sorted: [Float], _ p: Double) -> Float {
-        guard !sorted.isEmpty else { return 0 }
-        let idx = min(sorted.count - 1, max(0, Int((Double(sorted.count - 1) * p).rounded())))
-        return sorted[idx]
-    }
-
     static func printLatencyLine(_ label: String, samples: [Double]) {
-        guard !samples.isEmpty else {
+        guard let stats = LatencyStats(samples: samples) else {
             print("\(label): n=0")
             return
         }
-        let sorted = samples.sorted()
-        let mean = sorted.reduce(0, +) / Double(sorted.count)
+        let mean = samples.reduce(0, +) / Double(stats.count)
         print(String(
             format: "%-30@ n=%3d | mean=%6.2f ms | p50=%6.2f ms | p95=%6.2f ms | max=%6.2f ms",
-            label, sorted.count, mean, percentile(sorted, 0.50), percentile(sorted, 0.95), sorted.last ?? 0
+            label, stats.count, mean, stats.p50, stats.p95, stats.max
         ))
     }
 
@@ -1017,9 +904,10 @@ struct SimilaritySpike {
         }
         let sorted = values.sorted()
         let mean = sorted.reduce(0, +) / Float(sorted.count)
+        let p50 = LatencyStats.nearestRank(0.50, of: sorted) ?? 0
         print(String(
             format: "%-28@ | min=%.4f | mean=%.4f | p50=%.4f | max=%.4f",
-            label, sorted.first ?? 0, mean, percentile(sorted, 0.50), sorted.last ?? 0
+            label, sorted.first ?? 0, mean, p50, sorted.last ?? 0
         ))
     }
 
@@ -1033,10 +921,10 @@ struct SimilaritySpike {
             label,
             values.count,
             values.first ?? 0,
-            percentile(values, 0.10),
-            percentile(values, 0.50),
-            percentile(values, 0.90),
-            percentile(values, 0.95),
+            LatencyStats.nearestRank(0.10, of: values) ?? 0,
+            LatencyStats.nearestRank(0.50, of: values) ?? 0,
+            LatencyStats.nearestRank(0.90, of: values) ?? 0,
+            LatencyStats.nearestRank(0.95, of: values) ?? 0,
             values.last ?? 0
         ))
     }

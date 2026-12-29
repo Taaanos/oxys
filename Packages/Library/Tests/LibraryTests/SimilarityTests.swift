@@ -976,4 +976,22 @@ private func edge(_ a: Int, _ b: Int, _ sim: Float) -> SimilarityEdge {
         #expect(simDemote.message == "You can undo this with ⌘Z.")
         #expect(simDemote.confirmButtonTitle == "Demote 2 Frames")
     }
+
+    @Test func previewSourceExtensionsMatchPhotoFormat() {
+        let expectedRaw = Set(PhotoFormat.allCases.filter(\.isRaw).map(\.rawValue))
+        #expect(PreviewSource.rawExtensions == expectedRaw)
+        for ext in PreviewSource.rawExtensions {
+            #expect(PhotoFormat(pathExtension: ext)?.isRaw == true)
+        }
+
+        let expectedPhotos = expectedRaw.union(["jpg", "jpeg", "heic", "tif", "tiff", "jxl"])
+        #expect(PreviewSource.photoExtensions == expectedPhotos)
+        for ext in PreviewSource.photoExtensions {
+            #expect(PhotoFormat(pathExtension: ext)?.mediaKind == .photo)
+        }
+
+        for excluded in ["srw", "heif", "png", "mov", "mp4", "m4v"] {
+            #expect(!PreviewSource.photoExtensions.contains(excluded))
+        }
+    }
 }

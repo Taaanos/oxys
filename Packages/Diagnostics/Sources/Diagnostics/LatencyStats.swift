@@ -11,12 +11,14 @@ public struct LatencyStats: Sendable, Equatable {
         guard !samples.isEmpty else { return nil }
         let sorted = samples.sorted()
         count = sorted.count
-        p50 = Self.percentile(0.50, of: sorted)
-        p95 = Self.percentile(0.95, of: sorted)
+        p50 = Self.nearestRank(0.50, of: sorted) ?? sorted[0]
+        p95 = Self.nearestRank(0.95, of: sorted) ?? sorted[sorted.count - 1]
         max = sorted[sorted.count - 1]
     }
 
-    static func percentile(_ p: Double, of sorted: [Double]) -> Double {
+    /// Nearest-rank percentile (`⌈p·n⌉`) of a pre-sorted array, or `nil` when empty.
+    public static func nearestRank<T>(_ p: Double, of sorted: [T]) -> T? {
+        guard !sorted.isEmpty else { return nil }
         let rank = Int((p * Double(sorted.count)).rounded(.up))
         return sorted[Swift.min(Swift.max(rank, 1), sorted.count) - 1]
     }

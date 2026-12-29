@@ -31,6 +31,28 @@ import Testing
         #expect(s.p50 == 3)
         #expect(s.p95 == 90)
     }
+
+    @Test func nearestRankReturnsNilForEmptyArray() {
+        let empty: [Double] = []
+        #expect(LatencyStats.nearestRank(0.50, of: empty) == nil)
+    }
+
+    @Test func nearestRankHandlesPercentilesAndClampsBounds() {
+        let sorted = (1...100).map(Double.init)
+        #expect(LatencyStats.nearestRank(0.10, of: sorted) == 10)
+        #expect(LatencyStats.nearestRank(0.50, of: sorted) == 50)
+        #expect(LatencyStats.nearestRank(0.90, of: sorted) == 90)
+        #expect(LatencyStats.nearestRank(0.95, of: sorted) == 95)
+        #expect(LatencyStats.nearestRank(-0.5, of: sorted) == 1)
+        #expect(LatencyStats.nearestRank(0.0, of: sorted) == 1)
+        #expect(LatencyStats.nearestRank(1.5, of: sorted) == 100)
+    }
+
+    @Test func nearestRankSupportsFloatAndRoundsSmallSetsUp() {
+        let floats: [Float] = [10, 20, 30, 40]
+        #expect(LatencyStats.nearestRank(0.50, of: floats) == 20)
+        #expect(LatencyStats.nearestRank(0.95, of: floats) == 40)
+    }
 }
 
 @Suite struct PerfIntervalTests {

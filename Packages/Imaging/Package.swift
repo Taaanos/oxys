@@ -26,8 +26,7 @@ let package = Package(
         // B-58 spike tool: Vision FeaturePrint throughput, tiled BLAS matrix latency, and threshold calibration.
         .executableTarget(
             name: "SimilaritySpike",
-            dependencies: ["Imaging"],
-            cSettings: [.define("ACCELERATE_NEW_LAPACK")]
+            dependencies: ["Imaging", "Diagnostics"]
         ),
         .testTarget(name: "ImagingTests", dependencies: ["Imaging", "Containers"]),
     ]

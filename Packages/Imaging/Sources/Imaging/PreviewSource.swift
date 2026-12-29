@@ -67,6 +67,16 @@ extension CGImagePropertyOrientation {
 /// One file's embedded images. Opening maps the file and reads headers only; pixels are decoded on request
 /// and nothing is cached here (M-04 owns caching). Value type, safe to use from any thread.
 public struct PreviewSource: Sendable {
+    /// RAW file extensions handled by Oxys (must match `Library.PhotoFormat` RAW cases).
+    public static let rawExtensions: Set<String> = [
+        "arw", "cr2", "cr3", "dng", "nef", "raf", "orf", "rw2", "pef",
+    ]
+
+    /// All still-photo file extensions handled by Oxys (must match `Library.PhotoFormat` photo cases).
+    public static let photoExtensions: Set<String> = rawExtensions.union([
+        "jpg", "jpeg", "heic", "tif", "tiff", "jxl",
+    ])
+
     public enum Kind: Sendable, Equatable {
         /// A RAW container: show its embedded JPEG.
         case raw
