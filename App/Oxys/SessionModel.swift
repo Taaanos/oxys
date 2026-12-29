@@ -230,7 +230,6 @@ final class SessionModel: Identifiable {
         grid.showFolderHeaders = showFolderHeaders
 
         registerCommands()
-        commands.start(installKeyMonitor: false)
 
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
@@ -850,9 +849,7 @@ final class SessionModel: Identifiable {
     }
 
     func openEditorChooser() {
-        let list = store.editors.editors
-        let index = store.editors.defaultEditor.flatMap { d in list.firstIndex { $0.id == d.id } } ?? 0
-        modalOverlay = .editorChooser(index: index)
+        modalOverlay = .editorChooser(index: store.editors.initialChooserIndex)
     }
 
     func selectTargetSet(_ set: SelectionSet) {

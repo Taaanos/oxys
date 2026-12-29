@@ -92,9 +92,7 @@ final class LoupeVideoController {
         }
     }
 
-    private func stopPlayerOnly() {
-        posterTask?.cancel()
-        posterTask = nil
+    private func tearDownPlayer() {
         prepareTask?.cancel()
         prepareTask = nil
         statusObservation?.invalidate()
@@ -111,6 +109,12 @@ final class LoupeVideoController {
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
+    }
+
+    private func stopPlayerOnly() {
+        posterTask?.cancel()
+        posterTask = nil
+        tearDownPlayer()
     }
 
     private func loadPoster(for url: URL, screenEdge: Int) {
@@ -157,20 +161,7 @@ final class LoupeVideoController {
     }
 
     private func preparePlayer(for url: URL) {
-        prepareTask?.cancel()
-        statusObservation?.invalidate()
-        statusObservation = nil
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
-        if let timeObserver, let timeObserverPlayer {
-            timeObserverPlayer.removeTimeObserver(timeObserver)
-        }
-        timeObserver = nil
-        timeObserverPlayer = nil
-        player?.pause()
-        player = nil
+        tearDownPlayer()
 
         prepareTask = Task { [weak self] in
             let asset = AVURLAsset(url: url)

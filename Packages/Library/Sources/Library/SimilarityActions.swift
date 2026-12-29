@@ -191,7 +191,7 @@ public enum SimilarityActions: Sendable {
                     } else if current.stars > 0 {
                         keptStarred += 1
                     } else {
-                        let next = Decision(rating: .rejected, label: current.label)
+                        let next = current.withRating(.rejected)
                         changes.append(SimilaritySiblingChange(url: url, from: current, to: next))
                     }
 

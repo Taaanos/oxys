@@ -136,7 +136,13 @@ struct FolderView: View {
             switch model.modalOverlay {
             case .none: EmptyView()
             case .cheatSheet: CheatSheetView(model: model)
-            case .editorChooser: EditorChooserView(model: model)
+            case .editorChooser:
+                EditorChooserView(
+                    editors: model.store.editors,
+                    selectedIndex: model.editorChooserIndex,
+                    onSelect: { model.chooseEditor(at: $0) },
+                    onClose: { model.closeEditorChooser() }
+                )
             case .selectBy: SelectByView(model: model)
             case .openChoice(let target, _): OpenChoiceView(model: model, target: target)
             }

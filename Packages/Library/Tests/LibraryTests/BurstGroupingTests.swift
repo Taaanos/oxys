@@ -520,6 +520,54 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         #expect(!state.isCollapsed(0) && !state.isCollapsed(1) && !state.isCollapsed(2))
     }
 
+    @Test func decisionWithRatingPreservesLabelAndSets() throws {
+        let selects = Set([try #require(SelectionSet("Selects")), try #require(SelectionSet("Partner"))])
+        let original = Decision(rating: 3, label: .yellow, sets: selects)
+        let rejected = original.withRating(.rejected)
+        #expect(rejected == Decision(rating: .rejected, label: .yellow, sets: selects))
+    }
+
+    @MainActor
+    @Test func rejectRestOfBurstPreservesSelectionSetsAcrossUndoAndRedo() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        _ = try writeJPEG(named: "00_b0.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "000", in: folder)
+        _ = try writeJPEG(named: "01_b1.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "300", in: folder)
+        _ = try writeJPEG(named: "02_b2.jpg", dateTimeOriginal: "2026:10:01 12:00:00", subsec: "600", in: folder)
+
+        let model = FolderModel()
+        model.stackRule = .gap(value: 1, unit: .seconds)
+        model.open(folder.url)
+        for _ in 0..<500 where model.content != .photos || model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<500 where model.isReadingSidecars || model.isReadingCaptureTimes {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        model.stopWatcher()
+
+        let b0 = try #require(model.photos.first { $0.name == "00_b0.jpg" }).url
+        let b1 = try #require(model.photos.first { $0.name == "01_b1.jpg" }).url
+        let b2 = try #require(model.photos.first { $0.name == "02_b2.jpg" }).url
+        let heroSet = try #require(SelectionSet("Hero"))
+        model.apply(.toggleLabel(.red), to: b1)
+        model.apply(.addToSet(heroSet), to: b1)
+        model.apply(.addToSet(heroSet), to: b2)
+
+        let result = model.rejectRestOfBurst(keeping: [b0])
+        #expect(Set(result.rejected) == [b1, b2])
+        #expect(model.decision(for: b1) == Decision(rating: .rejected, label: .red, sets: [heroSet]))
+        #expect(model.decision(for: b2) == Decision(rating: .rejected, label: nil, sets: [heroSet]))
+
+        _ = model.undo()
+        #expect(model.decision(for: b1) == Decision(rating: 0, label: .red, sets: [heroSet]))
+        #expect(model.decision(for: b2) == Decision(rating: 0, label: nil, sets: [heroSet]))
+
+        _ = model.redo()
+        #expect(model.decision(for: b1) == Decision(rating: .rejected, label: .red, sets: [heroSet]))
+        #expect(model.decision(for: b2) == Decision(rating: .rejected, label: nil, sets: [heroSet]))
+    }
+
     @Test func seededGridProjectionPreservesAllVisiblePhotos() {
         let seed: UInt64 = 0x5EED_C011_A95E_0001
         var rng = SeededRNG(seed: seed)

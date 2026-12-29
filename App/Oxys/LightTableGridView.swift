@@ -6,10 +6,6 @@ import Imaging
 import Library
 import SwiftUI
 
-extension NSPasteboard.PasteboardType {
-    static let lightTableReorder = NSPasteboard.PasteboardType("com.thanosam.oxys.light-table-reorder")
-}
-
 /// Fast O(visible) `NSCollectionViewLayout` backed by `LightTableLayoutGeometry`.
 final class LightTableCollectionLayout: NSCollectionViewLayout {
     var geometry = LightTableLayoutGeometry(columnsMode: .auto, width: 800) {
@@ -128,99 +124,6 @@ private final class LightTableCollectionView: NSCollectionView {
     }
 }
 
-/// Custom dragging source for Light Table reordering (internal `.move`) and Finder export drags (external `.copy`).
-/// Carries ordered canonical IDs under `.lightTableReorder` even when dragging missing placeholders.
-@MainActor
-private final class LightTableDragSource: NSObject, NSDraggingSource {
-    private static let previewLimit = 5
-    private static let previewBoxEdge: CGFloat = 96
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        switch context {
-        case .outsideApplication: .copy
-        case .withinApplication: [.move, .copy]
-        @unknown default: .copy
-        }
-    }
-
-    func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
-
-    func begin(
-        movingItems: [LightTableItem],
-        fileURLs: [URL],
-        event: NSEvent,
-        in sourceView: NSView,
-        thumbnailForItem: (LightTableItem) -> NSImage?
-    ) -> Bool {
-        guard !movingItems.isEmpty else { return false }
-        let origin = sourceView.convert(event.locationInWindow, from: nil)
-        let encodedIDs = try? JSONEncoder().encode(movingItems.map(\.id.canonicalPath))
-        let emptyFrame = NSRect(
-            x: origin.x - Self.previewBoxEdge / 2,
-            y: origin.y - Self.previewBoxEdge / 2,
-            width: Self.previewBoxEdge,
-            height: Self.previewBoxEdge
-        )
-
-        var draggingItems: [NSDraggingItem] = []
-
-        if !fileURLs.isEmpty {
-            let previewURLs = Set(movingItems.prefix(Self.previewLimit).map(\.primaryURL))
-            let itemsByPrimary = Dictionary(
-                movingItems.map { ($0.primaryURL, $0) },
-                uniquingKeysWith: { first, _ in first }
-            )
-            for (index, url) in fileURLs.enumerated() {
-                let pbItem = NSPasteboardItem()
-                pbItem.setString(url.absoluteString, forType: .fileURL)
-                if index == 0, let encodedIDs {
-                    pbItem.setData(encodedIDs, forType: .lightTableReorder)
-                }
-                let item = NSDraggingItem(pasteboardWriter: pbItem)
-                if previewURLs.contains(url), let ltItem = itemsByPrimary[url] {
-                    let image = thumbnailForItem(ltItem) ?? NSWorkspace.shared.icon(forFile: url.path)
-                    let frame = Self.aspectFitRect(for: image.size, centeredAt: origin, maxEdge: Self.previewBoxEdge)
-                    item.setDraggingFrame(frame, contents: image)
-                } else {
-                    item.draggingFrame = emptyFrame
-                    item.imageComponentsProvider = { [] }
-                }
-                draggingItems.append(item)
-            }
-        } else {
-            // Missing placeholders have no file URL on disk, so emit a reorder-only dragging item.
-            let pbItem = NSPasteboardItem()
-            if let encodedIDs {
-                pbItem.setData(encodedIDs, forType: .lightTableReorder)
-            } else {
-                pbItem.setString(movingItems[0].id.canonicalPath, forType: .lightTableReorder)
-            }
-            let item = NSDraggingItem(pasteboardWriter: pbItem)
-            let image = thumbnailForItem(movingItems[0])
-                ?? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)
-                ?? NSImage(size: NSSize(width: 48, height: 48))
-            let frame = Self.aspectFitRect(for: image.size, centeredAt: origin, maxEdge: Self.previewBoxEdge)
-            item.setDraggingFrame(frame, contents: image)
-            draggingItems.append(item)
-        }
-
-        let session = sourceView.beginDraggingSession(with: draggingItems, event: event, source: self)
-        session.draggingFormation = movingItems.count > 1 ? .pile : .none
-        session.animatesToStartingPositionsOnCancelOrFail = true
-        return true
-    }
-
-    private static func aspectFitRect(for size: NSSize, centeredAt origin: NSPoint, maxEdge: CGFloat) -> NSRect {
-        guard size.width > 0, size.height > 0 else {
-            return NSRect(x: origin.x - maxEdge / 2, y: origin.y - maxEdge / 2, width: maxEdge, height: maxEdge)
-        }
-        let scale = min(maxEdge / size.width, maxEdge / size.height)
-        let width = max(24, (size.width * scale).rounded())
-        let height = max(24, (size.height * scale).rounded())
-        return NSRect(x: origin.x - width / 2, y: origin.y - height / 2, width: width, height: height)
-    }
-}
-
 /// SwiftUI wrapper for the AppKit Light Table grid.
 struct LightTableGridView: NSViewRepresentable {
     let model: LightTableModel
@@ -245,7 +148,7 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
     private let model: LightTableModel
     private let layout = LightTableCollectionLayout()
     private let glass = GlassCellLens()
-    private let dragSource = LightTableDragSource()
+    private let dragSource = PhotoDragSource(withinApplication: .moveOrCopy)
     private let dropIndicator = CALayer()
     private var contextMenu: LightTableContextMenu?
 
@@ -635,7 +538,7 @@ final class LightTableGridController: NSObject, NSCollectionViewDataSource {
             }
             guard !movingItems.isEmpty else { return false }
             let fileURLs = model.transferURLs(for: movingItems)
-            return dragSource.begin(
+            return dragSource.beginLightTable(
                 movingItems: movingItems,
                 fileURLs: fileURLs,
                 event: event,

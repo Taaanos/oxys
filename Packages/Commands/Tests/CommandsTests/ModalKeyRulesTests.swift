@@ -73,6 +73,16 @@ private func keyCode(_ code: UInt16, _ modifiers: KeyModifiers = []) -> KeyInput
     #expect(ModalKeyRules.choiceListAction(for: key(.downArrow), currentIndex: 0, enabledFlags: [false, false]) == .consume)
 }
 
+@Test func initialChoiceIndexSelectsPreferredOrFirstEnabled() {
+    #expect(ModalKeyRules.initialChoiceIndex(preferredIndex: 2, enabledFlags: [true, false, true]) == 2)
+    #expect(ModalKeyRules.initialChoiceIndex(preferredIndex: 1, enabledFlags: [false, false, true, true]) == 2)
+    #expect(ModalKeyRules.initialChoiceIndex(preferredIndex: nil, enabledFlags: [false, true, true]) == 1)
+    #expect(ModalKeyRules.initialChoiceIndex(preferredIndex: 9, enabledFlags: [false, true]) == 1)
+    #expect(ModalKeyRules.initialChoiceIndex(preferredIndex: -1, enabledFlags: [true, false]) == 0)
+    #expect(ModalKeyRules.initialChoiceIndex(preferredIndex: 0, enabledFlags: [false, false]) == 0)
+    #expect(ModalKeyRules.initialChoiceIndex(preferredIndex: nil, enabledFlags: []) == 0)
+}
+
 @Test func selectByKeyTransitionsPreservePrecedenceAndKeypad() {
     #expect(ModalKeyRules.selectByAction(for: key(.a, [.command, .option]), mappedCommand: "select.by") == .close)
     #expect(ModalKeyRules.selectByAction(for: key(.escape), mappedCommand: nil) == .close)

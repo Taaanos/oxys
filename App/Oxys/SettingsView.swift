@@ -35,7 +35,6 @@ private struct SettingsWindowTag: NSViewRepresentable {
         weak var store: AppStore?
         override func viewDidMoveToWindow() {
             store?.settingsWindow = window
-            store?.fallbackCommands.settingsWindow = window
         }
     }
 

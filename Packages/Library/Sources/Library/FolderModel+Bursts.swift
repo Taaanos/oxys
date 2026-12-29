@@ -227,7 +227,7 @@ extension FolderModel {
         guard !result.rejected.isEmpty else { return result }
         let updates: [(url: URL, decision: Decision)] = result.rejected.compactMap { target in
             guard let existing = photo(for: target) else { return nil }
-            return (url: target, decision: Decision(rating: .rejected, label: existing.decision.label))
+            return (url: target, decision: existing.decision.withRating(.rejected))
         }
         applyDecisionBatch(updates, undoStepName: "Reject Rest of Stack")
         return result

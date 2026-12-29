@@ -72,7 +72,6 @@ final class LightTableModel {
         }
 
         registerCommands()
-        center.start(installKeyMonitor: false)
     }
 
     // MARK: - Window Lifecycle
@@ -769,9 +768,7 @@ final class LightTableModel {
 
     // MARK: - Keyboard Routing
 
-    func routeKeyEvent(_ event: NSEvent) -> Bool {
-        guard let input = KeyInput(event: event, layout: KeyLayout.asciiCapable()) else { return false }
-
+    func routeKeyEvent(_ event: NSEvent, input: KeyInput, in window: NSWindow) -> Bool {
         if showEditorChooser {
             if event.type == .keyDown {
                 return handleModalKey(input)
@@ -779,20 +776,18 @@ final class LightTableModel {
             return true
         }
 
-        if let window = attachedWindow {
-            let responder = window.firstResponder
-            if let tv = responder as? NSTextView, tv.isEditable || tv.isFieldEditor {
-                return false
+        let responder = window.firstResponder
+        if let tv = responder as? NSTextView, tv.isEditable || tv.isFieldEditor {
+            return false
+        }
+        if responder is NSControl {
+            if event.type == .keyDown, !event.isARepeat,
+               input.modifiers.isEmpty, PhysicalKey(rawValue: input.keyCode) == .escape {
+                window.makeFirstResponder(nil)
+                return true
             }
-            if responder is NSControl {
-                if event.type == .keyDown, !event.isARepeat,
-                   input.modifiers.isEmpty, PhysicalKey(rawValue: input.keyCode) == .escape {
-                    window.makeFirstResponder(nil)
-                    return true
-                }
-                if input.modifiers.isDisjoint(with: [.command, .option]) {
-                    return false
-                }
+            if input.modifiers.isDisjoint(with: [.command, .option]) {
+                return false
             }
         }
 
@@ -838,7 +833,7 @@ final class LightTableModel {
             }
         }
 
-        return commands.route(event)
+        return commands.route(event, input: input, in: window)
     }
 
     private func handleModalKey(_ input: KeyInput) -> Bool {
@@ -977,7 +972,10 @@ final class LightTableModel {
         commands.register(
             "file.edit",
             isAvailable: { [unowned self] in
-                !availableActionItems.isEmpty && editors.defaultEditor != nil
+                SessionCommandRules.allowsExternalEdit(
+                    hasFileTargets: !availableActionItems.isEmpty,
+                    hasDefaultEditor: editors.defaultEditor != nil
+                )
             },
             title: { [unowned self] in
                 SessionCommandRules.editInDefaultTitle(editorName: editors.defaultEditor?.name)
@@ -987,12 +985,14 @@ final class LightTableModel {
         }
         commands.register(
             "file.editIn",
-            isAvailable: { [unowned self] in !availableActionItems.isEmpty }
+            isAvailable: { [unowned self] in
+                SessionCommandRules.allowsEditInChooser(
+                    hasFileTargets: !availableActionItems.isEmpty,
+                    hasInstalledEditor: editors.hasInstalledEditor
+                )
+            }
         ) { [unowned self] _ in
-            let list = editors.editors
-            editorChooserIndex = list.firstIndex { $0.id == editors.defaultEditor?.id && editors.isInstalled($0) }
-                ?? list.firstIndex { editors.isInstalled($0) }
-                ?? 0
+            editorChooserIndex = editors.initialChooserIndex
             showEditorChooser = true
         }
         commands.register("file.extract", isAvailable: { [unowned self] in

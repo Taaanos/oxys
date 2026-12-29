@@ -6,8 +6,8 @@ import Observation
 import os
 import SwiftUI
 
-/// Runs the command table: owns the keymap and router, installs the one key monitor, holds the handlers the
-/// app registers, and answers the menu bar's questions (enabled? checked? which key?).
+/// Runs the command table: owns the keymap and router, holds the handlers the app registers, and answers the
+/// menu bar's questions (enabled? checked? which key?). `AppStore` owns the single local key monitor.
 @MainActor @Observable
 final class CommandCenter {
     typealias Handler = @MainActor (CommandPhase) -> Void
@@ -55,8 +55,6 @@ final class CommandCenter {
     /// focus. With this on, the monitor takes any window an event names as the key window. Bench build only.
     @ObservationIgnored var selfTestTakesAnyWindowAsKey = false
     #endif
-    /// The Settings window. It is no place for cull keys, so the monitor does not route its keys (V-14).
-    @ObservationIgnored weak var settingsWindow: NSWindow?
     /// Bumped when the input source changes, so menus re-read the key labels.
     private(set) var layoutRevision = 0
 
@@ -67,8 +65,6 @@ final class CommandCenter {
     @ObservationIgnored private var availability: [CommandID: @MainActor () -> Bool] = [:]
     @ObservationIgnored private var visibility: [CommandID: @MainActor () -> Bool] = [:]
     @ObservationIgnored private var titles: [CommandID: @MainActor () -> String] = [:]
-    @ObservationIgnored private var monitor: Any?
-    @ObservationIgnored private var observers: [Any] = []
 
     /// The keymap comes from the `KeymapStore` (V-14), which reads `Keymap.json` and calls `applyKeymap` on every change.
     init(table: CommandTable = .standard, folder: FolderModel?, keymap resolved: ResolvedKeymap) {
@@ -216,49 +212,11 @@ final class CommandCenter {
 
     // MARK: keys
 
-    func start(installKeyMonitor: Bool = true) {
-        guard installKeyMonitor, monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            // SAFETY: Local NSEvent monitors always run on the main thread; the closure signature is non-isolated.
-            nonisolated(unsafe) let event = event
-            let consumed = MainActor.assumeIsolated { self?.route(event) == true }
-            return consumed ? nil : event
-        }
-        let center = NotificationCenter.default
-        for name in [NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.cancelHeldKeys() }
-            })
-        }
-        // Menus show keys as the current layout prints them, so they follow an input-source change.
-        observers.append(DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"), object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.layoutRevision += 1 }
-        })
-    }
-
     func bumpLayoutRevision() {
         layoutRevision += 1
     }
 
-    func route(_ event: NSEvent) -> Bool {
-        // Panels (Open, alerts) own their keys; so does anything while the window is not key.
-        guard let window = event.window, isKey(window), !(window is NSPanel), window.sheetParent == nil,
-              let input = KeyInput(event: event, layout: KeyLayout.asciiCapable())
-        else { return false }
-        // Settings → Keys is recording: it takes every key and nothing else sees it. The key-up of the Space that
-        // pressed the Record button also ends here.
-        if let capture = keyCapture {
-            if event.type == .keyDown, !event.isARepeat { capture(input) }
-            return true
-        }
-        // Settings is no place for cull keys. A key the keymap owns does nothing there, unless a field or control has it;
-        // `⌘` chords go on, so `⌘W` and `⌘,` work as in any window.
-        if window === settingsWindow {
-            return !event.modifierFlags.contains(.command) && !(window.firstResponder is NSControl)
-                && !((window.firstResponder as? NSTextView)?.isEditable == true)
-                && keymap.command(for: input, mode: mode) != nil
-        }
+    func route(_ event: NSEvent, input: KeyInput, in window: NSWindow) -> Bool {
         if event.type == .keyDown { keyActivity() }
         if modalActive() {
             let isEditing = (window.firstResponder as? NSTextView).map { $0.isEditable || $0.isFieldEditor } ?? false
@@ -326,13 +284,6 @@ final class CommandCenter {
         }
         apply(result.actions)
         return result.consumed
-    }
-
-    private func isKey(_ window: NSWindow) -> Bool {
-        #if OXYS_DEV_HOOKS
-        if selfTestTakesAnyWindowAsKey { return true }
-        #endif
-        return window.isKeyWindow
     }
 
     private func apply(_ actions: [RoutedAction]) {

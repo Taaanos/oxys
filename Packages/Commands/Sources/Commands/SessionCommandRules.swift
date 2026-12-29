@@ -117,6 +117,10 @@ public enum SessionCommandRules: Sendable {
         hasFileTargets && hasDefaultEditor
     }
 
+    public static func allowsEditInChooser(hasFileTargets: Bool, hasInstalledEditor: Bool) -> Bool {
+        hasFileTargets && hasInstalledEditor
+    }
+
     public static func canSaveDecisions(unsavedCount: Int) -> Bool {
         unsavedCount > 0
     }

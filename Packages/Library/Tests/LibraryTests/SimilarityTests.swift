@@ -614,6 +614,21 @@ private func edge(_ a: Int, _ b: Int, _ sim: Float) -> SimilarityEdge {
         #expect(demoted.changes[0].to == Decision(rating: 1, label: .green))
     }
 
+    @Test func rejectSiblingActionPreservesSelectionSets() throws {
+        let a = URL(fileURLWithPath: "/shoot/A.ARW")
+        let b = URL(fileURLWithPath: "/shoot/B.ARW")
+        let group = SimilarityGroup(id: 0, anchorURL: a, memberURLs: [a, b], minSimilarity: 0.90)
+        let heroSet = try #require(SelectionSet("Hero"))
+        let decisions: [URL: Decision] = [
+            a: Decision(rating: 3),
+            b: Decision(rating: 0, label: .blue, sets: [heroSet]),
+        ]
+
+        let reject = SimilarityActions.siblingTargets(for: .reject, keeping: a, in: [group], decisions: decisions)
+        #expect(reject.targets == [b])
+        #expect(reject.changes[0].to == Decision(rating: .rejected, label: .blue, sets: [heroSet]))
+    }
+
     @Test func rejectConfirmationThresholdBoundary() {
         let keeper = URL(fileURLWithPath: "/shoot/KEEP.ARW")
         let siblings24 = (0..<24).map { URL(fileURLWithPath: "/shoot/S\($0).ARW") }

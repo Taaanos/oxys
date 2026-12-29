@@ -1,4 +1,5 @@
 import AppKit
+import Commands
 import Library
 import Observation
 
@@ -36,6 +37,14 @@ final class EditorStore {
 
     /// What `⌘E` opens: the chosen default, else the first installed editor.
     var defaultEditor: ExternalEditor? { _ = revision; return list.resolvedDefault(isInstalled: { appURL(for: $0) != nil }) }
+
+    var hasInstalledEditor: Bool { editors.contains { isInstalled($0) } }
+
+    var initialChooserIndex: Int {
+        let list = editors
+        let preferred = defaultEditor.flatMap { d in list.firstIndex { $0.id == d.id } }
+        return ModalKeyRules.initialChoiceIndex(preferredIndex: preferred, enabledFlags: list.map { isInstalled($0) })
+    }
 
     func setDefault(_ id: String?) { list.defaultID = id; save() }
 

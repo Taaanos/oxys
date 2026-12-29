@@ -34,7 +34,12 @@ struct LightTableWindowView: View {
         .overlay { HUDView(hud: .shared) }
         .overlay {
             if model.showEditorChooser {
-                LightTableEditorChooserView(model: model)
+                EditorChooserView(
+                    editors: model.editors,
+                    selectedIndex: model.editorChooserIndex,
+                    onSelect: { model.chooseEditor(at: $0) },
+                    onClose: { model.closeEditorChooser() }
+                )
             }
         }
         .overlay(alignment: .bottomLeading) {
@@ -178,51 +183,6 @@ private struct LightTableToolbar: CustomizableToolbarContent {
                 Label(title, systemImage: "checkmark")
             } else {
                 Text(title)
-            }
-        }
-    }
-}
-
-private struct LightTableEditorChooserView: View {
-    let model: LightTableModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let editors = model.editors.editors
-        GlassEffectContainer {
-            ZStack {
-                Color.black.opacity(0.35)
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.closeEditorChooser() }
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Edit In").font(.headline).accessibilityAddTraits(.isHeader)
-                    ForEach(Array(editors.enumerated()), id: \.element.id) { index, editor in
-                        let installed = model.editors.isInstalled(editor)
-                        HStack {
-                            Text(index < 9 ? "\(index + 1)" : "").foregroundStyle(.secondary).frame(width: 16)
-                            Text(editor.name)
-                            if editor.id == model.editors.defaultEditor?.id { Text("Default").foregroundStyle(.secondary) }
-                            Spacer()
-                            if !installed { Text("Not Installed").foregroundStyle(.secondary) }
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(index == model.editorChooserIndex ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                        .opacity(installed ? 1 : 0.5)
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.chooseEditor(at: index) }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(installed ? editor.name : "\(editor.name), not installed")
-                        .accessibilityAddTraits(index == model.editorChooserIndex ? .isSelected : [])
-                    }
-                    Text("↑ ↓ and Return, or a number. Esc closes.").font(.callout).foregroundStyle(.secondary).padding(.top, 6)
-                }
-                .padding(16)
-                .frame(width: 340)
-                .glassEffect(.regular, in: .rect(cornerRadius: 12))
-                .glassEffectTransition(reduceMotion ? .identity : .materialize)
-                .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.isModal)
             }
         }
     }

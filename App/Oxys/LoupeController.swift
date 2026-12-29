@@ -217,9 +217,9 @@ final class LoupeController {
         overlays.peakingLabel(for: presented.overlayPixelSource)
     }
 
-    /// The label for any photo on screen; Compare's panes call it with their own state (V-09).
-    func peakingLabel(for photo: Photo, developed: Bool) -> PeakingLabel? {
-        overlays.peakingLabel(for: OverlayPixelSource(showsRaw: photo.showsRaw, isPair: photo.isPair, developed: developed))
+    /// The label for any photo on screen; Compare's panes pass their own pixel source (V-09).
+    func peakingLabel(for source: OverlayPixelSource?) -> PeakingLabel? {
+        overlays.peakingLabel(for: source)
     }
 
     private var peakingStyle: PeakingStyle? {
@@ -334,12 +334,9 @@ final class LoupeController {
         overlays.clippingLabel(for: presented.overlayPixelSource, stats: clippingStats)
     }
 
-    /// The readout for any photo on screen; Compare's panes call it with their own state and numbers (V-09).
-    func clippingLabel(for photo: Photo, developed: Bool, stats: ClippingStats?) -> ClippingLabel? {
-        overlays.clippingLabel(
-            for: OverlayPixelSource(showsRaw: photo.showsRaw, isPair: photo.isPair, developed: developed),
-            stats: stats
-        )
+    /// The readout for any photo on screen; Compare's panes pass their own pixel source and stats (V-09).
+    func clippingLabel(for source: OverlayPixelSource?, stats: ClippingStats?) -> ClippingLabel? {
+        overlays.clippingLabel(for: source, stats: stats)
     }
 
     /// `H`: highlight clipping on or off. A held `H` calls this again on release.

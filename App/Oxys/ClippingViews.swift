@@ -46,7 +46,7 @@ struct ClippingThresholdsPopover: View {
             Text("A highlight is a pixel with any channel at or above its threshold; a shadow has all channels at or below.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Reset to Defaults") { highlight = ClippingThresholds.defaultHighlight; shadow = ClippingThresholds.defaultShadow }
+                Button("Reset to Defaults") { ClippingSettings.reset() }
                 Spacer()
             }
         }

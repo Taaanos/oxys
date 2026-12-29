@@ -169,9 +169,9 @@ extension SessionModel {
             if let editor = store.editors.defaultEditor { edit(in: editor) }
         }
         commands.register("file.editIn", isAvailable: { [unowned self] in
-            SessionCommandRules.allowsExternalEdit(
+            SessionCommandRules.allowsEditInChooser(
                 hasFileTargets: !fileActionTargets.isEmpty,
-                hasDefaultEditor: store.editors.defaultEditor != nil
+                hasInstalledEditor: store.editors.hasInstalledEditor
             )
         }) { [unowned self] _ in
             openEditorChooser()

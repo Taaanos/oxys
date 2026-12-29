@@ -85,6 +85,14 @@ public enum ModalKeyRules: Sendable {
         return isEditingText ? .passThrough : .consume
     }
 
+    /// Returns `preferredIndex` when it points to an enabled row, else the first enabled row, else `0`.
+    public static func initialChoiceIndex(preferredIndex: Int?, enabledFlags: [Bool]) -> Int {
+        if let preferredIndex, enabledFlags.indices.contains(preferredIndex), enabledFlags[preferredIndex] {
+            return preferredIndex
+        }
+        return enabledFlags.firstIndex(of: true) ?? 0
+    }
+
     public static func choiceListAction(
         for input: KeyInput,
         currentIndex: Int,

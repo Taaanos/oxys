@@ -80,6 +80,9 @@ import Testing
 
     #expect(SessionCommandRules.allowsExternalEdit(hasFileTargets: true, hasDefaultEditor: true))
     #expect(!SessionCommandRules.allowsExternalEdit(hasFileTargets: true, hasDefaultEditor: false))
+    #expect(SessionCommandRules.allowsEditInChooser(hasFileTargets: true, hasInstalledEditor: true))
+    #expect(!SessionCommandRules.allowsEditInChooser(hasFileTargets: true, hasInstalledEditor: false))
+    #expect(!SessionCommandRules.allowsEditInChooser(hasFileTargets: false, hasInstalledEditor: true))
     #expect(!SessionCommandRules.canSaveDecisions(unsavedCount: 0))
     #expect(SessionCommandRules.canSaveDecisions(unsavedCount: 3))
 

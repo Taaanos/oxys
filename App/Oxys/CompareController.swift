@@ -58,6 +58,14 @@ final class ComparePane {
             case .empty, .failed: nil
             }
         }
+
+        var overlayPixelSource: OverlayPixelSource? {
+            switch self {
+            case .empty, .failed: nil
+            case .preview(let photo, _, _): photo.format.isRaw ? .preview : .file
+            case .raw: .raw
+            }
+        }
     }
 
     let side: ComparePair.Side
@@ -70,6 +78,7 @@ final class ComparePane {
     @ObservationIgnored private(set) var exifLoaded = false
     /// The pane's own RAW state (V-09): `R` develops both panes, and each keeps its own state until its photo changes.
     var developState: LoupeController.DevelopState { content.developState }
+    var overlayPixelSource: OverlayPixelSource? { content.overlayPixelSource }
     /// V-19: what the decoder did about the lens for this pane's RAW; non-nil only while `content` is `.raw`.
     var lensCorrection: LensCorrection? { content.lensCorrection }
     /// How much of the frame is clipped, while an overlay is on; nil until the analysis is back.

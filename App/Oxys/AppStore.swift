@@ -227,7 +227,6 @@ final class AppStore {
         }
 
         registerFallbackCommands()
-        fallbackCommands.start(installKeyMonitor: false)
         startKeyMonitor()
         startLifecycleObservers()
         startSessionResume()
@@ -493,11 +492,11 @@ final class AppStore {
         }
 
         if let ltWindow = lightTable.attachedWindow, window === ltWindow {
-            return lightTable.routeKeyEvent(event)
+            return lightTable.routeKeyEvent(event, input: input, in: window)
         }
 
         if let session = openSessions.first(where: { $0.attachedWindow === window }) {
-            return session.commands.route(event)
+            return session.commands.route(event, input: input, in: window)
         }
         return false
     }

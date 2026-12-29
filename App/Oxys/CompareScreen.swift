@@ -79,11 +79,11 @@ private struct ComparePaneView: View {
             // The labels sit above the strip in one column, so they follow its height.
             VStack(spacing: 0) {
                 PhotoLabels {
-                    if let photo = pane.shown, pane.failure == nil {
-                        if let clipping = loupe.clippingLabel(for: photo, developed: pane.developState == .raw, stats: pane.clippingStats) {
+                    if pane.failure == nil {
+                        if let clipping = loupe.clippingLabel(for: pane.overlayPixelSource, stats: pane.clippingStats) {
                             ClippingReadout(label: clipping)
                         }
-                        if let peaking = loupe.peakingLabel(for: photo, developed: pane.developState == .raw) { PeakingBadgeView(label: peaking) }
+                        if let peaking = loupe.peakingLabel(for: pane.overlayPixelSource) { PeakingBadgeView(label: peaking) }
                     }
                     if !model.infoVisible, loupe.showDecision, let photo = pane.shown {
                         RatingCorner(decision: folder.decision(for: photo.url) ?? Decision(), pulse: compare.cullPulse[pane.side])

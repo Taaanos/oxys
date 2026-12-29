@@ -82,6 +82,11 @@ public struct Decision: Sendable, Hashable {
     }
     public var isUndecided: Bool { self == .none }
 
+    /// Returns a copy with `rating` replaced, preserving `label` and `sets`.
+    public func withRating(_ rating: Rating) -> Decision {
+        Decision(rating: rating, label: label, sets: sets)
+    }
+
     /// The state as one phrase for VoiceOver and the badge: "3 stars, red label, in Partner", "Rejected", "No rating".
     public var summary: String {
         var parts: [String] = []
@@ -120,18 +125,18 @@ public enum CullAction: Sendable, Hashable {
         var d = decision
         switch self {
         case .setRating(let n):
-            d = Decision(rating: Rating(clamping: max(n, 0)), label: decision.label, sets: decision.sets)
+            d = decision.withRating(Rating(clamping: max(n, 0)))
         case .stepRating(let delta):
             switch decision.ratingKind {
             case .rejected:
-                if delta > 0 { d = Decision(rating: .rated(.one), label: decision.label, sets: decision.sets) }
+                if delta > 0 { d = decision.withRating(.rated(.one)) }
             case .unrated, .rated:
-                d = Decision(rating: Rating(clamping: max(decision.stars + delta, 0)), label: decision.label, sets: decision.sets)
+                d = decision.withRating(Rating(clamping: max(decision.stars + delta, 0)))
             }
         case .toggleLabel(let label):
             d.label = decision.label == label ? nil : label
         case .toggleReject:
-            d = Decision(rating: decision.isReject ? .unrated : .rejected, label: decision.label, sets: decision.sets)
+            d = decision.withRating(decision.isReject ? .unrated : .rejected)
         case .toggleSet(let set):
             if !d.sets.insert(set).inserted { d.sets.remove(set) }
         case .addToSet(let set):

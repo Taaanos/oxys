@@ -196,6 +196,13 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-68 | Sidebar Settings window and complete user preferences | M-22, V-37, B-35, B-61, B-67 | todo |
 | **Phase 3** | **Tooling & release automation** | | |
 | B-69 | Automated screenshot capture harness (`make screenshots`) | D-01, B-27, B-50, B-61 | todo |
+| **Phase 3** | **Codebase deduplication** | | |
+| B-70 | Fix divergence bugs and remove dead key monitor | V-09, B-49, B-50, B-62, B-64, B-66 | done |
+| B-71 | Unify ISO-BMFF, JPEG, TIFF, and XMP parsers in `Containers`, `Metadata`, and `Sidecar` | F-03, M-16, V-01, V-13, V-21 | todo |
+| B-72 | Consolidate Library sidecar, transfer, geometry, selection, and store primitives | B-25, B-49, B-65 | todo |
+| B-73 | Unify Grid and Light Table UI shells, context menus, pills, and thumbnail batching | B-70, B-72, B-50, B-63 | todo |
+| B-74 | Deduplicate Canvas GPU overlay pyramids, gesture routing, and video playback helpers | B-70, V-06, V-07, V-08, B-33, B-35 | todo |
+| B-75 | Consolidate export pipelines, typed settings namespaces, and imaging caches | B-70, V-21, B-55, B-61, B-67 | todo |
 
 
 
@@ -219,3 +226,5 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 - [Visual similarity grouping](similar-photos.md)
 - [Large-file refactoring](large-file-refactoring.md)
 - [Automated screenshot capture harness](screenshot-harness.md)
+- [Codebase deduplication](duplicate-logic-cleanup.md)
+- [Duplicate logic audit](../duplicate-logic-audit.md)
