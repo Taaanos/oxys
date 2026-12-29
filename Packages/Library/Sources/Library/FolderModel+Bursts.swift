@@ -12,6 +12,12 @@ extension FolderModel {
     /// The active photo's burst membership, if any.
     public var currentBurstMember: BurstMember? { currentURL.flatMap { burstMember(for: $0) } }
 
+    /// Visible Grid stack state under `currentURL`, or nil when stacks cannot collapse or the active photo is not in a visible multi-frame stack.
+    public var currentGridBurst: BurstCellState? {
+        guard canCollapseBursts, let currentURL else { return nil }
+        return gridProjection.burst(for: currentURL)
+    }
+
     /// Visual burst connection marks for `displayed`. Empty (all nil) when burst grouping is off or not sorted by capture time.
     public func burstMarks(for displayed: [Photo]) -> [BurstMark?] {
         guard !isSimilarityActive, stackRule.isEnabled, filter.sortKey == .captureTime else {

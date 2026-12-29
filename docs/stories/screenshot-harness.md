@@ -26,7 +26,7 @@
   - Backs up `com.thanosam.Oxys` defaults and macOS Dark Mode state, forces Dark Mode if needed, and restores both in a `trap` on exit or failure.
   - Launches `Bench/Oxys.app` with `OXYS_OPEN` (so user `SessionStore` and `light-table.json` are never touched) and `--args -AppleLanguages '(en)' -AppleLocale en_US`.
   - Captures each requested window with `screencapture -l <windowID> -o -x`, resamples to exact `1600×941` px with `sips`, strips all metadata with `exiftool -all= -overwrite_original`, and verifies dimensions and zero GPS or private tags.
-- **Related bug to check during implementation:** Switching away from a Grid tab and back after opening Compare in another tab left Grid cells blank (ratings and stack bands remained visible, but thumbnails did not reload after `shedDecodedBuffers()`). Verify and fix tab thumbnail reload if it affects multi-tab captures.
+- **Related bug to check during implementation:** Switching away from a Grid tab and back after opening Compare in another tab left Grid cells blank (ratings and stack bands remained visible, but thumbnails did not reload after `shedDecodedBuffers()`). Verify and fix tab thumbnail reload if it affects multi-tab captures. *(Fixed in commit `580f252`.)*
 
 **Acceptance criteria**
 - [ ] `make screenshots FOLDER=<path> OUT=<dir>` builds `Bench/Oxys.app` and outputs all 6 PNGs (`grid.png`, `loupe.png`, `inspect-1to1.png`, `compare-1to1.png`, `similar-photos.png`, `light-table.png`) in under 45 seconds.

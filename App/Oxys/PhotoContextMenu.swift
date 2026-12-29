@@ -91,6 +91,12 @@ final class PhotoContextMenu: NSObject {
         menu.addItem(builder.commandItem("file.copyPath"))
 
         if inGrid {
+            if clickedURL == nil || clickedURL == model.folder.currentURL {
+                let toggleBurstItem = builder.commandItem("view.burstToggle")
+                if toggleBurstItem.isEnabled {
+                    menu.addItem(toggleBurstItem)
+                }
+            }
             let toggleItem = builder.commandItem("view.livePhotoToggleExpand")
             if toggleItem.isEnabled {
                 menu.addItem(toggleItem)

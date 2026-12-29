@@ -35,6 +35,12 @@ public struct GridProjectionSnapshot: Sendable, Equatable {
         indexByURL[url]
     }
 
+    /// Returns the visible Grid stack state for `url`, or nil when `url` is not in a visible multi-frame stack.
+    public func burst(for url: URL) -> BurstCellState? {
+        guard let index = indexByURL[url], entries.indices.contains(index) else { return nil }
+        return entries[index].burst
+    }
+
     /// Resolves target URLs to visible Grid cell cover photos, deduplicating collapsed stack members.
     public func coverPhotos(for urls: [URL], lookup: (URL) -> Photo?) -> [Photo] {
         var result: [Photo] = []

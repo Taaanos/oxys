@@ -115,7 +115,13 @@ final class LoupeController {
         }
     }
 
-    private(set) var presented: PresentedContent = .empty
+    private(set) var presented: PresentedContent = .empty {
+        didSet {
+            if presented.photo?.url != oldValue.photo?.url {
+                focusedExifField = nil
+            }
+        }
+    }
     let video = LoupeVideoController()
     let livePhoto = LoupeLivePhotoController()
     static var livePhotoAutoplay: Bool { LivePhotoSettings.autoplayInLoupe }
@@ -144,12 +150,14 @@ final class LoupeController {
 
     func cycleInfo() {
         let spoken = overlays.cycleInfo()
+        if !overlays.showExif { focusedExifField = nil }
         UserDefaults.standard.set(overlays.infoLevel.rawValue, forKey: "infoLevel")
         announce(spoken)
     }
 
     func setInfoLevel(_ level: InfoLevel) {
         let spoken = overlays.setInfoLevel(level)
+        if !overlays.showExif { focusedExifField = nil }
         UserDefaults.standard.set(overlays.infoLevel.rawValue, forKey: "infoLevel")
         announce(spoken)
     }
@@ -657,6 +665,7 @@ final class LoupeController {
         previewHeld = []
         rawNeighbors = []
         presented.setDeveloping(false)
+        focusedExifField = nil
         canvas?.resetZoom()
     }
 
@@ -706,6 +715,9 @@ final class LoupeController {
         guard let photo else {
             clearPresented()
             return
+        }
+        if photo.url != shown?.url {
+            focusedExifField = nil
         }
         lastRequest = (photo, folder)
         guard isDecodingAllowed, let canvas else { return }
@@ -1108,6 +1120,10 @@ final class LoupeController {
             guard exifWarming == 0, developState != .developing, !rawCache.isDeveloping else { return false }
             return await pipeline.isIdle
         }
+    }
+
+    func clearExifFocus() {
+        focusedExifField = nil
     }
 
     /// `↑` and `↓` through the values; the first press lands on the first or last one.

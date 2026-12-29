@@ -135,8 +135,8 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | V-39 | Export file size estimation and max-file-size cap (JPEG/HEIC) | V-21, V-30 | done |
 | **Phase 3** | **Backlog: JPEG XL** | | |
 | B-21 | Spike: native JXL decode, metadata, and encode capabilities | M-02, V-21 | done |
-| B-22 | Basic JXL viewing | B-21, M-01, M-02 | todo |
-| B-23 | Complete JXL photo workflow | B-22, M-04, M-16, M-17, V-01, V-07 | todo |
+| B-22 | Basic JXL viewing | B-21, M-01, M-02 | done |
+| B-23 | Complete JXL photo workflow | B-22, M-04, M-16, M-17, V-01, V-07 | done |
 | B-24 | Export RAWs as JXL | B-21, B-23, V-21, V-22, V-30, V-39 | parked |
 | **Phase 3** | **Multi-directory, tabs, and merged views** | | |
 | B-25 | Core multi-folder model, shared live source, and diff-token labels | M-01, M-08, M-10, M-20 | done |
@@ -155,16 +155,16 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | B-35 | Grid badge, expand setting, and Loupe autoplay | B-34, B-32, B-33 | done |
 | B-36 | Delete dialog, Split, and Rejoin | B-34, B-35 | done |
 | **Phase 3** | **Culling flow and navigation polish** | | |
-| B-37 | Empty filter state across Grid, Loupe, and Compare | M-20, V-08, V-35 | todo |
-| B-38 | Mode-scoped file actions and Loupe thumbnail multi-selection | M-19, V-12, V-20, V-21 | todo |
+| B-37 | Empty filter state across Grid, Loupe, and Compare | M-20, V-08, V-35 | done |
+| B-38 | Mode-scoped file actions and Loupe thumbnail multi-selection | M-19, V-12, V-20, V-21 | done |
 | B-39 | Compare mode defaults to Candidate active | V-08 | done |
 | B-40 | Collapsed stack cover sync between Loupe and Grid | M-12, V-20 | done |
-| B-41 | Return to previous mode on Esc from Compare | M-13, V-08 | todo |
+| B-41 | Return to previous mode on Esc from Compare | M-13, V-08 | done |
 | B-42 | HIG-aligned Undo and Redo feedback | M-09, D-12 | todo |
-| B-43 | Single-stack expand and collapse shortcut in Grid | M-05, M-12 | todo |
+| B-43 | Single-stack expand and collapse shortcut in Grid | M-05, M-12 | done |
 | B-44 | Photo position counter in Loupe | M-18, D-11, V-24 | done |
-| B-45 | Esc clears EXIF field focus before leaving Loupe | M-16, M-18 | todo |
-| B-46 | Grid Auto-Advance respects collapsed stacks and selection | M-12, V-11 | todo |
+| B-45 | Esc clears EXIF field focus before leaving Loupe | M-16, M-18 | done |
+| B-46 | Grid Auto-Advance respects collapsed stacks and selection | M-12, V-11 | done |
 | B-47 | Post-stack navigation after Reject Rest of Stack | M-12, V-11 | todo |
 | **Phase 3** | **Diagnostics & observability** | | |
 | B-48 | Unified logging (`os.Logger`) without disk overhead | F-02, M-03, M-04 | done |

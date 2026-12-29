@@ -37,7 +37,7 @@ final class CommandCenter {
     @ObservationIgnored var contextualCopy: () -> Bool = { false }
     /// Offered unmodified `Esc` in Grid after `select.cancel` is unavailable (e.g., exiting Similar Photos, ADR-013).
     @ObservationIgnored var gridEscapeFallback: () -> Bool = { false }
-    /// Offered unmodified `Esc` in Loupe to exit slideshow mode before returning to Grid (ADR-013).
+    /// Offered unmodified `Esc` in Loupe to exit slideshow mode or clear EXIF focus before returning to Grid (ADR-013, B-45).
     @ObservationIgnored var loupeEscapeOverride: () -> Bool = { false }
     /// True when `Space` in Loupe should pass through to `LoupeView` for Space-drag panning (photos, not videos).
     @ObservationIgnored var shouldPassThroughSpace: () -> Bool = { false }

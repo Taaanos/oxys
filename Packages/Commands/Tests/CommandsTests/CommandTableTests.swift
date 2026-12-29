@@ -887,3 +887,27 @@ private func keys(_ r: ResolvedKeymap, _ id: CommandID) -> [Shortcut] { r.keymap
     #expect(groupHits.contains("cull.clearGroupStars"))
     #expect(groupHits.contains("cull.demoteGroupStars"))
 }
+
+@MainActor
+@Test func burstToggleCommandIsGridOnlyAndBoundToOptionReturn() throws {
+    let table = CommandTable.standard
+    let toggle = try #require(table["view.burstToggle"])
+
+    #expect(toggle.menu == .init(.view, group: 2))
+    #expect(toggle.modes == [.grid])
+    #expect(toggle.requires == .photos)
+    #expect(toggle.defaultKeys == [Shortcut(.position(.return), [.option])])
+    #expect(toggle.cheatGroup == .navigation)
+
+    let keymap = resolve(nil).keymap
+    var router = KeyRouter(keymap: keymap)
+    let optReturn = KeyInput(keyCode: PhysicalKey.return.rawValue, modifiers: [.option], timestamp: 1)
+    #expect(router.handle(optReturn, mode: .grid, focus: .canvas).actions == [.perform("view.burstToggle")])
+    #expect(router.handle(optReturn, mode: .loupe, focus: .canvas).actions.isEmpty)
+    #expect(router.handle(optReturn, mode: .compare, focus: .canvas).actions.isEmpty)
+
+    let gridIDs = Set(CheatSheet.sections(table: table, keymap: keymap, mode: .grid).flatMap(\.entries).map(\.id))
+    let loupeIDs = Set(CheatSheet.sections(table: table, keymap: keymap, mode: .loupe).flatMap(\.entries).map(\.id))
+    #expect(gridIDs.contains("view.burstToggle"))
+    #expect(!loupeIDs.contains("view.burstToggle"))
+}

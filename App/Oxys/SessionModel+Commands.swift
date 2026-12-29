@@ -82,6 +82,26 @@ extension SessionModel {
             showStackingPopover.toggle()
         }
         commands.register(
+            "view.burstToggle",
+            isAvailable: { [unowned self] in
+                SessionCommandRules.canToggleStack(
+                    canCollapseBursts: folder.canCollapseBursts,
+                    hasCurrentVisibleBurst: folder.currentGridBurst != nil
+                )
+            },
+            title: { [unowned self] in
+                SessionCommandRules.toggleStackTitle(
+                    isCollapsed: folder.currentGridBurst?.isCollapsed ?? folder.areAllBurstsCollapsed
+                )
+            }
+        ) { [unowned self] _ in
+            guard let burst = folder.currentGridBurst else { return }
+            folder.toggleBurst(burst.burstID)
+            let phrase = burst.isCollapsed ? "Expanded stack" : "Collapsed stack"
+            HUD.shared.show(phrase)
+            announce(phrase)
+        }
+        commands.register(
             "view.burstCollapseAll",
             isAvailable: { [unowned self] in
                 SessionCommandRules.canCollapseAllStacks(
@@ -694,9 +714,20 @@ extension SessionModel {
             return true
         }
         commands.loupeEscapeOverride = { [unowned self] in
-            guard slideshow.isActive else { return false }
-            exitSlideshow()
-            return true
+            switch SessionCommandRules.loupeEscapeAction(
+                isSlideshowActive: slideshow.isActive,
+                exifVisible: exifVisible,
+                hasFocusedExifField: loupe.focusedExifField != nil
+            ) {
+            case .exitSlideshow:
+                exitSlideshow()
+                return true
+            case .clearExifFocus:
+                loupe.clearExifFocus()
+                return true
+            case .exitToGrid:
+                return false
+            }
         }
     }
 

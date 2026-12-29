@@ -871,11 +871,6 @@ final class SessionModel: Identifiable {
             compare.cull(action, advance: advance)
             return
         }
-        let advanceTarget = SessionCommandRules.cullAdvanceTarget(
-            in: commands.mode,
-            autoAdvanceSetting: false,
-            isShiftAdvancing: advance
-        )
         if commands.mode == .grid {
             let resolvedTargets = targets ?? folder.cullTargets
             let collapsed = folder.collapsedBurstIDs(for: resolvedTargets)
@@ -886,12 +881,24 @@ final class SessionModel: Identifiable {
                 announce(phrase)
                 return
             }
+            let advanceTarget = SessionCommandRules.cullAdvanceTarget(
+                in: .grid,
+                autoAdvanceSetting: false,
+                isShiftAdvancing: advance,
+                targetCount: resolvedTargets.count
+            )
             let action = resolveAction(resolvedTargets)
             loupe.cull(action, advance: advanceTarget, folder: folder, targets: resolvedTargets)
             grid.syncAfterDecisionChange()
             return
         }
         let resolvedTargets = targets ?? folder.currentURL.map { [$0] } ?? []
+        let advanceTarget = SessionCommandRules.cullAdvanceTarget(
+            in: commands.mode,
+            autoAdvanceSetting: false,
+            isShiftAdvancing: advance,
+            targetCount: resolvedTargets.count
+        )
         let action = resolveAction(resolvedTargets)
         loupe.cull(action, advance: advanceTarget, folder: folder, targets: targets)
     }
@@ -1405,7 +1412,10 @@ final class SessionModel: Identifiable {
     func toggleFocus() {
         focus.toggle()
         if focus.isOn, showFilterBar { (attachedWindow ?? NSApp.keyWindow)?.makeFirstResponder(nil) }
-        if focus.isOn { deactivateInspector() }
+        if focus.isOn {
+            deactivateInspector()
+            loupe.clearExifFocus()
+        }
     }
 
     func panelKey(_ panel: Panel, saved: Bool, toggle: () -> Void, turnOn: () -> Void) {
@@ -1437,7 +1447,10 @@ final class SessionModel: Identifiable {
     private func handleModeChange(from: ViewMode, to: ViewMode) {
         modeTransitionTask?.cancel()
         modeTransitionTask = nil
-        if to != .loupe { exitSlideshow() }
+        if to != .loupe {
+            exitSlideshow()
+            loupe.clearExifFocus()
+        }
         inspectorFocus.handleModeChange(from: from, to: to)
         if from == .grid, to == .loupe, folder.content == .photos, let photo = folder.currentPhoto {
             loupe.seedFromGrid(thumbnail: grid.cachedThumbnail(for: photo), for: photo, in: folder)

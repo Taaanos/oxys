@@ -137,12 +137,12 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Complement `view.burstCollapseAll` (`⌥⌘⇧B`) and register the command in `CommandTable` per ADR-016.
 
 **Open questions**
-- `B-43/Q1`: Which default shortcut avoids conflicts with `⌥B` (`view.stackingOptions`) and `Space` (`view.loupe`)? *Proposed:* Evaluate `⌥Return` or a Grid-only key during refinement.
+- `B-43/Q1`: Which default shortcut avoids conflicts with `⌥B` (`view.stackingOptions`) and `Space` (`view.loupe`)? *Decided:* Use `⌥↩` (`Option-Return`) in Grid mode only.
 
 **Acceptance criteria**
-- [ ] Pressing the shortcut in Grid toggles only the stack under `currentURL`.
-- [ ] The command appears in the menu bar, Command Bar, and Keymap settings per ADR-016.
-- [ ] VoiceOver announces whether the stack expanded or collapsed.
+- [x] Pressing the shortcut in Grid toggles only the stack under `currentURL`.
+- [x] The command appears in the menu bar, Command Bar, and Keymap settings per ADR-016.
+- [x] VoiceOver announces whether the stack expanded or collapsed.
 
 ---
 
@@ -176,12 +176,12 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Pressing `Esc` a second time exits to Grid.
 
 **Open questions**
-- `B-45/Q1`: Should stepping to another photo (`←` / `→`) also clear `focusedExifField` so `⌘C` does not unexpectedly copy EXIF on the next frame? *Proposed:* Clear `focusedExifField` on photo change; challenge during refinement.
+- `B-45/Q1`: Should stepping to another photo (`←` / `→`) also clear `focusedExifField` so `⌘C` does not unexpectedly copy EXIF on the next frame? *Decided:* Clear `focusedExifField` on photo change, when EXIF hides, on Focus Mode, on reset, and when leaving Loupe.
 
 **Acceptance criteria**
-- [ ] With an EXIF row focused in Loupe, pressing `Esc` clears the focus and stays in Loupe.
-- [ ] Pressing `Esc` again with no EXIF row focused exits to Grid.
-- [ ] `⌘C` copies the photo again once EXIF field focus is cleared.
+- [x] With an EXIF row focused in Loupe, pressing `Esc` clears the focus and stays in Loupe.
+- [x] Pressing `Esc` again with no EXIF row focused exits to Grid.
+- [x] `⌘C` copies the photo again once EXIF field focus is cleared.
 
 ---
 
@@ -196,12 +196,12 @@ Prioritized stories from the culling-flow review. Each story keeps open question
 - Define how Auto-Advance behaves when multiple Grid cells are selected.
 
 **Open questions**
-- `B-46/Q1`: When multiple Grid cells are selected and Auto-Advance is on, should Auto-Advance stay disabled or advance past the last selected cell? *Proposed:* Disable Auto-Advance for multi-cell Grid actions; challenge during refinement.
+- `B-46/Q1`: When multiple Grid cells are selected and Auto-Advance is on, should Auto-Advance stay disabled or advance past the last selected cell? *Decided:* Disable Auto-Advance for multi-cell Grid actions (`targetCount != 1`).
 
 **Acceptance criteria**
-- [ ] Rating or rejecting a photo before a collapsed stack with Auto-Advance on lands on the stack cover cell.
-- [ ] Auto-Advance in Grid never moves `currentURL` onto a hidden frame inside a collapsed stack.
-- [ ] Multi-cell Grid culling follows the decided Auto-Advance rule.
+- [x] Rating or rejecting a photo before a collapsed stack with Auto-Advance on lands on the stack cover cell.
+- [x] Auto-Advance in Grid never moves `currentURL` onto a hidden frame inside a collapsed stack.
+- [x] Multi-cell Grid culling follows the decided Auto-Advance rule.
 
 ---
 

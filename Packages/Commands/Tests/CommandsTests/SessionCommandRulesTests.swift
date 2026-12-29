@@ -126,6 +126,12 @@ import Testing
         isSortedByCaptureTime: false
     ))
 
+    #expect(SessionCommandRules.canToggleStack(canCollapseBursts: true, hasCurrentVisibleBurst: true))
+    #expect(!SessionCommandRules.canToggleStack(canCollapseBursts: true, hasCurrentVisibleBurst: false))
+    #expect(!SessionCommandRules.canToggleStack(canCollapseBursts: false, hasCurrentVisibleBurst: true))
+    #expect(SessionCommandRules.toggleStackTitle(isCollapsed: true) == "Expand Stack")
+    #expect(SessionCommandRules.toggleStackTitle(isCollapsed: false) == "Collapse Stack")
+
     #expect(SessionCommandRules.canCollapseAllStacks(canCollapseBursts: true, hasVisibleBursts: true))
     #expect(!SessionCommandRules.canCollapseAllStacks(canCollapseBursts: true, hasVisibleBursts: false))
 
@@ -202,4 +208,73 @@ import Testing
     #expect(SessionCommandRules.cullAdvanceTarget(in: .compare, autoAdvanceSetting: false, isShiftAdvancing: true) == .none)
     #expect(SessionCommandRules.cullAdvanceTarget(in: .compare, autoAdvanceSetting: true, isShiftAdvancing: false) == .none)
     #expect(SessionCommandRules.cullAdvanceTarget(in: .compare, autoAdvanceSetting: true, isShiftAdvancing: true) == .none)
+}
+
+@Test func cullAdvanceTargetDisablesGridAdvanceForMultiCellAndEmptySelections() {
+    for count in [0, 2, 5] {
+        #expect(SessionCommandRules.cullAdvanceTarget(
+            in: .grid,
+            autoAdvanceSetting: true,
+            isShiftAdvancing: false,
+            targetCount: count
+        ) == .none)
+        #expect(SessionCommandRules.cullAdvanceTarget(
+            in: .grid,
+            autoAdvanceSetting: false,
+            isShiftAdvancing: true,
+            targetCount: count
+        ) == .none)
+        #expect(SessionCommandRules.cullAdvanceTarget(
+            in: .grid,
+            autoAdvanceSetting: true,
+            isShiftAdvancing: true,
+            targetCount: count
+        ) == .none)
+        #expect(SessionCommandRules.cullAdvanceTarget(
+            in: .grid,
+            autoAdvanceSetting: false,
+            isShiftAdvancing: false,
+            targetCount: count
+        ) == .none)
+    }
+
+    #expect(SessionCommandRules.cullAdvanceTarget(
+        in: .grid,
+        autoAdvanceSetting: true,
+        isShiftAdvancing: false,
+        targetCount: 1
+    ) == .grid)
+    #expect(SessionCommandRules.cullAdvanceTarget(
+        in: .grid,
+        autoAdvanceSetting: false,
+        isShiftAdvancing: true,
+        targetCount: 1
+    ) == .grid)
+
+    for count in [0, 1, 2] {
+        #expect(SessionCommandRules.cullAdvanceTarget(
+            in: .loupe,
+            autoAdvanceSetting: true,
+            isShiftAdvancing: false,
+            targetCount: count
+        ) == .loupe)
+        #expect(SessionCommandRules.cullAdvanceTarget(
+            in: .compare,
+            autoAdvanceSetting: true,
+            isShiftAdvancing: false,
+            targetCount: count
+        ) == .none)
+    }
+}
+
+@Test func loupeEscapeActionPrioritizesSlideshowThenExifFocusThenGrid() {
+    #expect(SessionCommandRules.loupeEscapeAction(isSlideshowActive: true, exifVisible: false, hasFocusedExifField: false) == .exitSlideshow)
+    #expect(SessionCommandRules.loupeEscapeAction(isSlideshowActive: true, exifVisible: true, hasFocusedExifField: true) == .exitSlideshow)
+    #expect(SessionCommandRules.loupeEscapeAction(isSlideshowActive: true, exifVisible: true, hasFocusedExifField: false) == .exitSlideshow)
+    #expect(SessionCommandRules.loupeEscapeAction(isSlideshowActive: true, exifVisible: false, hasFocusedExifField: true) == .exitSlideshow)
+
+    #expect(SessionCommandRules.loupeEscapeAction(isSlideshowActive: false, exifVisible: true, hasFocusedExifField: true) == .clearExifFocus)
+    #expect(SessionCommandRules.loupeEscapeAction(isSlideshowActive: false, exifVisible: true, hasFocusedExifField: false) == .exitToGrid)
+    #expect(SessionCommandRules.loupeEscapeAction(isSlideshowActive: false, exifVisible: false, hasFocusedExifField: true) == .exitToGrid)
+    #expect(SessionCommandRules.loupeEscapeAction(isSlideshowActive: false, exifVisible: false, hasFocusedExifField: false) == .exitToGrid)
 }

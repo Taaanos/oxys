@@ -501,6 +501,72 @@ private func makeMixedFixture(at root: URL) async throws {
             }
         }
     }
+
+    @Test func currentGridBurstTracksOnlyFocusedVisibleMultiFrameStack() async throws {
+        let root = try TempFolder(); defer { root.remove() }
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+
+        try writeGridTestStill(at: root.url.appendingPathComponent("A1.heic"), captureTime: base)
+        try writeGridTestStill(at: root.url.appendingPathComponent("A2.heic"), captureTime: base.addingTimeInterval(0.3))
+        try writeGridTestStill(at: root.url.appendingPathComponent("SOLO.heic"), captureTime: base.addingTimeInterval(20))
+        try writeGridTestStill(at: root.url.appendingPathComponent("B1.heic"), captureTime: base.addingTimeInterval(40))
+        try writeGridTestStill(at: root.url.appendingPathComponent("B2.heic"), captureTime: base.addingTimeInterval(40.3))
+
+        let model = FolderModel(registry: FolderSourceRegistry())
+        model.open(root.url)
+        await waitForLoaded(model)
+        model.stopWatcher()
+
+        let byName = Dictionary(uniqueKeysWithValues: model.photos.map { ($0.name, $0.url) })
+        let stackA1 = try #require(byName["A1.heic"])
+        let stackA2 = try #require(byName["A2.heic"])
+        let solo = try #require(byName["SOLO.heic"])
+        let stackB1 = try #require(byName["B1.heic"])
+
+        model.stackRule = .defaultRule
+        model.burstExpansion.setAll(.collapsed)
+
+        model.setCurrent(solo)
+        #expect(model.currentGridBurst == nil)
+
+        model.setCurrent(stackA1)
+        let burstA = try #require(model.currentGridBurst)
+        #expect(burstA.isCollapsed)
+        #expect(model.gridProjection.burst(for: stackA1) == burstA)
+
+        model.setCurrent(stackB1)
+        let burstB = try #require(model.currentGridBurst)
+        #expect(burstB.isCollapsed)
+        #expect(burstB.burstID != burstA.burstID)
+
+        // Toggle only stack A and confirm stack B stays collapsed.
+        model.setCurrent(stackA1)
+        model.toggleBurst(burstA.burstID)
+        let expandedA = try #require(model.currentGridBurst)
+        #expect(!expandedA.isCollapsed)
+        #expect(expandedA.burstID == burstA.burstID)
+        #expect(model.gridProjection.burst(for: stackB1)?.isCollapsed == true)
+
+        // Non-cover member of an expanded stack reports the stack state.
+        model.setCurrent(stackA2)
+        #expect(model.currentGridBurst?.burstID == burstA.burstID)
+        #expect(model.currentGridBurst?.isCollapsed == false)
+
+        // Filtering a stack down to one visible photo clears currentGridBurst.
+        model.setCurrent(stackA1)
+        model.apply(.setRating(3), to: stackA1)
+        model.updateFilter { $0.setMinimumStars(3); $0.isOn = true }
+        #expect(model.currentGridBurst == nil)
+        model.updateFilter { $0 = PhotoFilter() }
+        #expect(model.currentGridBurst != nil)
+
+        // Sorting by filename or disabling stacking clears currentGridBurst.
+        model.updateFilter { $0.sortKey = .filename }
+        #expect(model.currentGridBurst == nil)
+        model.updateFilter { $0.sortKey = .captureTime }
+        model.stackRule = .off
+        #expect(model.currentGridBurst == nil)
+    }
 }
 
 private extension Array {

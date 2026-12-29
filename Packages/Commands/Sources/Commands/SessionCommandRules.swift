@@ -11,6 +11,13 @@ public enum CullAdvanceTarget: Equatable, Sendable {
     case loupe
 }
 
+/// Action taken by unmodified `Esc` in Loupe before falling through to `view.grid` (ADR-013, B-45).
+public enum LoupeEscapeAction: Equatable, Sendable {
+    case exitSlideshow
+    case clearExifFocus
+    case exitToGrid
+}
+
 /// Pure availability predicates, dynamic menu titles, and auto-advance rules for session commands.
 public enum SessionCommandRules: Sendable {
     // MARK: Selection availability
@@ -139,6 +146,14 @@ public enum SessionCommandRules: Sendable {
         return isBurstGroupingEnabled && isSortedByCaptureTime
     }
 
+    public static func canToggleStack(canCollapseBursts: Bool, hasCurrentVisibleBurst: Bool) -> Bool {
+        canCollapseBursts && hasCurrentVisibleBurst
+    }
+
+    public static func toggleStackTitle(isCollapsed: Bool) -> String {
+        isCollapsed ? "Expand Stack" : "Collapse Stack"
+    }
+
     public static func canCollapseAllStacks(canCollapseBursts: Bool, hasVisibleBursts: Bool) -> Bool {
         canCollapseBursts && hasVisibleBursts
     }
@@ -186,6 +201,16 @@ public enum SessionCommandRules: Sendable {
 
     public static func canCopyInfo(hasInspectorValue: Bool, exifVisible: Bool, hasExif: Bool) -> Bool {
         hasInspectorValue || (exifVisible && hasExif)
+    }
+
+    public static func loupeEscapeAction(
+        isSlideshowActive: Bool,
+        exifVisible: Bool,
+        hasFocusedExifField: Bool
+    ) -> LoupeEscapeAction {
+        if isSlideshowActive { return .exitSlideshow }
+        if exifVisible && hasFocusedExifField { return .clearExifFocus }
+        return .exitToGrid
     }
 
     // MARK: Multi-folder and Filter/Sort availability
@@ -337,13 +362,14 @@ public enum SessionCommandRules: Sendable {
     public static func cullAdvanceTarget(
         in mode: ViewMode,
         autoAdvanceSetting: Bool,
-        isShiftAdvancing: Bool
+        isShiftAdvancing: Bool,
+        targetCount: Int = 1
     ) -> CullAdvanceTarget {
         guard shouldAdvanceAfterCull(autoAdvanceSetting: autoAdvanceSetting, isShiftAdvancing: isShiftAdvancing) else {
             return .none
         }
         return switch mode {
-        case .grid: .grid
+        case .grid: targetCount == 1 ? .grid : .none
         case .loupe: .loupe
         case .compare: .none
         }

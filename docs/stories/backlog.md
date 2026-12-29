@@ -72,6 +72,8 @@ Most items are not broken into stories yet. The JXL items below include their de
 
 ### B-22 · Basic JXL viewing
 
+**Status:** Done (commit `3074556`).
+
 **Depends on:** B-21, M-01, M-02
 
 > As a photographer, I want to open JXL still images in Oxys, so that I can review them during a cull.
@@ -90,16 +92,18 @@ Most items are not broken into stories yet. The JXL items below include their de
 - Show a clear unsupported or corrupt-file result when decode fails.
 
 **Acceptance criteria**
-- [ ] Lossy and lossless still JXL files appear in a folder scan and open directly.
-- [ ] Grid and loupe show the expected image, orientation, transparency, and color profile.
-- [ ] Animated JXL and corrupt JXL files do not crash the app and show a useful failure state.
-- [ ] The source file hash and metadata remain unchanged after viewing.
-- [ ] Existing JPEG, HEIC, TIFF, and RAW viewing behavior remains unchanged.
+- [x] Lossy and lossless still JXL files appear in a folder scan and open directly.
+- [x] Grid and loupe show the expected image, orientation, transparency, and color profile.
+- [x] Animated JXL and corrupt JXL files do not crash the app and show a useful failure state.
+- [x] The source file hash and metadata remain unchanged after viewing.
+- [x] Existing JPEG, HEIC, TIFF, and RAW viewing behavior remains unchanged.
 
 **Open questions**
 1. Should a JXL with multiple non-animated frames be unsupported with animated files? **Proposed:** yes; Oxys treats one still image as one photo.
 
 ### B-23 · Complete JXL photo workflow
+
+**Status:** Done (commit `1d49a93`).
 
 **Depends on:** B-22, M-04, M-16, M-17, V-01, V-07
 
@@ -120,13 +124,13 @@ Most items are not broken into stories yet. The JXL items below include their de
 - Keep lossy and lossless still images in the same workflow. Animated JXL remains unsupported.
 
 **Acceptance criteria**
-- [ ] JXL thumbnails use the existing cache and prefetch paths without stale frames after navigation.
-- [ ] Full-resolution zoom reaches native image pixels and respects orientation and color profile.
-- [ ] Histogram, clipping, and focus peaking use the decoded JXL pixels and follow existing image behavior.
-- [ ] Camera metadata appears in the inspector when present and supported. Missing fields remain empty without misleading defaults.
-- [ ] Ratings and labels write to XMP sidecars. The JXL source file is never modified.
-- [ ] Memory, cancellation, and decode failures follow existing image-pipeline behavior.
-- [ ] Representative lossy, lossless, high-bit-depth, wide-gamut, alpha, and large images are checked.
+- [x] JXL thumbnails use the existing cache and prefetch paths without stale frames after navigation.
+- [x] Full-resolution zoom reaches native image pixels and respects orientation and color profile.
+- [x] Histogram, clipping, and focus peaking use the decoded JXL pixels and follow existing image behavior.
+- [x] Camera metadata appears in the inspector when present and supported. Missing fields remain empty without misleading defaults.
+- [x] Ratings and labels write to XMP sidecars. The JXL source file is never modified.
+- [x] Memory, cancellation, and decode failures follow existing image-pipeline behavior.
+- [x] Representative lossy, lossless, high-bit-depth, wide-gamut, alpha, and large images are checked.
 
 **Open questions**
 1. If maker notes exist but macOS cannot expose or preserve them, should Oxys report the missing data or leave the field unavailable? **Proposed:** show only values the system can read; document unsupported maker-note fields in the spike report.
