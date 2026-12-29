@@ -193,7 +193,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | **Phase 3** | **Direct sharing** | | |
 | B-67 | Direct AirDrop sharing with session cache | V-21, V-22, ADR-016, ADR-022 | done |
 | **Phase 3** | **Settings** | | |
-| B-68 | Sidebar Settings window and complete user preferences | M-22, V-37, B-35, B-61, B-67 | todo |
+| B-68 | Sidebar Settings window and complete user preferences | M-22, V-37, B-35, B-61, B-67 | parked |
 | **Phase 3** | **Tooling & release automation** | | |
 | B-69 | Automated screenshot capture harness (`make screenshots`) | D-01, B-27, B-50, B-61 | done (live capture pending) |
 | **Phase 3** | **Codebase deduplication** | | |
