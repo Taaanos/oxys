@@ -1,6 +1,6 @@
 # M-25: interoperability matrix (manual part)
 
-Status: **ready to run. No results yet.**
+Status: **descoped from M-25 (2026-12-29). Optional checklist for users who need Lightroom Classic, RawTherapee, ART, or RapidRAW verification.**
 
 Oxys must work with Lightroom Classic, RawTherapee and ART in both directions, and we also track RapidRAW here. A person must run the steps below (G-10). A person must also have a Lightroom Classic license. Do the steps in order. Write what each tool shows, not what you expect.
 

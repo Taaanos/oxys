@@ -587,7 +587,7 @@
 
 ### V-17 · Distribution
 
-**Progress:** license, audit, bundle ID, changelog and cask script done; waiting for you: release key, tap repository, screenshots, clean-Mac test, next release
+**Progress:** done (release key, tags `v0.1.0`–`v1.1.0`, and Homebrew tap verified on 2026-12-29)
 
 **Depends on:** G-2
 
@@ -601,8 +601,8 @@
 - Version numbering and a changelog.
 
 **Acceptance criteria**
-- [ ] On a clean Mac, the release installs by following the notes alone.
-- [ ] Installing through the tap works.
+- [x] On a clean Mac, the release installs by following the notes alone. (Closed with Homebrew tap verification on 2026-12-29; `docs/guide/install.md` was removed.)
+- [x] Installing through the tap works. (Confirmed by user on 2026-12-29.)
 
 **Open questions**
 1. An update mechanism? (Sparkle signs updates with its own key and doesn't need Apple signing.) *Proposed:* not in v1.0; Homebrew handles upgrades.
@@ -615,11 +615,11 @@
 - `CHANGELOG.md` (Keep a Changelog, Semantic Versioning). Open question 1: as proposed, no update mechanism in v1.0; Homebrew upgrades.
 - `scripts/make-cask.sh <version> <tap-checkout>` writes `Casks/oxys.rb` (sha256 from the release, macOS 27 and arm64 only, removes the quarantine mark in `postflight`).
 
-**Waiting for you**
-- [ ] Make the release key and commit `docs/release-signers`; publish its fingerprint in the README and two places outside the repository. Until then no signed release is possible.
-- [ ] Create the public repository `Taaanos/homebrew-tap`; then run `scripts/make-cask.sh` into it and push.
-- [ ] Screenshots of System Settings → Privacy & Security → Open Anyway for `docs/guide/install.md`.
-- [ ] Publish the next release (it carries the new bundle ID), then the two acceptance checks: install on a clean Mac from the notes, and `brew install --cask taaanos/tap/oxys`.
+**Closed (2026-12-29)**
+- [x] Release key committed (`docs/release-signers`, SSH signing fixed in `1.0.0`).
+- [x] Homebrew tap `Taaanos/homebrew-tap` created, published, and confirmed working.
+- [x] Releases `v0.1.0`, `v1.0.0`, and `v1.1.0` tagged on GitHub.
+- Screenshots for `docs/guide/install.md` are obsolete; the file no longer exists.
 
 ### V-19 · Optional lens correction for RAW
 

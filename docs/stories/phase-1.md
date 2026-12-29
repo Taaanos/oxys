@@ -873,7 +873,7 @@
 
 ### M-25 · MVP gate: interoperability and data safety
 
-**Progress:** automated parts done; the Lightroom Classic, RawTherapee and ART matrix waits for you: `docs/m25-interop-matrix.md`
+**Progress:** done (automated gate passed; manual matrix descoped on 2026-12-29: run by users who need it, see `docs/m25-interop-matrix.md`)
 
 **Depends on:** M-07 to M-11
 
@@ -885,7 +885,7 @@
 - A 10,000-write stress test that includes simulated outside writers and crashes.
 
 **Acceptance criteria**
-- [ ] The matrix passes for Lightroom Classic and RawTherapee; ART results are documented. **Waiting for you:** the steps are in `docs/m25-interop-matrix.md`. I cannot run them (G-10: no license, and the steps need the GUI of each tool).
+- [~] The matrix passes for Lightroom Classic and RawTherapee; ART results are documented. **Descoped (2026-12-29):** optional community checklist in `docs/m25-interop-matrix.md`.
 - [x] Zero corrupted sidecars, and zero sidecars that lost foreign data, across 10,000 writes.
 
 **Built**

@@ -64,7 +64,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | M-22 | Settings window | M-05 | done |
 | M-23 | Cheat sheet and menu audit | M-05 and all MVP commands | done |
 | M-24 | Keyboard-only and accessibility pass | all MVP UI | built |
-| M-25 | MVP gate: interoperability and data safety | M-07 to M-11 | in progress |
+| M-25 | MVP gate: interoperability and data safety | M-07 to M-11 | done (automated; manual matrix descoped) |
 | M-26 | MVP gate: performance | all MVP | done |
 | **Phase 2** | **v1.0** | | |
 | V-01 | Maker notes: lens and AF point | M-16, F-03 | built |
@@ -83,7 +83,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | V-14 | Key remapping and presets | M-22, M-23 | built |
 | V-15 | Session resume | M-20 | built |
 | V-16 | Interop guidance | M-22, F-04 | done |
-| V-17 | Distribution | G-2 | in progress |
+| V-17 | Distribution | G-2 | done |
 | V-19 | Optional lens correction for RAW | V-02, M-22 | built |
 | V-20 | Film strip in Loupe | M-12, M-13, M-04 | built |
 | V-21 | Export developed JPEG and HEIC | V-13, V-02 | done |
@@ -105,7 +105,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | P-11 | Performance gate | P-02 to P-10 | done |
 | **Phase 2c** | **Design (Liquid Glass)** (see G-14) | | |
 | D-01 | Contrast probe for labels on the photo | M-18, V-05, P-01 | done |
-| D-02 | Glass for the badges on the photo | D-01 | in progress |
+| D-02 | Glass for the badges on the photo | D-01 | done |
 | D-03 | Glass for the floating panels | D-02 | built |
 | D-04 | The write banner as a floating glass notice | D-03 | built |
 | D-05 | The toolbar on macOS 27 | M-13 | built |

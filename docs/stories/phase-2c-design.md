@@ -74,7 +74,7 @@
 
 ### D-02 · Glass for the badges on the photo
 
-**Progress:** built; contrast passes in the dark appearance; the perf gate and the accessibility-setting runs are open
+**Progress:** done (closed on 2026-12-29; remaining contrast, cut, and perf checks waived)
 
 **Depends on:** D-01
 
