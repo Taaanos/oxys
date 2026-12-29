@@ -190,13 +190,12 @@ final class LoupeController {
         case .screenSize(_, let px, _, _):
             (pixels, source) = (px, .loadingFullSize)
         case .preview(let p, let px, _, let developing):
-            let s: TruthBadge.Source = !p.showsRaw ? (p.isPair ? .cameraJPEG : .file) : developing ? .developing : .preview
+            let s = TruthBadge.Source.previewSource(showsRaw: p.showsRaw, isPair: p.isPair, developing: developing)
             (pixels, source) = (px, s)
         case .raw(_, let px, _, _):
             (pixels, source) = (px, .raw)
         }
-        return TruthBadge.make(source: source, percent: zoom.percent, isFit: zoom.level.isFit, longEdge: pixels.longEdge,
-                               sensorLongEdge: RawPolicy.longEdge(ofDimensions: exif?.dimensions))
+        return TruthBadge.make(source: source, zoom: zoom, longEdge: pixels.longEdge, exif: exif)
     }
     var developState: DevelopState { presented.developState }
     /// V-19: what the decoder did about the lens for the RAW on screen; non-nil only when `presented` is `.raw`.
@@ -228,7 +227,7 @@ final class LoupeController {
 
     /// `F`: the overlay on or off. A held `F` calls this again on release.
     func togglePeaking() {
-        guard canPeak else { return }
+        guard canShowImageOverlays else { return }
         let token = Perf.begin(.peaking)
         let spoken = overlays.togglePeaking()
         if peakingOn { livePhoto.cancelPlayback() }
@@ -243,7 +242,7 @@ final class LoupeController {
 
     /// Selects a peaking mode explicitly (View > Peaking Mode submenu) and turns peaking on if off.
     func setPeakingMode(_ mode: PeakingMode) {
-        guard canPeak else { return }
+        guard canShowImageOverlays else { return }
         let token = Perf.begin(.peaking)
         let spoken = overlays.setPeakingMode(mode)
         PeakingSettings.setMode(mode)
@@ -252,7 +251,9 @@ final class LoupeController {
         announce(spoken)
     }
 
-    private var canPeak: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && !presented.isVideo && failure == nil) }
+    private var canShowImageOverlays: Bool {
+        inCompare || (isActive && canvas?.window != nil && shown != nil && !presented.isVideo && failure == nil)
+    }
 
     // MARK: AF points
 
@@ -268,7 +269,7 @@ final class LoupeController {
 
     /// `P`: AF points on or off. A held `P` calls this again on release.
     func toggleFocusPoints(isReleaseHold: Bool = false) {
-        guard canPeak else { return }
+        guard canShowImageOverlays else { return }
         let token = Perf.begin(.focusPoints)
         focusPointsOn.toggle()
         if focusPointsOn { livePhoto.cancelPlayback() }
@@ -341,7 +342,7 @@ final class LoupeController {
 
     /// `H`: highlight clipping on or off. A held `H` calls this again on release.
     func toggleHighlights() {
-        guard canClip else { return }
+        guard canShowImageOverlays else { return }
         let token = Perf.begin(.clipping)
         overlays.toggleHighlights()
         if highlightsOn { livePhoto.cancelPlayback() }
@@ -351,7 +352,7 @@ final class LoupeController {
 
     /// `S`: shadow clipping on or off. A held `S` calls this again on release.
     func toggleShadows() {
-        guard canClip else { return }
+        guard canShowImageOverlays else { return }
         let token = Perf.begin(.clipping)
         overlays.toggleShadows()
         if shadowsOn { livePhoto.cancelPlayback() }
@@ -363,8 +364,6 @@ final class LoupeController {
         guard isActive || inCompare else { return }
         showClippingPopover.toggle()
     }
-
-    private var canClip: Bool { inCompare || (isActive && canvas?.window != nil && shown != nil && !presented.isVideo && failure == nil) }
 
     private var clippingStyle: ClippingStyle? {
         overlays.clippingStyle(thresholds: ClippingSettings.thresholds, pattern: ClippingSettings.pattern)
@@ -702,7 +701,7 @@ final class LoupeController {
         clippingStats = nil
         setExif(nil, loaded: false, redrawMarks: false)
         canvas?.show(nil)
-        if let token = takeToken() { Perf.end(token) }
+        pendingFrameToken.finish()
     }
 
     /// Shows `photo`'s preview. A newer call cancels an older one (and the pipeline cancels the old request's
@@ -744,7 +743,7 @@ final class LoupeController {
             let drawable = canvas.drawablePixelSize
             let screenEdge = Int(max(drawable.width, drawable.height))
             video.select(photo, screenEdge: screenEdge) { [weak self] in
-                if let token = self?.takeToken() { Perf.end(token) }
+                self?.pendingFrameToken.finish()
             }
             FrameLog.record(cursor: folder.currentURL, displayed: photo.url, kind: "video")
             return
@@ -764,7 +763,7 @@ final class LoupeController {
                              histogram: developed.histogram,
                              lensCorrection: developed.lensCorrection ?? .off)
             updateExif(for: photo, redrawMarks: false)
-            canvas.show(developed.image, keyToFrame: takeToken(), sameZoom: same)
+            canvas.show(developed.image, keyToFrame: pendingFrameToken.take(), sameZoom: same)
             OxysLog.loupe.debug("load raw-cache-hit file=\(photo.name) size=\(developed.width, privacy: .public)x\(developed.height, privacy: .public)")
             folder.setPreview(PreviewInfo(pixelWidth: developed.width, pixelHeight: developed.height), for: photo.url)
             lastPreviewLongSide = CGFloat(max(developed.width, developed.height))
@@ -783,7 +782,7 @@ final class LoupeController {
             if let quick = await quickLoad.value, isCurrent(photo, in: folder) {
                 quickShown = true
                 let same = shown?.url == photo.url
-                let token = takeToken()
+                let token = pendingFrameToken.take()
                 canvas.setFocusMarks(Self.focusMarks(from: exifCache.cached(photo.url)?.info), redraw: false)
                 canvas.show(quick.image, keyToFrame: token, sameZoom: same, zoomSizeFactor: quick.sizeFactor, isStandIn: true)
                 OxysLog.loupe.debug("load stand-in-screen file=\(photo.name) size=\(quick.width, privacy: .public)x\(quick.height, privacy: .public)")
@@ -850,7 +849,7 @@ final class LoupeController {
         case .success(let loaded?):
             frame = loaded
         }
-        let token = takeToken()
+        let token = pendingFrameToken.take()
         let same = shown?.url == photo.url && failure == nil
         presented = .preview(photo: photo,
                              pixels: PixelSize(width: frame.width, height: frame.height),
@@ -974,13 +973,10 @@ final class LoupeController {
         presented.setDeveloping(true)
         if !quiet { announce("Developing") }
         let key = FrameLoader.key(for: photo)
-        let minLongEdge = max(512, shownPixels?.longEdge ?? 0)
         let cache = rawCache, lens = Self.lensCorrection
+        let previewLongEdge = shownPixels?.longEdge ?? 0
         let task = Task { [weak self] in
-            let result: Result<LoupeFrame?, any Error>
-            do {
-                result = .success(try await cache.develop(key) { try FrameLoader.develop($0, minLongEdge: minLongEdge, lensCorrection: lens) })
-            } catch { result = .failure(error) }
+            let result = await cache.developFrame(for: key, previewLongEdge: previewLongEdge, lensCorrection: lens)
             guard let self, !Task.isCancelled, inflightDevelop?.url == photo.url, shown?.url == photo.url else { return }
             inflightDevelop = nil
             switch result {
@@ -1058,7 +1054,7 @@ final class LoupeController {
     }
 
     private func showFailure(_ error: any Error, photo: Photo, canvas: LoupeView) {
-        let token = takeToken()
+        let token = pendingFrameToken.take()
         let message = (error as? PreviewError)?.localizedDescription ?? error.localizedDescription
         OxysLog.loupe.error("load failed file=\(photo.name): \(message, privacy: .public)")
         livePhoto.clear()
@@ -1067,11 +1063,6 @@ final class LoupeController {
         canvas.setAccessibilityLabel("\(photo.name). \(message)")
         canvas.show(nil, keyToFrame: token)
         FrameLog.record(cursor: photo.url, displayed: photo.url, kind: "error")
-    }
-
-    private func takeToken() -> Perf.Token? {
-        defer { pendingFrameToken = nil }
-        return pendingFrameToken
     }
 
     // MARK: EXIF
@@ -1096,8 +1087,7 @@ final class LoupeController {
     private func setExif(_ info: ExifInfo?, loaded: Bool = true, redrawMarks: Bool = true) {
         exif = info
         exifLoaded = loaded
-        canvas?.focusAnchor = info?.maker?.focusAnchor.map { CGPoint(x: $0.x, y: $0.y) }
-        canvas?.setFocusMarks(Self.focusMarks(from: info), redraw: redrawMarks)
+        canvas?.applyFocusMetadata(info, redraw: redrawMarks)
     }
 
     /// EXIF of any photo, for the inspector when Grid is in front (M-18). Shares the cache with the Loupe panel.
@@ -1160,31 +1150,24 @@ final class LoupeController {
     /// The menu items and the keys both come here. The key-to-frame interval starts now and ends when the
     /// canvas has presented the frame; a move that changes nothing (at either end) ends it at once.
     func navigate(_ step: FolderModel.Step, folder: FolderModel) {
-        guard isActive, canvas?.window != nil else {
-            folder.move(step)
-            return
-        }
-        let token = Perf.begin(.keyToFrame)
-        if folder.move(step) {
-            if let stale = pendingFrameToken { Perf.end(stale) }
-            pendingFrameToken = token
-            if let photo = folder.currentPhoto, !photo.isVideo { _ = quickFrame(for: photo, key: FrameLoader.key(for: photo)) }
-        } else {
-            Perf.end(token)
-        }
+        navigateTimed(folder: folder) { folder.move(step) }
     }
 
     /// Jumps to the next (`direction > 0`) or previous (`direction < 0`) burst run or similarity group, timing the frame presentation.
     func navigateBurst(direction: Int, folder: FolderModel) {
-        let move = { folder.isSimilarityActive ? folder.moveSimilarityGroup(direction: direction) : folder.moveBurst(direction: direction) }
+        navigateTimed(folder: folder) {
+            folder.isSimilarityActive ? folder.moveSimilarityGroup(direction: direction) : folder.moveBurst(direction: direction)
+        }
+    }
+
+    private func navigateTimed(folder: FolderModel, move: () -> Bool) {
         guard isActive, canvas?.window != nil else {
             _ = move()
             return
         }
         let token = Perf.begin(.keyToFrame)
         if move() {
-            if let stale = pendingFrameToken { Perf.end(stale) }
-            pendingFrameToken = token
+            pendingFrameToken.replace(with: token)
             if let photo = folder.currentPhoto, !photo.isVideo { _ = quickFrame(for: photo, key: FrameLoader.key(for: photo)) }
         } else {
             Perf.end(token)
@@ -1281,7 +1264,7 @@ final class LoupeController {
 
     private func confirm(phrase: String, token: Perf.Token) {
         cullPulse += 1
-        endAtNextDisplayFrame(token)
+        FrameTicker.endAtNextDisplayFrame(token, on: host)
         announce(phrase)
     }
 
@@ -1289,35 +1272,5 @@ final class LoupeController {
         NSAccessibility.post(element: host.map { $0 as Any } ?? NSApp as Any, notification: .announcementRequested, userInfo: [
             .announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
-    }
-
-    /// Ends the interval on the first display-link tick after the state change, i.e. the next display frame.
-    private func endAtNextDisplayFrame(_ token: Perf.Token) {
-        guard let host, host.window != nil else { Perf.end(token); return }
-        let ticker = FrameTicker(token)
-        ticker.link = host.displayLink(target: ticker, selector: #selector(FrameTicker.tick(_:)))
-        ticker.link?.add(to: .main, forMode: .common)
-    }
-}
-
-/// A one-shot display link: ends a signpost interval on its first tick, then stops itself.
-@MainActor
-final class FrameTicker: NSObject {
-    var link: CADisplayLink?
-    private var token: Perf.Token?
-    private var keepAlive: FrameTicker?
-
-    init(_ token: Perf.Token) {
-        self.token = token
-        super.init()
-        keepAlive = self
-    }
-
-    @objc func tick(_ link: CADisplayLink) {
-        if let token { Perf.end(token) }
-        token = nil
-        link.invalidate()
-        self.link = nil
-        keepAlive = nil
     }
 }

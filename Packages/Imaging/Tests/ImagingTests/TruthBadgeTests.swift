@@ -53,3 +53,14 @@ private func badge(_ source: TruthBadge.Source, percent: Int = 31, fit: Bool = t
     #expect(badge(.loadingFullSize, percent: 100, fit: false) == TruthBadge(text: "Loading full size", isWarning: true))
     #expect(badge(.loadingFullSize, percent: 300, fit: false) == TruthBadge(text: "Loading full size", isWarning: true))
 }
+
+@Test func previewSourceClassifiesAllCombinations() {
+    #expect(TruthBadge.Source.previewSource(showsRaw: false, isPair: false, developing: false) == .file)
+    #expect(TruthBadge.Source.previewSource(showsRaw: false, isPair: false, developing: true) == .file)
+    #expect(TruthBadge.Source.previewSource(showsRaw: false, isPair: true, developing: false) == .cameraJPEG)
+    #expect(TruthBadge.Source.previewSource(showsRaw: false, isPair: true, developing: true) == .cameraJPEG)
+    #expect(TruthBadge.Source.previewSource(showsRaw: true, isPair: false, developing: false) == .preview)
+    #expect(TruthBadge.Source.previewSource(showsRaw: true, isPair: true, developing: false) == .preview)
+    #expect(TruthBadge.Source.previewSource(showsRaw: true, isPair: false, developing: true) == .developing)
+    #expect(TruthBadge.Source.previewSource(showsRaw: true, isPair: true, developing: true) == .developing)
+}

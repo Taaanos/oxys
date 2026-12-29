@@ -9,16 +9,14 @@ final class LoupeLivePhotoController {
     static let autoplayDwell: Duration = .milliseconds(120)
 
     private(set) var state: LivePhotoPlaybackState = .idle
-    private(set) var player: AVPlayer?
+    private let managedPlayer = ManagedAVPlayer()
+    var player: AVPlayer? { managedPlayer.player }
 
     var isOverlayVisible: Bool {
         state.isOverlayVisible && player != nil
     }
 
     @ObservationIgnored private var dwellTask: Task<Void, Never>?
-    @ObservationIgnored private var prepareTask: Task<Void, Never>?
-    @ObservationIgnored private var statusObservation: NSKeyValueObservation?
-    @ObservationIgnored private var endObserver: Any?
 
     func select(photo: Photo, autoplay: Bool, isFit: Bool) {
         guard let video = photo.livePhotoVideo else {
@@ -90,93 +88,41 @@ final class LoupeLivePhotoController {
     }
 
     private func stopPlayerOnly() {
-        prepareTask?.cancel()
-        prepareTask = nil
-        statusObservation?.invalidate()
-        statusObservation = nil
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
-        player?.pause()
-        player?.replaceCurrentItem(with: nil)
-        player = nil
+        managedPlayer.tearDown()
     }
 
     private func pauseAndSeekToStart() {
-        player?.pause()
-        player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+        managedPlayer.pauseAndSeekToStart()
     }
 
     private func replaySilentFromStart() {
-        guard let player else { return }
-        player.isMuted = true
-        player.volume = 0
-        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
-            MainActor.assumeIsolated {
-                guard finished, let self, let player, self.player === player, self.state.isPlaying else { return }
-                player.isMuted = true
-                player.volume = 0
-                player.play()
-            }
+        managedPlayer.replayMutedFromStart { [weak self] in
+            self?.state.isPlaying == true
         }
     }
 
     private func prepareSilentPlayer(for videoURL: URL) {
-        stopPlayerOnly()
-        prepareTask = Task { @MainActor [weak self] in
-            let asset = AVURLAsset(url: videoURL)
-            let isPlayable = (try? await asset.load(.isPlayable)) ?? false
-            let tracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
-
-            guard let self, !Task.isCancelled, self.state.videoURL == videoURL else { return }
-            guard isPlayable, !tracks.isEmpty else {
-                let effects = self.state.handle(.playerFailed(videoURL: videoURL))
-                self.run(effects)
-                return
-            }
-
-            let item = AVPlayerItem(asset: asset)
-            let avPlayer = AVPlayer(playerItem: item)
-            avPlayer.isMuted = true
-            avPlayer.volume = 0
-            avPlayer.actionAtItemEnd = .pause
-
-            self.endObserver = NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.didPlayToEndTimeNotification,
-                object: item,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
+        managedPlayer.prepare(
+            url: videoURL,
+            configuration: .init(muted: true, requiresDuration: false, progressIntervalSeconds: nil),
+            callbacks: .init(
+                onReady: { [weak self] _ in
+                    guard let self, self.state.videoURL == videoURL else { return }
+                    let effects = self.state.handle(.playerReady(videoURL: videoURL))
+                    self.run(effects)
+                },
+                onFailed: { [weak self] _ in
+                    guard let self, self.state.videoURL == videoURL else { return }
+                    let effects = self.state.handle(.playerFailed(videoURL: videoURL))
+                    self.run(effects)
+                },
+                onReachedEnd: { [weak self] in
                     guard let self, self.state.videoURL == videoURL else { return }
                     let effects = self.state.handle(.playerReachedEnd(videoURL: videoURL))
                     self.run(effects)
-                }
-            }
-
-            self.player = avPlayer
-
-            self.statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.state.videoURL == videoURL, self.player === avPlayer else { return }
-                    switch observed.status {
-                    case .readyToPlay:
-                        self.statusObservation?.invalidate()
-                        self.statusObservation = nil
-                        let effects = self.state.handle(.playerReady(videoURL: videoURL))
-                        self.run(effects)
-                    case .failed:
-                        self.statusObservation?.invalidate()
-                        self.statusObservation = nil
-                        let effects = self.state.handle(.playerFailed(videoURL: videoURL))
-                        self.run(effects)
-                    case .unknown:
-                        break
-                    @unknown default:
-                        break
-                    }
-                }
-            }
-        }
+                },
+                onProgress: nil
+            )
+        )
     }
 }

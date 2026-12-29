@@ -62,7 +62,7 @@ final class ComparePane {
         var overlayPixelSource: OverlayPixelSource? {
             switch self {
             case .empty, .failed: nil
-            case .preview(let photo, _, _): photo.format.isRaw ? .preview : .file
+            case .preview(let photo, _, _): OverlayPixelSource(showsRaw: photo.format.isRaw, isPair: false, developed: false)
             case .raw: .raw
             }
         }
@@ -96,8 +96,7 @@ final class ComparePane {
             guard let canvas, canvas !== oldValue else { return }
             canvas.onZoomChange = { [weak self] in self?.zoomInfo = $0 }
             canvas.onClippingStats = { [weak self] in self?.clippingStats = $0 }
-            canvas.focusAnchor = exif?.maker?.focusAnchor.map { CGPoint(x: $0.x, y: $0.y) }
-            canvas.setFocusMarks(LoupeController.focusMarks(from: exif), redraw: false)
+            canvas.applyFocusMetadata(exif, redraw: false)
             configure?(canvas)
             canvas.setAccessibilityLabel(accessibilityName)
             if let frame = content.previewFrame {
@@ -124,14 +123,12 @@ final class ComparePane {
         switch content {
         case .empty, .failed: return nil
         case .preview(let photo, let frame, let developing):
-            let s: TruthBadge.Source = !photo.format.isRaw ? .file : developing ? .developing : .preview
+            let s = TruthBadge.Source.previewSource(showsRaw: photo.format.isRaw, isPair: false, developing: developing)
             (pixels, source) = (LoupeController.PixelSize(width: frame.width, height: frame.height), s)
         case .raw(_, _, let px, _):
             (pixels, source) = (px, .raw)
         }
-        return TruthBadge.make(source: source, percent: zoom.percent, isFit: zoom.level.isFit,
-                               longEdge: pixels.longEdge,
-                               sensorLongEdge: RawPolicy.longEdge(ofDimensions: exif?.dimensions))
+        return TruthBadge.make(source: source, zoom: zoom, longEdge: pixels.longEdge, exif: exif)
     }
 
     var accessibilityName: String {
@@ -172,8 +169,7 @@ final class ComparePane {
                 content = .preview(photo: photo, frame: loaded)
                 self.exif = exif
                 exifLoaded = true
-                canvas?.focusAnchor = exif?.maker?.focusAnchor.map { CGPoint(x: $0.x, y: $0.y) }
-                canvas?.setFocusMarks(LoupeController.focusMarks(from: exif), redraw: false)
+                canvas?.applyFocusMetadata(exif, redraw: false)
                 folder.setPreview(PreviewInfo(pixelWidth: loaded.width, pixelHeight: loaded.height), for: photo.url)
                 canvas?.setAccessibilityLabel(accessibilityName)
                 canvas?.show(loaded.image, keyToFrame: token)
@@ -186,8 +182,7 @@ final class ComparePane {
                 self.exif = exif
                 exifLoaded = true
                 zoomInfo = nil
-                canvas?.focusAnchor = nil
-                canvas?.setFocusMarks([], redraw: false)
+                canvas?.applyFocusMetadata(nil, redraw: false)
                 canvas?.setAccessibilityLabel(accessibilityName)
                 canvas?.show(nil, keyToFrame: token)
             }
@@ -204,13 +199,10 @@ final class ComparePane {
         guard case .preview(let photo, let previewFrame, developing: false) = content, photo.format.isRaw, canvas != nil else { return nil }
         content = .preview(photo: photo, frame: previewFrame, developing: true)
         let key = FrameLoader.compareKey(for: photo)
-        let minLongEdge = max(512, max(previewFrame.width, previewFrame.height))
+        let previewLongEdge = max(previewFrame.width, previewFrame.height)
         let lens = LoupeController.lensCorrection
         let task = Task { [weak self] in
-            let result: Result<LoupeFrame?, any Error>
-            do {
-                result = .success(try await cache.develop(key) { try FrameLoader.develop($0, minLongEdge: minLongEdge, lensCorrection: lens) })
-            } catch { result = .failure(error) }
+            let result = await cache.developFrame(for: key, previewLongEdge: previewLongEdge, lensCorrection: lens)
             guard let self, !Task.isCancelled, shown?.url == photo.url else { return }
             developTask = nil
             switch result {
@@ -266,8 +258,7 @@ final class ComparePane {
         zoomInfo = nil
         exif = nil
         exifLoaded = false
-        canvas?.focusAnchor = nil
-        canvas?.setFocusMarks([], redraw: false)
+        canvas?.applyFocusMetadata(nil, redraw: false)
         canvas?.show(nil)
     }
 
@@ -694,28 +685,12 @@ final class CompareController {
 
     private func confirm(side: ComparePair.Side, phrase: String, token: Perf.Token) {
         cullPulse[side] += 1
-        endAtNextDisplayFrame(token)
+        FrameTicker.endAtNextDisplayFrame(token, on: NSApp.keyWindow?.contentView)
         announce(phrase)
     }
 
     private func announce(_ phrase: String) {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: phrase, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-    }
-
-    /// Ends the interval on the first display-link tick after the state change, i.e. the next display frame.
-    private func endAtNextDisplayFrame(_ token: Perf.Token) {
-        guard let view = NSApp.keyWindow?.contentView else { Perf.end(token); return }
-        let ticker = FrameTicker(token)
-        ticker.link = view.displayLink(target: ticker, selector: #selector(FrameTicker.tick(_:)))
-        ticker.link?.add(to: .main, forMode: .common)
-    }
-}
-
-private extension Optional where Wrapped == Perf.Token {
-    /// Hands the token to the first caller; later callers get nil.
-    mutating func take() -> Perf.Token? {
-        defer { self = nil }
-        return self
     }
 }

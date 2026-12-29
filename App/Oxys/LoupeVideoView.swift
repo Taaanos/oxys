@@ -199,9 +199,8 @@ private final class PlayerHostView: NSView {
     var onSwipe: (@MainActor (Int) -> Void)?
     var onPinchToGrid: (@MainActor () -> Void)?
 
-    private var swipeTracker = SwipeTracker()
-    private var pinchTracker = PinchNavigationTracker()
-    private var dragOrigin: CGPoint?
+    private var gestureRouter = TrackpadGestureRouter()
+    private var dragTracker = LoupeDragTracker()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -223,52 +222,36 @@ private final class PlayerHostView: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        onContextMenu?()
+        _ = dragTracker.end()
+        return onContextMenu?()
     }
 
     override func mouseDown(with event: NSEvent) {
-        dragOrigin = convert(event.locationInWindow, from: nil)
+        let point = convert(event.locationInWindow, from: nil)
+        _ = dragTracker.mouseDown(isFit: true, canDragFile: onBeginFileDrag != nil, spaceHeld: false, at: point)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let origin = dragOrigin, let onBeginFileDrag else { return }
         let point = convert(event.locationInWindow, from: nil)
-        let dx = point.x - origin.x
-        let dy = point.y - origin.y
-        if hypot(dx, dy) >= 6 {
-            dragOrigin = nil
-            _ = onBeginFileDrag(event, self)
+        let actions = dragTracker.mouseDragged(to: point, delta: CGPoint(x: event.deltaX, y: event.deltaY))
+        for action in actions {
+            if case .beginFileDrag = action {
+                _ = onBeginFileDrag?(event, self)
+            }
         }
     }
 
     override func mouseUp(with event: NSEvent) {
-        dragOrigin = nil
+        _ = dragTracker.end()
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard event.hasPreciseScrollingDeltas, let onSwipe, let phase = gesturePhase(event.phase) else { return }
-        if let step = swipeTracker.update(phase: phase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
-                                          isMomentum: event.momentumPhase != []) {
-            onSwipe(step)
-        }
+        guard let onSwipe, let step = gestureRouter.handleScrollWheel(event) else { return }
+        onSwipe(step)
     }
 
     override func magnify(with event: NSEvent) {
-        guard let onPinchToGrid, let phase = gesturePhase(event.phase) else { return }
-        if event.magnification <= 0 || phase != .changed {
-            if pinchTracker.update(phase: phase, magnification: event.magnification) == -1 {
-                onPinchToGrid()
-            }
-        } else {
-            pinchTracker.reset()
-        }
-    }
-
-    private func gesturePhase(_ phase: NSEvent.Phase) -> SwipeTracker.Phase? {
-        if phase.contains(.began) || phase.contains(.mayBegin) { return .began }
-        if phase.contains(.changed) { return .changed }
-        if phase.contains(.ended) { return .ended }
-        if phase.contains(.cancelled) { return .cancelled }
-        return nil
+        guard let onPinchToGrid, gestureRouter.handlePinchIn(event) else { return }
+        onPinchToGrid()
     }
 }

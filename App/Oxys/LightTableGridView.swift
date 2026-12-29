@@ -54,7 +54,7 @@ private final class LightTableCollectionView: NSCollectionView {
     var onDropExited: (() -> Void)?
     var onPinchToPreview: ((NSPoint) -> Void)?
     var onBackgroundClick: (() -> Void)?
-    private var pinchTracker = PinchNavigationTracker()
+    private var gestureRouter = TrackpadGestureRouter()
 
     override func mouseDown(with event: NSEvent) {
         resignTransientFocus()
@@ -67,12 +67,7 @@ private final class LightTableCollectionView: NSCollectionView {
     }
 
     override func magnify(with event: NSEvent) {
-        let phase: SwipeTracker.Phase? =
-            event.phase.contains(.began) || event.phase.contains(.mayBegin) ? .began :
-            event.phase.contains(.changed) ? .changed :
-            event.phase.contains(.ended) ? .ended :
-            event.phase.contains(.cancelled) ? .cancelled : nil
-        if let phase, pinchTracker.update(phase: phase, magnification: event.magnification) == 1 {
+        if gestureRouter.handlePinchOut(event) {
             onPinchToPreview?(convert(event.locationInWindow, from: nil))
             return
         }

@@ -102,3 +102,45 @@ public struct PinchNavigationTracker: Sendable {
         }
     }
 }
+
+/// Pure trackpad gesture router combining horizontal swipe and pinch navigation tracking.
+public struct TrackpadGestureRouter: Sendable {
+    private var swipeTracker: SwipeTracker
+    private var pinchTracker: PinchNavigationTracker
+
+    public init(swipeThreshold: CGFloat = 40, pinchThreshold: CGFloat = 0.22) {
+        swipeTracker = SwipeTracker(threshold: swipeThreshold)
+        pinchTracker = PinchNavigationTracker(threshold: pinchThreshold)
+    }
+
+    public mutating func resetSwipe() {
+        swipeTracker.reset()
+    }
+
+    public mutating func resetPinch() {
+        pinchTracker.reset()
+    }
+
+    public mutating func reset() {
+        swipeTracker.reset()
+        pinchTracker.reset()
+    }
+
+    public mutating func handleSwipe(phase: SwipeTracker.Phase?, dx: CGFloat, dy: CGFloat, isPrecise: Bool, isMomentum: Bool) -> Int? {
+        guard isPrecise, let phase else { return nil }
+        return swipeTracker.update(phase: phase, dx: dx, dy: dy, isMomentum: isMomentum)
+    }
+
+    public mutating func handlePinchIn(phase: SwipeTracker.Phase?, magnification: CGFloat) -> Bool {
+        guard let phase, magnification <= 0 || phase != .changed else {
+            pinchTracker.reset()
+            return false
+        }
+        return pinchTracker.update(phase: phase, magnification: magnification) == -1
+    }
+
+    public mutating func handlePinchOut(phase: SwipeTracker.Phase?, magnification: CGFloat) -> Bool {
+        guard let phase else { return false }
+        return pinchTracker.update(phase: phase, magnification: magnification) == 1
+    }
+}

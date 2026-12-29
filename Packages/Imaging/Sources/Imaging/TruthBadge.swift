@@ -16,6 +16,14 @@ public struct TruthBadge: Equatable, Sendable {
         case cameraJPEG
         /// A screen-size frame (P-03) is up while the full-size preview loads. Fine at Fit, a stretched picture past it.
         case loadingFullSize
+
+        /// Classifies the non-developed image source for truth badges.
+        public static func previewSource(showsRaw: Bool, isPair: Bool, developing: Bool) -> Source {
+            if !showsRaw {
+                return isPair ? .cameraJPEG : .file
+            }
+            return developing ? .developing : .preview
+        }
     }
 
     public var text: String

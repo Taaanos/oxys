@@ -31,8 +31,7 @@ final class SlideshowClickView: NSView {
     var onSwipe: (@MainActor (Int) -> Void)?
     var onPinchToExit: (@MainActor () -> Void)?
 
-    private var swipeTracker = SwipeTracker()
-    private var pinchTracker = PinchNavigationTracker()
+    private var gestureRouter = TrackpadGestureRouter()
 
     override var acceptsFirstResponder: Bool { false }
 
@@ -49,20 +48,13 @@ final class SlideshowClickView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard event.hasPreciseScrollingDeltas, let phase = Self.gesturePhase(event.phase) else { return }
-        if let step = swipeTracker.update(phase: phase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
-                                          isMomentum: event.momentumPhase != []) {
+        if let step = gestureRouter.handleScrollWheel(event) {
             onSwipe?(step)
         }
     }
 
     override func magnify(with event: NSEvent) {
-        guard let phase = Self.gesturePhase(event.phase),
-              event.magnification <= 0 || phase != .changed else {
-            pinchTracker.reset()
-            return
-        }
-        if pinchTracker.update(phase: phase, magnification: event.magnification) == -1 {
+        if gestureRouter.handlePinchIn(event) {
             onPinchToExit?()
         }
     }
@@ -73,14 +65,6 @@ final class SlideshowClickView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         bounds.contains(convert(point, from: superview)) ? self : nil
-    }
-
-    private static func gesturePhase(_ phase: NSEvent.Phase) -> SwipeTracker.Phase? {
-        if phase.contains(.began) || phase.contains(.mayBegin) { return .began }
-        if phase.contains(.changed) { return .changed }
-        if phase.contains(.ended) { return .ended }
-        if phase.contains(.cancelled) { return .cancelled }
-        return nil
     }
 }
 

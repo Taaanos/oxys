@@ -22,14 +22,10 @@ final class LoupeVideoController {
 
     private(set) var state: VideoPlaybackState = .idle
     private(set) var posterImage: CGImage?
-    private(set) var player: AVPlayer?
+    private let managedPlayer = ManagedAVPlayer()
+    var player: AVPlayer? { managedPlayer.player }
 
     @ObservationIgnored private var posterTask: Task<Void, Never>?
-    @ObservationIgnored private var prepareTask: Task<Void, Never>?
-    @ObservationIgnored private var timeObserver: Any?
-    @ObservationIgnored private var timeObserverPlayer: AVPlayer?
-    @ObservationIgnored private var endObserver: Any?
-    @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var onPosterReady: (() -> Void)?
 
     func select(_ photo: Photo, screenEdge: Int, onPosterReady: (() -> Void)? = nil) {
@@ -82,39 +78,19 @@ final class LoupeVideoController {
             case .prepareAndSeek(let url, _):
                 preparePlayer(for: url)
             case .play:
-                player?.play()
+                managedPlayer.play()
             case .pause:
-                player?.pause()
+                managedPlayer.pause()
             case .seek(let seconds):
-                let cmTime = CMTime(seconds: max(seconds, 0), preferredTimescale: 600)
-                player?.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero)
+                managedPlayer.seek(to: seconds)
             }
         }
-    }
-
-    private func tearDownPlayer() {
-        prepareTask?.cancel()
-        prepareTask = nil
-        statusObservation?.invalidate()
-        statusObservation = nil
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
-        if let timeObserver, let timeObserverPlayer {
-            timeObserverPlayer.removeTimeObserver(timeObserver)
-        }
-        timeObserver = nil
-        timeObserverPlayer = nil
-        player?.pause()
-        player?.replaceCurrentItem(with: nil)
-        player = nil
     }
 
     private func stopPlayerOnly() {
         posterTask?.cancel()
         posterTask = nil
-        tearDownPlayer()
+        managedPlayer.tearDown()
     }
 
     private func loadPoster(for url: URL, screenEdge: Int) {
@@ -161,75 +137,32 @@ final class LoupeVideoController {
     }
 
     private func preparePlayer(for url: URL) {
-        tearDownPlayer()
-
-        prepareTask = Task { [weak self] in
-            let asset = AVURLAsset(url: url)
-            let isPlayable = (try? await asset.load(.isPlayable)) ?? false
-            let videoTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
-            let cmDuration = try? await asset.load(.duration)
-            let duration = cmDuration.flatMap { VideoDuration(seconds: CMTimeGetSeconds($0)) }
-
-            guard let self, !Task.isCancelled, self.state.url == url else { return }
-
-            guard isPlayable, !videoTracks.isEmpty, let duration else {
-                let effects = self.state.handle(.playerFailed(url: url, reason: "This video codec isn’t supported by macOS."))
-                self.run(effects, screenEdge: 1600)
-                return
-            }
-
-            let item = AVPlayerItem(asset: asset)
-            let avPlayer = AVPlayer(playerItem: item)
-            avPlayer.actionAtItemEnd = .pause
-
-            self.endObserver = NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.didPlayToEndTimeNotification,
-                object: item,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
+        managedPlayer.prepare(
+            url: url,
+            configuration: .init(muted: false, requiresDuration: true, progressIntervalSeconds: 1.0 / 15.0),
+            callbacks: .init(
+                onReady: { [weak self] duration in
+                    guard let self, self.state.url == url, let duration else { return }
+                    let effects = self.state.handle(.playerReady(url: url, duration: duration))
+                    self.run(effects, screenEdge: 1600)
+                },
+                onFailed: { [weak self] message in
+                    guard let self, self.state.url == url else { return }
+                    let effects = self.state.handle(.playerFailed(url: url, reason: message))
+                    self.run(effects, screenEdge: 1600)
+                },
+                onReachedEnd: { [weak self] in
                     guard let self, self.state.url == url else { return }
                     let effects = self.state.handle(.playerReachedEnd(url: url))
                     self.run(effects, screenEdge: 1600)
-                }
-            }
-
-            let interval = CMTime(seconds: 1.0 / 15.0, preferredTimescale: 600)
-            self.timeObserverPlayer = avPlayer
-            self.timeObserver = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-                MainActor.assumeIsolated {
+                },
+                onProgress: { [weak self] seconds in
                     guard let self, self.state.url == url else { return }
-                    let seconds = CMTimeGetSeconds(time)
                     let effects = self.state.handle(.playerProgress(url: url, seconds: seconds))
                     self.run(effects, screenEdge: 1600)
                 }
-            }
-
-            self.player = avPlayer
-
-            self.statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] observedItem, _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.state.url == url, self.player === avPlayer else { return }
-                    switch observedItem.status {
-                    case .readyToPlay:
-                        self.statusObservation?.invalidate()
-                        self.statusObservation = nil
-                        let effects = self.state.handle(.playerReady(url: url, duration: duration))
-                        self.run(effects, screenEdge: 1600)
-                    case .failed:
-                        self.statusObservation?.invalidate()
-                        self.statusObservation = nil
-                        let message = observedItem.error?.localizedDescription ?? "This video codec isn’t supported by macOS."
-                        let effects = self.state.handle(.playerFailed(url: url, reason: message))
-                        self.run(effects, screenEdge: 1600)
-                    case .unknown:
-                        break
-                    @unknown default:
-                        break
-                    }
-                }
-            }
-        }
+            )
+        )
     }
 
     private nonisolated static func decodePoster(url: URL, maxEdge: Int) async -> PosterResult {

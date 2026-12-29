@@ -9,26 +9,24 @@ import Metal
 /// question marks every noisy photo from edge to edge.
 // SAFETY: `MTLTexture` resources are immutable references; `pyramidThreshold` is mutated only on the owning serial queue/main actor during rebuild.
 final class PeakingMask: @unchecked Sendable {
-    let texture: any MTLTexture
-    /// One view per level, for writing the pyramid.
-    let levelViews: [any MTLTexture]
+    let pyramid: OverlayPyramidTexture
     /// What it was made from. Held, so a new picture can never be taken for this one when memory is reused.
     let source: any MTLTexture
     let mode: PeakingMode
     /// The stored threshold the counts above level 0 were made with.
     var pyramidThreshold: Float
+
+    var texture: any MTLTexture { pyramid.texture }
+    /// One view per level, for writing the pyramid.
+    var levelViews: [any MTLTexture] { pyramid.levelViews }
     /// What the texture counts in ``OverlayMemory`` (P-06); shared with a mask that reuses the texture.
-    let allocation: OverlayMemory.Allocation
+    var allocation: OverlayMemory.Allocation { pyramid.allocation }
+    var width: Int { pyramid.width }
+    var height: Int { pyramid.height }
+    var levels: Int { pyramid.levels }
 
-    var width: Int { texture.width }
-    var height: Int { texture.height }
-    var levels: Int { texture.mipmapLevelCount }
-
-    init(texture: any MTLTexture, levelViews: [any MTLTexture], source: any MTLTexture, mode: PeakingMode, pyramidThreshold: Float,
-         allocation: OverlayMemory.Allocation? = nil) {
-        self.allocation = allocation ?? OverlayMemory.Allocation(texture)
-        self.texture = texture
-        self.levelViews = levelViews
+    init(pyramid: OverlayPyramidTexture, source: any MTLTexture, mode: PeakingMode, pyramidThreshold: Float) {
+        self.pyramid = pyramid
         self.source = source
         self.mode = mode
         self.pyramidThreshold = pyramidThreshold
@@ -53,7 +51,7 @@ struct PeakParams {
 // SAFETY: Immutable `MTLDevice` and compiled Metal pipeline states, which are thread-safe.
 final class PeakingGPU: @unchecked Sendable {
     /// The mask has at most this many levels; 8 covers a screen pixel standing for 128 source pixels across.
-    static let maxLevels = 8
+    static let maxLevels = OverlayPyramidTexture.maxLevels
 
     let device: any MTLDevice
     private let edges: any MTLComputePipelineState
@@ -72,21 +70,15 @@ final class PeakingGPU: @unchecked Sendable {
               let edges = try? device.makeComputePipelineState(function: edgesFunction),
               let fine = try? device.makeComputePipelineState(function: fineFunction),
               let countFirst = try? device.makeComputePipelineState(function: countFirstFunction),
-              let countNext = try? device.makeComputePipelineState(function: countNextFunction)
+              let countNext = try? device.makeComputePipelineState(function: countNextFunction),
+              let overlay = OverlayPyramidTexture.makeOverlayPipeline(device: device, vertex: vertex, fragment: fragment, pixelFormat: pixelFormat)
         else { return nil }
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = vertex
-        descriptor.fragmentFunction = fragment
-        descriptor.colorAttachments[0].pixelFormat = pixelFormat
-        guard let overlay = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
         (self.device, self.edges, self.fine, self.countFirst, self.countNext, self.overlay) = (device, edges, fine, countFirst, countNext, overlay)
     }
 
     /// Levels for a picture of this size: down to 1x1, at most ``maxLevels``.
     static func levelCount(width: Int, height: Int) -> Int {
-        var levels = 1, edge = max(width, height)
-        while edge > 1, levels < maxLevels { edge >>= 1; levels += 1 }
-        return levels
+        OverlayPyramidTexture.levelCount(width: width, height: height)
     }
 
     /// A mask for `image`, made in `buffer` before whatever the buffer draws. `previous` donates its texture when the
@@ -94,25 +86,14 @@ final class PeakingGPU: @unchecked Sendable {
     func makeMask(for image: PreparedImage, mode: PeakingMode, threshold: Float, reusing previous: PeakingMask?, in buffer: any MTLCommandBuffer) -> PeakingMask? {
         let source = image.texture
         let width = source.width, height = source.height
-        let levels = Self.levelCount(width: width, height: height)
-        let mask: PeakingMask
-        if let previous, previous.width == width, previous.height == height, previous.levels == levels {
-            mask = PeakingMask(texture: previous.texture, levelViews: previous.levelViews, source: source, mode: mode, pyramidThreshold: threshold,
-                               allocation: previous.allocation)
-        } else {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: width, height: height, mipmapped: levels > 1)
-            descriptor.mipmapLevelCount = levels
-            descriptor.usage = [.shaderRead, .shaderWrite, .pixelFormatView]
-            descriptor.storageMode = .private
-            guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
-            var views: [any MTLTexture] = []
-            for level in 0..<levels {
-                guard let view = texture.makeTextureView(pixelFormat: .r8Unorm, textureType: .type2D,
-                                                         levels: level..<(level + 1), slices: 0..<1) else { return nil }
-                views.append(view)
-            }
-            mask = PeakingMask(texture: texture, levelViews: views, source: source, mode: mode, pyramidThreshold: threshold)
-        }
+        guard let pyramid = OverlayPyramidTexture.makeOrReuse(
+            device: device,
+            pixelFormat: .r8Unorm,
+            width: width,
+            height: height,
+            reusing: previous?.pyramid
+        ) else { return nil }
+        let mask = PeakingMask(pyramid: pyramid, source: source, mode: mode, pyramidThreshold: threshold)
         guard let encoder = buffer.makeComputeCommandEncoder() else { return nil }
         encoder.label = "Focus peaking mask"
         encoder.setComputePipelineState(mode == .edges ? edges : fine)
@@ -152,10 +133,7 @@ final class PeakingGPU: @unchecked Sendable {
                                 threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
     }
 
-    static let shaderSource = """
-    #include <metal_stdlib>
-    using namespace metal;
-
+    static let shaderSource = OverlayShaderCommon.header + """
     // Luma of the encoded values, with the same Rec. 709 weights as the histogram. Edges of the picture repeat.
     static float lumaAt(texture2d<float, access::read> img, int2 p) {
         int2 size = int2(img.get_width(), img.get_height());
@@ -177,6 +155,17 @@ final class PeakingGPU: @unchecked Sendable {
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 
+    // 3 x 3 binomial smoothing into the 18 x 18 interior tile shared by both edge and fine kernels.
+    static void smoothTile(threadgroup const float *tile, threadgroup float *smooth, uint2 local) {
+        for (uint i = local.y * tileSide + local.x; i < smoothSide * smoothSide; i += tileSide * tileSide) {
+            uint c = (i / smoothSide + 1) * lumaSide + (i % smoothSide + 1);
+            smooth[i] = (tile[c - lumaSide - 1] + 2.0 * tile[c - lumaSide] + tile[c - lumaSide + 1]
+                       + 2.0 * tile[c - 1] + 4.0 * tile[c] + 2.0 * tile[c + 1]
+                       + tile[c + lumaSide - 1] + 2.0 * tile[c + lumaSide] + tile[c + lumaSide + 1]) / 16.0;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
     // The mask stores the square root of the strength, which is a luma step: a clean jump of d between two
     // neighbors reads d in both kernels.
     static void store(texture2d<float, access::write> out, uint2 gid, float strength) {
@@ -193,13 +182,7 @@ final class PeakingGPU: @unchecked Sendable {
         threadgroup float tile[lumaSide * lumaSide];
         threadgroup float smooth[smoothSide * smoothSide];
         loadTile(img, tile, group, local);
-        for (uint i = local.y * tileSide + local.x; i < smoothSide * smoothSide; i += tileSide * tileSide) {
-            uint c = (i / smoothSide + 1) * lumaSide + (i % smoothSide + 1);
-            smooth[i] = (tile[c - lumaSide - 1] + 2.0 * tile[c - lumaSide] + tile[c - lumaSide + 1]
-                       + 2.0 * tile[c - 1] + 4.0 * tile[c] + 2.0 * tile[c + 1]
-                       + tile[c + lumaSide - 1] + 2.0 * tile[c + lumaSide] + tile[c + lumaSide + 1]) / 16.0;
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+        smoothTile(tile, smooth, local);
         if (gid.x >= out.get_width() || gid.y >= out.get_height()) return;
         uint c = (local.y + 1) * smoothSide + local.x + 1;
         float tl = smooth[c - smoothSide - 1], t = smooth[c - smoothSide], tr = smooth[c - smoothSide + 1];
@@ -223,13 +206,7 @@ final class PeakingGPU: @unchecked Sendable {
         threadgroup float tile[lumaSide * lumaSide];
         threadgroup float smooth[smoothSide * smoothSide];
         loadTile(img, tile, group, local);
-        for (uint i = local.y * tileSide + local.x; i < smoothSide * smoothSide; i += tileSide * tileSide) {
-            uint c = (i / smoothSide + 1) * lumaSide + (i % smoothSide + 1);
-            smooth[i] = (tile[c - lumaSide - 1] + 2.0 * tile[c - lumaSide] + tile[c - lumaSide + 1]
-                       + 2.0 * tile[c - 1] + 4.0 * tile[c] + 2.0 * tile[c + 1]
-                       + tile[c + lumaSide - 1] + 2.0 * tile[c + lumaSide] + tile[c + lumaSide + 1]) / 16.0;
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+        smoothTile(tile, smooth, local);
         if (gid.x >= out.get_width() || gid.y >= out.get_height()) return;
         uint c = (local.y + 1) * smoothSide + local.x + 1;
         float around = smooth[c - smoothSide - 1] + smooth[c - smoothSide] + smooth[c - smoothSide + 1]
@@ -243,15 +220,12 @@ final class PeakingGPU: @unchecked Sendable {
                                texture2d<float, access::write> dst [[texture(1)]],
                                constant float &threshold [[buffer(0)]],
                                uint2 gid [[thread_position_in_grid]]) {
-        uint dw = dst.get_width(), dh = dst.get_height();
-        if (gid.x >= dw || gid.y >= dh) return;
-        uint sw = src.get_width(), sh = src.get_height();
-        uint x0 = min(gid.x * 2, sw - 1), y0 = min(gid.y * 2, sh - 1);
-        uint x1 = gid.x == dw - 1 ? sw - 1 : min(x0 + 1, sw - 1);
-        uint y1 = gid.y == dh - 1 ? sh - 1 : min(y0 + 1, sh - 1);
+        uint2 dstSize = uint2(dst.get_width(), dst.get_height());
+        if (gid.x >= dstSize.x || gid.y >= dstSize.y) return;
+        ReduceBounds b = overlayReduceBounds(gid, uint2(src.get_width(), src.get_height()), dstSize);
         float count = 0;
-        for (uint y = y0; y <= y1; y++) {
-            for (uint x = x0; x <= x1; x++) count += src.read(uint2(x, y)).r >= threshold ? 1.0 : 0.0;
+        for (uint y = b.y0; y <= b.y1; y++) {
+            for (uint x = b.x0; x <= b.x1; x++) count += src.read(uint2(x, y)).r >= threshold ? 1.0 : 0.0;
         }
         dst.write(float4(count / 255.0, 0, 0, 0), gid);
     }
@@ -261,23 +235,16 @@ final class PeakingGPU: @unchecked Sendable {
                               texture2d<float, access::write> dst [[texture(1)]],
                               constant float &threshold [[buffer(0)]],
                               uint2 gid [[thread_position_in_grid]]) {
-        uint dw = dst.get_width(), dh = dst.get_height();
-        if (gid.x >= dw || gid.y >= dh) return;
-        uint sw = src.get_width(), sh = src.get_height();
-        uint x0 = min(gid.x * 2, sw - 1), y0 = min(gid.y * 2, sh - 1);
-        uint x1 = gid.x == dw - 1 ? sw - 1 : min(x0 + 1, sw - 1);
-        uint y1 = gid.y == dh - 1 ? sh - 1 : min(y0 + 1, sh - 1);
+        uint2 dstSize = uint2(dst.get_width(), dst.get_height());
+        if (gid.x >= dstSize.x || gid.y >= dstSize.y) return;
+        ReduceBounds b = overlayReduceBounds(gid, uint2(src.get_width(), src.get_height()), dstSize);
         float sum = 0;
-        for (uint y = y0; y <= y1; y++) {
-            for (uint x = x0; x <= x1; x++) sum += src.read(uint2(x, y)).r;
+        for (uint y = b.y0; y <= b.y1; y++) {
+            for (uint x = b.x0; x <= b.x1; x++) sum += src.read(uint2(x, y)).r;
         }
         dst.write(float4(min(sum, 1.0), 0, 0, 0), gid);
     }
 
-    struct VertexOut {
-        float4 position [[position]];
-        float2 uv;
-    };
     struct PeakParams {
         float4 color;
         float threshold;
@@ -291,32 +258,13 @@ final class PeakingGPU: @unchecked Sendable {
     // and paints when some point has at least 1/10 of the block's pixels, and at least 3.
     fragment float4 peakingFragment(VertexOut in [[stage_in]], texture2d<float, access::read> mask [[texture(0)]],
                                     constant PeakParams &p [[buffer(0)]]) {
-        float2 base = float2(mask.get_width(), mask.get_height());
-        float2 ext = (abs(dfdx(in.uv)) + abs(dfdy(in.uv))) * base;
-        float footprint = max(ext.x, ext.y);
-        uint lod = 0;
-        float reach = 0;
-        int taps = 0;
-        if (footprint > 1.0001) {
-            lod = min(uint(floor(log2(footprint))), p.levels - 1);
-            reach = 0.5 * footprint * 0.99;
-            taps = 1;
-        }
-        float2 size = float2(mask.get_width(lod), mask.get_height(lod));
-        float scale = float(1u << lod);
-        float strongest = 0;
-        for (int dy = -taps; dy <= taps; dy++) {
-            for (int dx = -taps; dx <= taps; dx++) {
-                float2 texel = in.uv * base + float2(dx, dy) * reach;
-                uint2 q = uint2(clamp(floor(texel / scale), float2(0), size - 1));
-                strongest = max(strongest, mask.read(q, lod).r);
-            }
-        }
+        FootprintSample sample = sampleOverlayFootprint(mask, in.uv, p.levels);
+        float strongest = sample.maxRG.r;
         bool sharp;
-        if (lod == 0) {
+        if (sample.lod == 0) {
             sharp = strongest >= p.threshold;
         } else {
-            float needed = max(3.0, scale * scale / 10.0);
+            float needed = max(3.0, sample.scale * sample.scale / 10.0);
             sharp = strongest * 255.0 >= needed - 0.5;
         }
         if (!sharp) discard_fragment();

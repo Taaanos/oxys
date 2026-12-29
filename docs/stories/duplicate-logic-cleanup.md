@@ -114,8 +114,8 @@ These stories consolidate verified duplicate logic and fix divergence bugs recor
 - Extract private `render(with token:)`, `encodeOverlay(...)`, and `ClipSpaceRect.ndc(_:in:)` helpers in `Packages/Canvas/` (L-04).
 
 **Acceptance criteria**
-- [ ] `ClippingGPU` and `PeakingGPU` share one pyramid allocator and one shared MSL helper source with all existing `CanvasTests` passing.
-- [ ] All six swipe/pinch views delegate `NSEvent.Phase` conversion to `Packages/Canvas/`.
+- [x] `ClippingGPU` and `PeakingGPU` share one pyramid allocator and one shared MSL helper source with all existing `CanvasTests` passing.
+- [x] All six swipe/pinch views delegate `NSEvent.Phase` conversion to `Packages/Canvas/`.
 - [ ] `CompareScreen` displays `LightTableCornerBadge` when the info strip is hidden, matching `LoupeScreen`.
 - [ ] `make verify` and `make build` pass with zero warnings.
 

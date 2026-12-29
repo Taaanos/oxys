@@ -284,38 +284,20 @@ private struct LightTablePhotoGestureOverlay: NSViewRepresentable {
         var onContextMenu: (@MainActor () -> NSMenu?)?
         var onSwipe: (@MainActor (Int) -> Void)?
         var onPinchToGrid: (@MainActor () -> Void)?
-        private var swipeTracker = SwipeTracker()
-        private var pinchTracker = PinchNavigationTracker()
+        private var gestureRouter = TrackpadGestureRouter()
 
         override func menu(for event: NSEvent) -> NSMenu? {
             onContextMenu?()
         }
 
         override func scrollWheel(with event: NSEvent) {
-            guard event.hasPreciseScrollingDeltas, let onSwipe, let phase = gesturePhase(event.phase) else { return }
-            if let step = swipeTracker.update(phase: phase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
-                                              isMomentum: event.momentumPhase != []) {
-                onSwipe(step)
-            }
+            guard let onSwipe, let step = gestureRouter.handleScrollWheel(event) else { return }
+            onSwipe(step)
         }
 
         override func magnify(with event: NSEvent) {
-            guard let onPinchToGrid, let phase = gesturePhase(event.phase) else { return }
-            if event.magnification <= 0 || phase != .changed {
-                if pinchTracker.update(phase: phase, magnification: event.magnification) == -1 {
-                    onPinchToGrid()
-                }
-            } else {
-                pinchTracker.reset()
-            }
-        }
-
-        private func gesturePhase(_ phase: NSEvent.Phase) -> SwipeTracker.Phase? {
-            if phase.contains(.began) || phase.contains(.mayBegin) { return .began }
-            if phase.contains(.changed) { return .changed }
-            if phase.contains(.ended) { return .ended }
-            if phase.contains(.cancelled) { return .cancelled }
-            return nil
+            guard let onPinchToGrid, gestureRouter.handlePinchIn(event) else { return }
+            onPinchToGrid()
         }
     }
 }

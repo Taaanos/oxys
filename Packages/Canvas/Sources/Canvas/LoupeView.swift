@@ -128,8 +128,7 @@ public final class LoupeView: NSView {
         didSet { if spaceHeld != oldValue { window?.invalidateCursorRects(for: self) } }
     }
     private var dragTracker = LoupeDragTracker()
-    private var swipeTracker = SwipeTracker()
-    private var pinchTracker = PinchNavigationTracker()
+    private var gestureRouter = TrackpadGestureRouter()
     /// Focus peaking (V-06); nil is off. Set with ``setPeaking(_:token:)``.
     public private(set) var peaking: PeakingStyle?
     /// Kept while the overlay is off (P-06), so the next toggle runs no analysis and allocates nothing. Dropped when the
@@ -633,35 +632,23 @@ public final class LoupeView: NSView {
             let dy = event.scrollingDeltaY * unit
             if dy != 0 { zoom(by: exp(dy * 0.01)) }
         } else if zoom != .fit {
-            swipeTracker.reset()
+            gestureRouter.resetSwipe()
             pan(byPoints: CGPoint(x: event.scrollingDeltaX * unit, y: event.scrollingDeltaY * unit))
-        } else if precise, let onSwipe, let phase = Self.gesturePhase(event.phase) {
-            if let step = swipeTracker.update(phase: phase, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
-                                            isMomentum: event.momentumPhase != []) {
-                onSwipe(step)
-            }
+        } else if let onSwipe, let step = gestureRouter.handleScrollWheel(event) {
+            onSwipe(step)
         }
     }
 
     public override func magnify(with event: NSEvent) {
-        if zoom == .fit, let onPinchToGrid, let phase = Self.gesturePhase(event.phase),
-           event.magnification <= 0 || phase != .changed {
-            if pinchTracker.update(phase: phase, magnification: event.magnification) == -1 {
+        if zoom == .fit, let onPinchToGrid {
+            if gestureRouter.handlePinchIn(event) {
                 onPinchToGrid()
                 return
             }
         } else {
-            pinchTracker.reset()
+            gestureRouter.resetPinch()
         }
         zoom(by: 1 + event.magnification)
-    }
-
-    private static func gesturePhase(_ phase: NSEvent.Phase) -> SwipeTracker.Phase? {
-        if phase.contains(.began) || phase.contains(.mayBegin) { return .began }
-        if phase.contains(.changed) { return .changed }
-        if phase.contains(.ended) { return .ended }
-        if phase.contains(.cancelled) { return .cancelled }
-        return nil
     }
 
     public override func mouseDown(with event: NSEvent) {
@@ -915,5 +902,41 @@ struct Quad {
         self.rect = SIMD4(clipX(rect.minX), clipY(rect.minY), clipX(rect.maxX), clipY(rect.maxY))
         func uv(_ p: CGPoint) -> SIMD2<Float> { SIMD2(Float(p.x), Float(p.y)) }
         (uv0, uv1, uv2, uv3) = (uv(map.topLeft), uv(map.topRight), uv(map.bottomLeft), uv(map.bottomRight))
+    }
+}
+
+public extension SwipeTracker.Phase {
+    init?(eventPhase: NSEvent.Phase) {
+        if eventPhase.contains(.began) || eventPhase.contains(.mayBegin) {
+            self = .began
+        } else if eventPhase.contains(.changed) {
+            self = .changed
+        } else if eventPhase.contains(.ended) {
+            self = .ended
+        } else if eventPhase.contains(.cancelled) {
+            self = .cancelled
+        } else {
+            return nil
+        }
+    }
+}
+
+public extension TrackpadGestureRouter {
+    mutating func handleScrollWheel(_ event: NSEvent) -> Int? {
+        handleSwipe(
+            phase: SwipeTracker.Phase(eventPhase: event.phase),
+            dx: event.scrollingDeltaX,
+            dy: event.scrollingDeltaY,
+            isPrecise: event.hasPreciseScrollingDeltas,
+            isMomentum: event.momentumPhase != []
+        )
+    }
+
+    mutating func handlePinchIn(_ event: NSEvent) -> Bool {
+        handlePinchIn(phase: SwipeTracker.Phase(eventPhase: event.phase), magnification: event.magnification)
+    }
+
+    mutating func handlePinchOut(_ event: NSEvent) -> Bool {
+        handlePinchOut(phase: SwipeTracker.Phase(eventPhase: event.phase), magnification: event.magnification)
     }
 }
