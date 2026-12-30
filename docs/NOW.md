@@ -15,7 +15,7 @@ None queued.
 
 ## Open Bugs
 
-- **BUG-08 · Late Live Photo MOV arrival does not pair in Hot Folder** — In `HotFolderTests.lateLivePhotoMOVPairsWithExistingHEIC` (disabled), an incoming `MOV` enters `FolderModel.photos` but `livePhotoPairs` remains empty. Check `LivePhotoMetadata` content-ID reads and `LivePhotoResolutionQueue` during incremental ingestion.
+None.
 
 ## Workflow
 

@@ -25,7 +25,7 @@ Do not interrupt active culling or move the viewport.
 2. Partial or multi-chunk writes wait until file size, mtime, and inode remain unchanged for 250 ms.
 3. Abandoned zero-byte files stop polling after 5 s until a new FSEvents notification arrives.
 4. Late RAW+JPEG pairs merge cleanly in either arrival order; upgraded standalone JPEGs preserve decisions and remap selection.
-5. Late Live Photo pairs resolve through the existing background queue. (Follow-up: `BUG-08`.)
+5. Late Live Photo pairs resolve through the existing background queue.
 6. Active photo, selection, scroll offset, filters, and frozen similarity snapshots do not jump on arrival.
 7. Pulled cards and deleted folders still keep in-memory photos and unsaved decisions.
 8. FSEvents dropped-event flags trigger a directory diff rescan.
@@ -33,4 +33,4 @@ Do not interrupt active culling or move the viewport.
 ## Verification
 
 - `make verify` and `make build` run before commit.
-- `HotFolderTests.lateLivePhotoMOVPairsWithExistingHEIC` is disabled under `BUG-08` in `docs/NOW.md`.
+- `HotFolderTests` verifies late Live Photo pairing in both arrival orders.

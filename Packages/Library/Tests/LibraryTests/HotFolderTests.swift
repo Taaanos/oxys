@@ -150,21 +150,47 @@ import UniformTypeIdentifiers
         #expect(model.selection.urls == [rawURL])
     }
 
-    @Test(.disabled("BUG-08: Late Live Photo MOV arrival does not pair with existing HEIC"))
-    func lateLivePhotoMOVPairsWithExistingHEIC() async throws {
+    @Test func lateLivePhotoMOVPairsWithExistingHEIC() async throws {
+        // ImageIO right-pads MakerNote tag 17 shorter than 36 bytes with '.' characters.
+        let contentID = "534B2E83-A863-42B6-910F-630955D7271E"
         let folder = try TempFolder(); defer { folder.remove() }
         let stillURL = folder.url.appendingPathComponent("IMG_LIVE.HEIC")
-        try writeStill(at: stillURL, contentIdentifier: "LIVE-123")
+        try writeStill(at: stillURL, contentIdentifier: contentID)
         let model = await open(folder, settle: .milliseconds(60))
         model.stopWatcher()
 
         let movURL = folder.url.appendingPathComponent("IMG_LIVE.MOV")
-        try await writeMOV(at: movURL, contentIdentifier: "LIVE-123")
+        try await writeMOV(at: movURL, contentIdentifier: contentID)
         model.handleChanges(["IMG_LIVE.MOV"])
         let scannedStillURL = try #require(model.photos.first { $0.name == "IMG_LIVE.HEIC" }?.url)
         #expect(await waitUntil(.seconds(5)) {
             model.livePhotoPairs[scannedStillURL] != nil
         })
+        #expect(model.photos.count == 1)
+        #expect(model.photos[0].livePhotoVideo?.url.lastPathComponent == "IMG_LIVE.MOV")
+    }
+
+    @Test func lateLivePhotoHEICPairsWithExistingMOV() async throws {
+        let contentID = "534B2E83-A863-42B6-910F-630955D7271E"
+        let folder = try TempFolder(); defer { folder.remove() }
+        let movURL = folder.url.appendingPathComponent("IMG_LIVE.MOV")
+        try await writeMOV(at: movURL, contentIdentifier: contentID)
+        let model = await open(folder, settle: .milliseconds(60))
+        model.stopWatcher()
+
+        let scannedMovURL = try #require(model.photos.first { $0.name == "IMG_LIVE.MOV" }?.url)
+        #expect(model.currentURL == scannedMovURL)
+
+        let stillURL = folder.url.appendingPathComponent("IMG_LIVE.HEIC")
+        try writeStill(at: stillURL, contentIdentifier: contentID)
+        model.handleChanges(["IMG_LIVE.HEIC"])
+        #expect(await waitUntil(.seconds(5)) {
+            model.livePhotoPairs.count == 1
+        })
+        #expect(model.photos.count == 1)
+        #expect(model.photos[0].name == "IMG_LIVE.HEIC")
+        #expect(model.photos[0].livePhotoVideo?.url == scannedMovURL)
+        #expect(model.currentURL == model.photos[0].url)
     }
 
     @Test func filterAndSimilaritySnapshotStayIntactDuringIngestion() async throws {
