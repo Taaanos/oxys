@@ -8,7 +8,7 @@ Made by `make contrast` (D-01, `scripts/contrast-report.py`). Do not edit it by 
 
 ## Dark appearance, Reduce Transparency off, Increase Contrast off
 
-2026-12-30, window 1456 x 831 pt at 2x, 63 captures. **1 of 120 rows fail.**
+2026-12-30, window 1456 x 831 pt at 2x, 63 captures. All 126 rows pass.
 
 Inks: white=#FFFFFF  secondary=#FFFFFF@0.85  star=#FFD600  warning=#FFAD33  warningText=#FFDB80  reject=#FF9E99  accent=#007AFF  cyan=#3CD3FE
 
@@ -18,7 +18,7 @@ Inks: white=#FFFFFF  secondary=#FFFFFF@0.85  star=#FFD600  warning=#FFAD33  warn
 | loupe | clipping | glass, regular, black 50% | #616161 L 0.119 (white) |  | 5.0 |  |  |  |  |  |  | pass |
 | loupe | exif-panel | glass, regular, black 50% | #990F0C L 0.071 (red) | 8.6 | 6.5 |  |  |  |  |  |  | pass |
 | loupe | histogram | glass, regular, black 50% | #970E09 L 0.069 (red) |  | 6.6 |  | 4.7 |  |  |  | 5.0 | pass |
-| loupe | hud | glass, regular, black 50% | #FFFFFF L 1.000 (white) | **1.0 ✗** |  |  |  |  |  |  |  | fail |
+| loupe | hud | glass, regular, black 50% | #616060 L 0.117 (white) | 6.2 |  |  |  |  |  |  |  | pass |
 | loupe | info-strip | glass, regular, black 50% | #606060 L 0.117 (white) | 6.2 | 5.0 | 4.4 m | 3.3 m |  | 3.1 m |  |  | pass |
 | loupe | info-strip-truth | glass, regular, black 50% | #606060 L 0.117 (white) |  | 5.0 |  | 3.3 m |  |  |  |  | pass |
 | loupe | peaking | glass, regular, black 50% | #616161 L 0.119 (white) |  | 5.0 |  |  |  |  |  |  | pass |
@@ -65,7 +65,13 @@ Inks: white=#FFFFFF  secondary=#FFFFFF@0.85  star=#FFD600  warning=#FFAD33  warn
 | loupe | histogram | red | #970E09 | 0.0691 |  | 6.6 |  | 4.7 |  |  |  | 5.0 | pass |
 | loupe | histogram | checker | #3D3D3D | 0.0467 |  | 8.3 |  | 5.8 |  |  |  | 6.1 | pass |
 | loupe | histogram | split | #424242 | 0.0545 |  | 7.8 |  | 5.4 |  |  |  | 5.7 | pass |
-| loupe | hud | white | #FFFFFF | 1.0000 | **1.0 ✗** |  |  |  |  |  |  |  | fail |
+| loupe | hud | white | #616060 | 0.1175 | 6.2 |  |  |  |  |  |  |  | pass |
+| loupe | hud | black | #171717 | 0.0086 | 17.9 |  |  |  |  |  |  |  | pass |
+| loupe | hud | gray18 | #444444 | 0.0578 | 9.7 |  |  |  |  |  |  |  | pass |
+| loupe | hud | yellow | #705B00 | 0.1093 | 6.5 |  |  |  |  |  |  |  | pass |
+| loupe | hud | red | #9C1612 | 0.0769 | 8.2 |  |  |  |  |  |  |  | pass |
+| loupe | hud | checker | #474747 | 0.0630 | 9.2 |  |  |  |  |  |  |  | pass |
+| loupe | hud | split | #616060 | 0.1175 | 6.2 |  |  |  |  |  |  |  | pass |
 | loupe | info-strip | white | #606060 | 0.1170 | 6.2 | 5.0 | 4.4 m | 3.3 m |  | 3.1 m |  |  | pass |
 | loupe | info-strip | black | #161616 | 0.0080 | 18.1 | 13.2 | 12.8 m | 9.7 m |  | 9.1 m |  |  | pass |
 | loupe | info-strip | gray18 | #444444 | 0.0578 | 9.7 | 7.5 | 6.9 m | 5.2 m |  | 4.9 m |  |  | pass |

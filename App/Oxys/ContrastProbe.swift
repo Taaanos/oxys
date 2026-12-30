@@ -178,9 +178,9 @@ extension ContrastProbe {
         case bare
     }
 
-    /// Labels a layout must show, per scope. Peaking, clipping and auto-advance are on throughout.
+    /// Labels a layout must show, per scope. Peaking, clipping and auto-advance are on throughout; Loupe also pins the HUD.
     private static func expected(_ layout: Layout, compare: Bool) -> [String] {
-        let shared = ["peaking", "clipping", "auto-advance"] + (compare ? ["pane-title"] : [])
+        let shared = ["peaking", "clipping", "auto-advance"] + (compare ? ["pane-title"] : ["hud"])
         switch layout {
         case .strip: return shared + ["info-strip"] + (compare ? [] : ["exif-panel", "histogram"])
         case .bare: return shared + ["rating-corner", "truth-badge"]
@@ -306,12 +306,15 @@ extension ContrastProbe {
                 try? await Task.sleep(for: .milliseconds(20))
             }
             let name = photo.url.deletingPathExtension().lastPathComponent
+            // Pin the HUD so the 1.2 s dismiss timer cannot race or fade out during plate capture.
+            HUD.shared.pin("100%")
             for layout in [Layout.strip, .bare] {
                 setLayout(layout)
                 await capture(mode: "loupe", layout: layout, photos: ["loupe": name])
                 await edgeCaptures(mode: "loupe", layout: layout, photos: ["loupe": name]) { _ in loupe.canvas }
             }
         }
+        HUD.shared.dismissImmediately()
 
         // Compare: each frame as the select and as the candidate, both at 1:1.
         for (i, photo) in photos.enumerated() {
@@ -327,6 +330,7 @@ extension ContrastProbe {
             while ![compare.select, compare.candidate].allSatisfy({ $0.zoomInfo?.isActualSize ?? false }), began.duration(to: .now) < .seconds(15) {
                 try? await Task.sleep(for: .milliseconds(20))
             }
+            HUD.shared.dismissImmediately()
             let names = ["select": photo.url.deletingPathExtension().lastPathComponent, "candidate": other.url.deletingPathExtension().lastPathComponent]
             for layout in [Layout.strip, .bare] {
                 setLayout(layout)

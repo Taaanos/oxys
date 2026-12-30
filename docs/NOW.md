@@ -6,7 +6,7 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 
 ## Up Next
 
-- **Next release Slice 4 · Polish and pre-release verification gates** — `BUG-33`–`BUG-36` fixed; `keys-selftest` and `sidecar-stress` pass. Remaining gates: fix `BUG-37` and re-run `contrast`, re-run `ui-walk` with Accessibility permission, and re-run `perf-gate` on an idle machine with `TestData/bench/real-zv1-1111`.
+- **Next release Slice 4 · Polish and pre-release verification gates** — `BUG-33`–`BUG-37` fixed; `keys-selftest`, `sidecar-stress`, and `contrast` (126/126 rows) pass. Remaining gates: re-run `ui-walk` with Accessibility permission and re-run `perf-gate` on an idle machine with `TestData/bench/real-zv1-1111`.
 
 ## Parked
 
@@ -15,9 +15,7 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 
 ## Open Bugs
 
-### Medium
-
-- **BUG-37 · Loupe HUD fails contrast gate on white frame** — `make contrast` reported `loupe hud on white: white 1.00 (text)` (119/120 rows passed; see [docs/design/contrast.md](design/contrast.md)).
+None.
 
 ## Workflow
 

@@ -32,7 +32,13 @@ loupe	histogram	glass, regular, black 50%	yellow	#524403	0.0593		t 7.46		t 5.17	
 loupe	histogram	glass, regular, black 50%	red	#970E09	0.0691		t 6.64		t 4.75				t 5.01	pass
 loupe	histogram	glass, regular, black 50%	checker	#3D3D3D	0.0467		t 8.38		t 5.85				t 6.18	pass
 loupe	histogram	glass, regular, black 50%	split	#424242	0.0545		t 7.81		t 5.41				t 5.71	pass
-loupe	hud	glass, regular, black 50%	white	#FFFFFF	1.0000	t 1.00								fail
+loupe	hud	glass, regular, black 50%	white	#616060	0.1175	t 6.27								pass
+loupe	hud	glass, regular, black 50%	black	#171717	0.0086	t 17.93								pass
+loupe	hud	glass, regular, black 50%	gray18	#444444	0.0578	t 9.74								pass
+loupe	hud	glass, regular, black 50%	yellow	#705B00	0.1093	t 6.59								pass
+loupe	hud	glass, regular, black 50%	red	#9C1612	0.0769	t 8.28								pass
+loupe	hud	glass, regular, black 50%	checker	#474747	0.0630	t 9.29								pass
+loupe	hud	glass, regular, black 50%	split	#616060	0.1175	t 6.27								pass
 loupe	info-strip	glass, regular, black 50%	white	#606060	0.1170	t 6.29	t 5.09	m 4.45	m 3.39		m 3.18			pass
 loupe	info-strip	glass, regular, black 50%	black	#161616	0.0080	t 18.10	t 13.20	m 12.81	m 9.74		m 9.14			pass
 loupe	info-strip	glass, regular, black 50%	gray18	#444444	0.0578	t 9.74	t 7.59	m 6.90	m 5.24		m 4.92			pass

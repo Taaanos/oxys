@@ -16,6 +16,9 @@ final class HUD {
     private enum Display {
         case hidden
         case showing(Visible, Task<Void, Never>)
+        #if OXYS_DEV_HOOKS
+        case pinned(Visible)
+        #endif
     }
 
     static let shared = HUD()
@@ -26,8 +29,13 @@ final class HUD {
     @ObservationIgnored private var nextSerial = 0
 
     var visible: Visible? {
-        if case .showing(let visible, _) = display { return visible }
-        return nil
+        switch display {
+        case .hidden: nil
+        case .showing(let visible, _): visible
+        #if OXYS_DEV_HOOKS
+        case .pinned(let visible): visible
+        #endif
+        }
     }
 
     func show(_ phrase: String, systemImage: String? = nil) {
@@ -43,6 +51,13 @@ final class HUD {
     }
 
     #if OXYS_DEV_HOOKS
+    /// Shows the HUD without a dismiss timer so the contrast probe measures a steady plate.
+    func pin(_ phrase: String, systemImage: String? = nil) {
+        if case .showing(_, let timer) = display { timer.cancel() }
+        nextSerial += 1
+        display = .pinned(Visible(phrase: phrase, systemImage: systemImage, serial: nextSerial))
+    }
+
     func dismissImmediately() {
         if case .showing(_, let timer) = display { timer.cancel() }
         display = .hidden
@@ -70,6 +85,7 @@ struct HUDView: View {
                             .font(.callout)
                             .lineLimit(1)
                     }
+                    .probeContent()
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
                     .glassPlate()
