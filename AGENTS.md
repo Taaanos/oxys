@@ -2,14 +2,21 @@
 
 **Context:** Oxys is a keyboard-first RAW culler for macOS.
 **Tech Stack:** Swift 6, arm64 only, macOS 27+, no sandbox.
-**References:** `PRD.md` holds product definitions. `docs/stories/STORIES.md` holds the workflow and index. `docs/decisions.md` holds the ADR index. Read them only when needed (large files).
+**References:** `PRD.md` holds product definitions. `docs/NOW.md` holds current status and workflow. `docs/BACKLOG.md` holds unstarted ideas. `docs/decisions.md` holds the ADR index. Read them only when needed (large files).
 
 - Never modify original photo files. Write photo metadata to XMP sidecars and use atomic temporary files when needed.
 
 ## Incremental Adoption (Boy Scout Rule)
 - Apply every rule in this file to all new code.
 - When you modify existing code, bring the touched function or type into compliance.
-- Do not refactor untouched files in the same change. Log larger cleanups as follow-up stories in `docs/stories/STORIES.md`.
+- Do not refactor untouched files in the same change. Log larger cleanups as follow-up items in `docs/BACKLOG.md`.
+
+## Project Tracking
+- Read `docs/NOW.md` first when you start a session.
+- Use folder location as status: `docs/active/` for active or parked specs, `docs/BACKLOG.md` for ideas, and `docs/archive/` for completed work.
+- Log new bugs in `docs/NOW.md`. Do not create loose bug-report files in `docs/`.
+- Create a spec in `docs/active/<id>-<slug>.md` only when implementation starts.
+- Move finished specs to `docs/archive/stories/` and update `docs/NOW.md` in the same commit.
 
 ## Architecture and Boundaries
 - Use **Functional Core, Imperative Shell**.

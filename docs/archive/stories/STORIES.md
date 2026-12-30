@@ -195,7 +195,7 @@ Use this table to choose a story. Read its phase or backlog file for scope and a
 | **Phase 3** | **Settings** | | |
 | B-68 | Sidebar Settings window and complete user preferences | M-22, V-37, B-35, B-61, B-67 | parked |
 | **Phase 3** | **Tooling & release automation** | | |
-| B-69 | Automated screenshot capture harness (`make screenshots`) | D-01, B-27, B-50, B-61 | done (live capture pending) |
+| B-69 | Automated screenshot capture harness (`make screenshots`) | D-01, B-27, B-50, B-61 | done |
 | **Phase 3** | **Codebase deduplication** | | |
 | B-70 | Fix divergence bugs and remove dead key monitor | V-09, B-49, B-50, B-62, B-64, B-66 | done |
 | B-71 | Unify ISO-BMFF, JPEG, TIFF, and XMP parsers in `Containers`, `Metadata`, and `Sidecar` | F-03, M-16, V-01, V-13, V-21 | done |
