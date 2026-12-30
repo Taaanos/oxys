@@ -6,7 +6,7 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 
 ## Up Next
 
-- **Next release Slice 4 · Polish and pre-release verification gates** — `BUG-33`–`BUG-37` fixed; `keys-selftest`, `sidecar-stress`, and `contrast` (126/126 rows) pass. Remaining gates: re-run `ui-walk` with Accessibility permission and re-run `perf-gate` on an idle machine with `TestData/bench/real-zv1-1111`.
+- **Next release Slice 4 · Polish and pre-release verification gates** — `BUG-33`–`BUG-37` fixed; `keys-selftest`, `sidecar-stress`, `contrast` (126/126 rows), and `ui-walk` pass. Remaining gate: re-run `perf-gate` on an idle machine with `TestData/bench/real-zv1-1111` and `TestData/bench/real-drone-840`.
 
 ## Parked
 

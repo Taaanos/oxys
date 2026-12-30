@@ -5,6 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 APP=${1:-build/Build/Products/Release/Oxys.app}
+APP=$(cd "$(dirname "$APP")" && pwd)/$(basename "$APP")
 SRC=TestData
 WORK=$(mktemp -d)/walk
 mkdir -p "$WORK"
@@ -15,14 +16,12 @@ key() { osascript -e "tell application \"System Events\" to tell process \"Oxys\
 # After a step, shows which sidecars exist and their ratings (the trace for a failed walk).
 snap() { sleep 1.5; echo "-- $1"; for x in "$WORK"/*.xmp(N); do echo "   $(basename "$x"): $(grep -o 'xmp:Rating="[-0-9]*"' "$x")"; done; }
 pkill -x Oxys 2>/dev/null || true
-open "$APP"
+# Open the folder directly: macOS 27's out-of-process openAndSavePanelService does not accept
+# System Events keystrokes into NSOpenPanel's Go-To-Folder sheet.
+open -a "$APP" "$WORK"
 sleep 2
 osascript -e 'tell application "System Events" to tell process "Oxys" to set frontmost to true'
-# 1. Open: ⌘O, then ⇧⌘G in the panel, type the path, Return, Return.
-osascript -e 'tell application "System Events" to tell process "Oxys" to keystroke "o" using command down'; sleep 1
-osascript -e 'tell application "System Events" to tell process "Oxys" to keystroke "g" using {command down, shift down}'; sleep 0.5
-osascript -e "tell application \"System Events\" to tell process \"Oxys\" to keystroke \"$WORK\""; sleep 0.3
-key 36; sleep 0.5; key 36; sleep 2
+sleep 0.5
 # The folder opens in Grid. Return opens the active photo in Loupe.
 key 36
 # The capture-time re-sort moves the DNG (August) before the ARW files, and the current photo follows its file,
