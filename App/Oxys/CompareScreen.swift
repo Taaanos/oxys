@@ -51,6 +51,9 @@ struct CompareScreen: View {
         .onChange(of: model.folder.photos.count) { compare.listChanged() }
         .onChange(of: model.folder.visible.count) { compare.listChanged() }
         .onChange(of: model.folder.listRevision) { compare.listChanged() }
+        .onChange(of: [compare.pair?.select, compare.pair?.candidate].map { url in
+            url.flatMap { model.folder.photo(for: $0) }.map(FrameLoader.compareKey(for:))
+        }) { compare.listChanged() }
         .onDisappear { compare.end() }
     }
 }

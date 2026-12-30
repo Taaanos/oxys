@@ -106,6 +106,19 @@ public struct UndoStack: Sendable {
     public mutating func removeAll() {
         history.removeAll()
     }
+
+    public mutating func remapURLs(_ mapping: [URL: URL]) {
+        guard !mapping.isEmpty else { return }
+        history.mapSteps { step in
+            var updated = step
+            for index in updated.changes.indices {
+                if let mapped = mapping[updated.changes[index].url] {
+                    updated.changes[index].url = mapped
+                }
+            }
+            return updated
+        }
+    }
 }
 
 extension CullAction {

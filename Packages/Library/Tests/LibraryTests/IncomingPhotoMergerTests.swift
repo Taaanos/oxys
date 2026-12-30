@@ -35,7 +35,9 @@ import Testing
 
     @Test func lateRAWUpgradesStandaloneJPEGAndCarriesDecision() {
         var existing = [photo("IMG_002.JPG", offset: 0, size: 50, rating: 5)]
+        existing[0].captureTime = t0.addingTimeInterval(-10)
         existing[0].sidecar.labelPreservation = .managed
+        existing[0].sidecar.hasSelectionSets = true
         let raw = photo("IMG_002.ARW", offset: 1, size: 200)
         let result = IncomingPhotoMerger.merge(
             existing: existing,
@@ -47,8 +49,11 @@ import Testing
         #expect(result.photos[0].url == raw.url)
         #expect(result.photos[0].companion?.url == existing[0].url)
         #expect(result.photos[0].decision.rating == 5)
+        #expect(result.photos[0].captureTime == existing[0].captureTime)
+        #expect(result.photos[0].sidecar.hasSelectionSets)
         #expect(result.replacedURLs == [existing[0].url: raw.url])
         #expect(result.carriedDecisionURLs == [raw.url])
+        #expect(result.updatedPhotos.map(\.url) == [raw.url])
     }
 
     @Test func lateJPEGBreaksHEICCompanionAndDemotesHEIC() {

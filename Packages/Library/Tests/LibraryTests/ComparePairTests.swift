@@ -197,6 +197,17 @@ import Testing
         #expect(p.reconciled(in: urls) == p)
     }
 
+    @Test func reconcileRemapsReplacedURLsOnLateUpgrade() {
+        let upgraded = URL(fileURLWithPath: "/photos/04.ARW")
+        let p = pair(2, 4, active: .candidate)
+        var nextURLs = urls
+        nextURLs[4] = upgraded
+        let fixed = p.reconciled(in: nextURLs, replaced: [urls[4]: upgraded])
+        #expect(fixed?.select == urls[2])
+        #expect(fixed?.candidate == upgraded)
+        #expect(fixed?.active == .candidate)
+    }
+
     @Test func reconcileOutcomeKeepsPairWhenTwoOrMoreStillsRemain() {
         let p = pair(1, 3)
         let shown = urls.filter { $0 != urls[1] }

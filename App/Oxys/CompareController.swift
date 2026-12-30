@@ -89,7 +89,7 @@ final class ComparePane {
     @ObservationIgnored var configure: ((LoupeView) -> Void)?
     /// Called when a new frame is up, so the controller can start developing the RAW (Compare always shows the RAW).
     @ObservationIgnored var onShown: (() -> Void)?
-    @ObservationIgnored private var loadRequest: (url: URL, task: Task<Void, Never>)?
+    @ObservationIgnored private var loadRequest: (key: FrameKey, task: Task<Void, Never>)?
     /// The view is built after the pane is asked to load; it shows the frame as soon as it exists.
     @ObservationIgnored weak var canvas: LoupeView? {
         didSet {
@@ -148,19 +148,19 @@ final class ComparePane {
     /// `prefetch` must hold the other pane's key: the pipeline cancels anything that is neither target nor prefetch.
     func show(_ photo: Photo, prefetch: [FrameKey], pipeline: FramePipeline<LoupeFrame>, folder: FolderModel,
               exif readExif: @escaping @Sendable (URL) async -> ExifInfo?, token: Perf.Token?) {
-        if loadRequest?.url == photo.url, shown?.url == photo.url {
+        let key = FrameLoader.compareKey(for: photo)
+        if loadRequest?.key == key, shown.map(FrameLoader.compareKey(for:)) == key {
             if let token { Perf.end(token) }
             return
         }
         loadRequest?.task.cancel()
         stopDeveloping()
-        let key = FrameLoader.compareKey(for: photo)
         let task = Task { [weak self] in
             async let info = readExif(photo.url)
             let result: Result<LoupeFrame?, any Error>
             do { result = .success(try await pipeline.frame(for: key, prefetch: prefetch)) } catch { result = .failure(error) }
             let exif = await info
-            guard let self, !Task.isCancelled, loadRequest?.url == photo.url else {
+            guard let self, !Task.isCancelled, loadRequest?.key == key else {
                 if let token { Perf.end(token) }
                 return
             }
@@ -187,7 +187,7 @@ final class ComparePane {
                 canvas?.show(nil, keyToFrame: token)
             }
         }
-        loadRequest = (photo.url, task)
+        loadRequest = (key, task)
     }
 
     // MARK: develop (V-09)
@@ -203,7 +203,7 @@ final class ComparePane {
         let lens = LoupeController.lensCorrection
         let task = Task { [weak self] in
             let result = await cache.developFrame(for: key, previewLongEdge: previewLongEdge, lensCorrection: lens)
-            guard let self, !Task.isCancelled, shown?.url == photo.url else { return }
+            guard let self, !Task.isCancelled, shown.map(FrameLoader.compareKey(for:)) == key else { return }
             developTask = nil
             switch result {
             case .success(let developed?):
@@ -596,16 +596,23 @@ final class CompareController {
     /// The filter, the sort or the folder changed under the panes.
     func listChanged() {
         guard let current = pair else { return }
-        reconcile(current, announceActive: false, onlyIfChanged: true)
+        reconcile(current, replaced: folder.lastReplacedURLs, announceActive: false, onlyIfChanged: true)
     }
 
-    private func reconcile(_ candidatePair: ComparePair, announceActive shouldAnnounce: Bool, onlyIfChanged: Bool = false) {
+    private func reconcile(
+        _ candidatePair: ComparePair,
+        replaced: [URL: URL] = [:],
+        announceActive shouldAnnounce: Bool,
+        onlyIfChanged: Bool = false
+    ) {
         let compareURLs = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
         let visibleURLs = folder.visible.map(\.url)
-        switch candidatePair.reconcileOutcome(in: compareURLs, visibleURLs: visibleURLs) {
+        switch candidatePair.reconcileOutcome(in: compareURLs, visibleURLs: visibleURLs, replaced: replaced) {
         case .keep(let fixed):
             if !onlyIfChanged || fixed != pair {
                 commit(fixed, token: nil)
+            } else if needsRefreshForShownAssets(in: fixed) {
+                refresh(token: nil)
             }
             if shouldAnnounce { announceActive() }
         case .exitToLoupe(let photo):
@@ -614,6 +621,16 @@ final class CompareController {
             announce(photo != nil ? "Switched to Loupe. Fewer than two photos to compare" : "Switched to Loupe. No matching photos")
             onExitToLoupe?()
         }
+    }
+
+    private func needsRefreshForShownAssets(in pair: ComparePair) -> Bool {
+        for side in [ComparePair.Side.select, .candidate] {
+            guard let photo = folder.photo(for: pair.url(of: side)) else { continue }
+            if pane(side).shown.map(FrameLoader.compareKey(for:)) != FrameLoader.compareKey(for: photo) {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: zoom, pan and link (V-09)

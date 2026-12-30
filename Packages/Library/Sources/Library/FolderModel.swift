@@ -74,6 +74,8 @@ public final class FolderModel {
     /// reads with one revision hold the same photos in the same order. Comparing 10,000 URLs to find that out took
     /// 10 ms on each sidecar chunk (P-08).
     public var listRevision: Int { catalogCache.listEpoch }
+    /// URLs remapped by the most recent list rebuild (for example, late RAW+JPEG upgrades or promoted companions).
+    public private(set) var lastReplacedURLs: [URL: URL] = [:]
     public private(set) var content: Content = .none
     public private(set) var isReadingCaptureTimes = false
     public private(set) var isReadingSidecars = false
@@ -369,6 +371,7 @@ public final class FolderModel {
 
         applyListCoalescerEvent(.reset)
         photos = []
+        lastReplacedURLs = [:]
         catalogCache.invalidateForListChange()
         activeSimilarityCache.invalidateForListChange()
         if livePhotoQueue.reset() {
@@ -384,6 +387,7 @@ public final class FolderModel {
         selection.removeAll()
         loupeSelection.removeAll()
         undoStack.removeAll()
+        lastReplacedURLs = [:]
         filter = PhotoFilter()
         similarityGroups = nil
         burstExpansion.resetOverrides()
@@ -426,7 +430,7 @@ public final class FolderModel {
             map[source.url.standardizedFileURL] = source
             map[source.canonicalURL] = source
             map[source.canonicalURL.standardizedFileURL] = source
-            let token = source.addObserver { [weak self, weak source] change in
+            let token = source.addObserver(owner: self) { [weak self, weak source] change in
                 guard let self, let source else { return }
                 self.handleSourceChange(change, from: source)
             }
@@ -492,6 +496,7 @@ public final class FolderModel {
         guard !sources.isEmpty else { return }
         let saved = sessionState(mode: "", withUnsaved: false)
         undoStack.removeAll()
+        lastReplacedURLs = [:]
         filter = PhotoFilter()
         similarityGroups = nil
         burstExpansion.resetOverrides()
@@ -588,10 +593,16 @@ public final class FolderModel {
         case .listChanged(let removed, let replaced):
             applyListCoalescerEvent(.listChanged(removed: removed, replaced: replaced, context: currentLoadContext))
         case .photosUpdated(let updated):
+            var needsLivePhotoReevaluation = false
             for photo in updated {
                 if let index = position(of: photo.url) {
+                    let previous = photos[index]
+                    if (LivePhotoPairing.isEligibleStill(photo) || LivePhotoPairing.isEligibleVideo(photo)),
+                       (previous.fileSize != photo.fileSize || previous.modificationDate != photo.modificationDate) {
+                        needsLivePhotoReevaluation = true
+                    }
                     var nextPhoto = photo
-                    nextPhoto.livePhotoVideo = photos[index].livePhotoVideo
+                    nextPhoto.livePhotoVideo = previous.livePhotoVideo
                     photos[index] = nextPhoto
                     if let existingPair = livePhotoPairs[photo.url] {
                         livePhotoPairs[photo.url] = LivePhotoPair(
@@ -603,6 +614,9 @@ public final class FolderModel {
                 } else if let stillURL = livePhotoCache.stillURL(forVideoURL: photo.url),
                           let index = position(of: stillURL),
                           let existingVideo = photos[index].livePhotoVideo {
+                    if existingVideo.fileSize != photo.fileSize || existingVideo.modificationDate != photo.modificationDate {
+                        needsLivePhotoReevaluation = true
+                    }
                     photos[index].livePhotoVideo = Photo.LivePhotoVideo(
                         url: photo.url,
                         format: photo.format,
@@ -618,7 +632,9 @@ public final class FolderModel {
                     )
                 }
             }
-            if !listCoalescer.isBatching {
+            if needsLivePhotoReevaluation {
+                applyListCoalescerEvent(.listChanged(removed: [], replaced: [:], context: currentLoadContext))
+            } else if !listCoalescer.isBatching {
                 syncStatus()
             }
         case .statusChanged:
@@ -636,7 +652,8 @@ public final class FolderModel {
 
     private func rebuildPhotos(removed: Set<URL>, replaced: [URL: URL] = [:]) {
         rebuildPhotosCount &+= 1
-        let rawMerged = sources.flatMap(\.photos).sorted(by: Photo.isOrderedBefore)
+        lastReplacedURLs = replaced
+        let rawMerged = sources.count == 1 ? sources[0].photos : sources.flatMap(\.photos).sorted(by: Photo.isOrderedBefore)
         let candidates = LivePhotoPairing.candidateFiles(in: rawMerged)
         let (identifiers, uncached) = livePhotoCache.partitionCandidates(candidates)
 
@@ -647,6 +664,27 @@ public final class FolderModel {
             let remapReplaced: (URL) -> URL = { url in replaced[url] ?? url }
             remapSelection(&selection, using: remapReplaced)
             remapSelection(&loupeSelection, using: remapReplaced)
+            undoStack.remapURLs(replaced)
+            if let groups = similarityGroups {
+                similarityGroups = groups.map { group in
+                    let nextAnchor = replaced[group.anchorURL] ?? group.anchorURL
+                    var seen = Set<URL>()
+                    var nextMembers: [URL] = []
+                    nextMembers.reserveCapacity(group.memberURLs.count)
+                    for url in group.memberURLs {
+                        let mapped = replaced[url] ?? url
+                        if seen.insert(mapped).inserted {
+                            nextMembers.append(mapped)
+                        }
+                    }
+                    return SimilarityGroup(
+                        id: group.id,
+                        anchorURL: nextAnchor,
+                        memberURLs: nextMembers,
+                        minSimilarity: group.minSimilarity
+                    )
+                }
+            }
             for (oldURL, newURL) in replaced {
                 if splitLivePhotoStills.remove(oldURL) != nil {
                     splitLivePhotoStills.insert(newURL)
@@ -730,8 +768,9 @@ public final class FolderModel {
                 if !selection.isEmpty {
                     selection.retain(projection.entries.map(\.photo))
                 }
-                currentSelectable = currentURL.flatMap { url in
-                    projection.index(for: url).map { projection.entries[$0].photo.url == url }
+                currentSelectable = currentURL.map { url in
+                    visibleIndex(of: url) != nil
+                        || projection.index(for: url).map { projection.entries[$0].photo.url == url } == true
                 } ?? false
             }
             if !removed.isEmpty {

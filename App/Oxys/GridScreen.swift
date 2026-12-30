@@ -508,6 +508,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
         let sameList = new.count == old.count && ((revision != nil && revision == shownRevision) || zip(new, old).allSatisfy { $0.url == $1.url })
         shownRevision = revision
         shownProjectionRevision = projection.revision
+        let oldIndexByURL = indexByURL
         entries = newEntries
         photos = new
         indexByURL = projection.indexByURL
@@ -519,7 +520,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             // The photographer scrolled away from the active photo and the list came back in another order (the capture
             // times arriving during a scroll): the view stays where it is. Before, it jumped to the active photo's new
             // place in the middle of the flick.
-            let currentWasOnScreen = shownCurrent.flatMap { gridIndex(for: $0) }.map { wantedRange.contains($0) } ?? true
+            let currentWasOnScreen = shownCurrent.flatMap { oldIndexByURL[$0] }.map { wantedRange.contains($0) } ?? true
             let keepsPlace = shownCurrent != nil && shownCurrent == folder.currentURL && !currentWasOnScreen
             rebuildShownURLIndex()
             // The same number of photos in another order (the capture times arriving): the cells on screen stay and
@@ -553,7 +554,10 @@ final class GridController: NSObject, NSCollectionViewDataSource {
                 refresh(index: i)
             }
         }
-        if shownAssetChanged { rebuildShownURLIndex() }
+        if shownAssetChanged {
+            rebuildShownURLIndex()
+            viewportChanged(force: true)
+        }
         if marksChanged || cellMetadataChanged { refreshAllVisible() }
         if shownCurrent != folder.currentURL {
             let previous = shownCurrent

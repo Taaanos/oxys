@@ -231,4 +231,172 @@ import UniformTypeIdentifiers
             tabA.photos.contains { $0.name == "a2.ARW" } && merged.photos.contains { $0.name == "a2.ARW" }
         })
     }
+
+    @Test func hotFolderArrivalKeepsCurrentURLOnCollapsedBurstNonCoverFrame() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        try folder.add("b1.ARW", modified: base)
+        try folder.add("b2.ARW", modified: base.addingTimeInterval(0.2))
+        try folder.add("b3.ARW", modified: base.addingTimeInterval(0.4))
+
+        let model = await open(folder, settle: .milliseconds(60))
+        model.stopWatcher()
+        model.stackRule = .gap(value: 1, unit: .seconds)
+        model.burstExpansion = BurstExpansionState(defaultMode: .collapsed)
+
+        let secondURL = try #require(model.photos.first { $0.name == "b2.ARW" }?.url)
+        model.setCurrent(secondURL)
+        #expect(model.currentURL == secondURL)
+
+        try folder.add("late.ARW", modified: base.addingTimeInterval(10))
+        model.handleChanges(["late.ARW"])
+        #expect(await waitUntil(.seconds(5)) { model.photos.contains { $0.name == "late.ARW" } })
+        #expect(model.currentURL == secondURL)
+    }
+
+    @Test func lateRawUpgradeRemapsUndoSimilarityAndNotifiesRegistry() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        try folder.add("shot.jpg")
+        let registry = FolderSourceRegistry(incomingSettleInterval: .milliseconds(60))
+        var syncedURLs: [URL] = []
+        registry.onPhotosUpdated = { photos in
+            syncedURLs.append(contentsOf: photos.map(\.url))
+        }
+        let model = FolderModel(registry: registry)
+        model.open(folder.url)
+        #expect(await waitUntil { model.content == .photos && !model.isReadingSidecars && !model.isReadingCaptureTimes })
+        model.stopWatcher()
+
+        let jpgURL = try #require(model.photos.first { $0.name == "shot.jpg" }?.url)
+        model.apply(.setRating(4))
+        model.flushSidecarWrites()
+        model.setSimilarityGroups([SimilarityGroup(id: 0, anchorURL: jpgURL, memberURLs: [jpgURL], minSimilarity: 0.95)])
+
+        try folder.add("shot.ARW")
+        model.handleChanges(["shot.ARW"])
+        #expect(await waitUntil(.seconds(5)) { model.photos.count == 1 && model.photos[0].name == "shot.ARW" })
+        let rawURL = model.photos[0].url
+        #expect(model.lastReplacedURLs == [jpgURL: rawURL])
+        #expect(model.similarityGroups?.first?.anchorURL == rawURL)
+        #expect(model.similarityGroups?.first?.memberURLs == [rawURL])
+        #expect(model.undoStack.undoSteps.last?.changes.first?.url == rawURL)
+        #expect(syncedURLs.contains(rawURL))
+    }
+
+    @Test func droppedEventRescanReconcilesExternalXMPChanges() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        try folder.add("shot.ARW")
+        let model = await open(folder, settle: .milliseconds(60))
+        model.stopWatcher()
+
+        let xmp = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="5"/>
+         </rdf:RDF>
+        </x:xmpmeta>
+        """
+        try Data(xmp.utf8).write(to: folder.url.appendingPathComponent("shot.xmp"))
+        let source = try #require(model.sources.first)
+        source.handleWatcherBatch(.init(changedNames: [], requiresRescan: true))
+        #expect(await waitUntil(.seconds(5)) { model.photos.first?.decision.rating == 5 })
+    }
+
+    @Test func externalRawDeletionPromotesSurvivingJPEGCompanion() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        try folder.add("pair.ARW")
+        try folder.add("pair.JPG")
+        let model = await open(folder, settle: .milliseconds(60))
+        model.stopWatcher()
+
+        #expect(model.photos.count == 1)
+        #expect(model.photos[0].name == "pair.ARW")
+        let jpgURL = try #require(model.photos[0].companion?.url)
+        let rawURL = model.photos[0].url
+
+        try FileManager.default.removeItem(at: rawURL)
+        model.handleChanges(["pair.ARW"])
+        #expect(model.photos.count == 1)
+        #expect(model.photos[0].url == jpgURL)
+        #expect(model.photos[0].companion == nil)
+        #expect(model.currentURL == jpgURL)
+        #expect(model.lastReplacedURLs == [rawURL: jpgURL])
+    }
+
+    @Test func inPlaceHEICEditTriggersLivePhotoReevaluation() async throws {
+        let contentID = "534B2E83-A863-42B6-910F-630955D7271E"
+        let folder = try TempFolder(); defer { folder.remove() }
+        let stillURL = folder.url.appendingPathComponent("IMG_EDIT.HEIC")
+        let movURL = folder.url.appendingPathComponent("IMG_EDIT.MOV")
+        try writeStill(at: stillURL, contentIdentifier: nil)
+        try await writeMOV(at: movURL, contentIdentifier: contentID)
+
+        let model = await open(folder, settle: .milliseconds(60))
+        model.stopWatcher()
+        #expect(model.livePhotoPairs.isEmpty)
+        #expect(model.photos.count == 2)
+
+        try writeStill(at: stillURL, contentIdentifier: contentID)
+        let futureDate = Date().addingTimeInterval(5)
+        try FileManager.default.setAttributes([.modificationDate: futureDate], ofItemAtPath: stillURL.path)
+        model.handleChanges(["IMG_EDIT.HEIC"])
+        #expect(await waitUntil(.seconds(5)) { model.livePhotoPairs.count == 1 && model.photos.count == 1 })
+    }
+
+    @Test func sharedSourcePrunesDeadObserversAndCancelsIncomingTasksOnStop() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        try folder.add("a.ARW")
+        let registry = FolderSourceRegistry(incomingSettleInterval: .milliseconds(500))
+        let keeper = FolderModel(registry: registry)
+        keeper.open(folder.url)
+        #expect(await waitUntil { keeper.content == .photos && !keeper.isReadingSidecars && !keeper.isReadingCaptureTimes })
+        let source = try #require(keeper.sources.first)
+        #expect(source.liveObserverCount == 1)
+
+        do {
+            let temporary = FolderModel(registry: registry)
+            temporary.open(folder.url)
+            #expect(source.liveObserverCount == 2)
+        }
+        #expect(source.liveObserverCount == 1)
+
+        try Data("incoming".utf8).write(to: folder.url.appendingPathComponent("b.ARW"))
+        source.handleChanges(["b.ARW"])
+        #expect(source.activeIncomingTaskCount > 0)
+        source.stopWatcher()
+        #expect(source.activeIncomingTaskCount == 0)
+    }
+
+    @Test func lateRawUpgradeReadsPreExistingRawSidecarBeforePersistingCarriedDecision() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        try folder.add("shot.jpg")
+        let model = await open(folder, settle: .milliseconds(60))
+        model.stopWatcher()
+        model.sidecarNaming = .fullName
+
+        model.apply(.setRating(4))
+        model.flushSidecarWrites()
+
+        let rawSidecarURL = folder.url.appendingPathComponent("shot.ARW.xmp")
+        let existingXMP = """
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="+1.25"/>
+         </rdf:RDF>
+        </x:xmpmeta>
+        """
+        try Data(existingXMP.utf8).write(to: rawSidecarURL)
+        try folder.add("shot.ARW")
+        model.handleChanges(["shot.ARW"])
+        #expect(await waitUntil(.seconds(5)) {
+            model.photos.count == 1
+                && model.photos[0].name == "shot.ARW"
+                && model.photos[0].sidecar.isRead
+        })
+        model.flushSidecarWrites()
+
+        let written = try String(contentsOf: rawSidecarURL, encoding: .utf8)
+        #expect(written.contains("Exposure2012=\"+1.25\""))
+        #expect(written.contains("Rating=\"4\""))
+    }
 }

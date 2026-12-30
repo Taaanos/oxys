@@ -22,6 +22,28 @@ public struct IncomingFileTracker: Sendable, Equatable {
         }
     }
 
+    public struct ProbeRequest: Sendable, Equatable {
+        public let name: String
+        public let epoch: UInt64
+
+        public init(name: String, epoch: UInt64) {
+            self.name = name
+            self.epoch = epoch
+        }
+    }
+
+    public struct ProbeOutcome: Sendable, Equatable {
+        public let name: String
+        public let epoch: UInt64
+        public let result: FileProbeResult
+
+        public init(name: String, epoch: UInt64, result: FileProbeResult) {
+            self.name = name
+            self.epoch = epoch
+            self.result = result
+        }
+    }
+
     public enum FileProbeResult: Sendable, Equatable {
         case present(FileProbeSnapshot)
         case emptyFile
@@ -32,6 +54,11 @@ public struct IncomingFileTracker: Sendable, Equatable {
         case needsProbe
         case waitingForBytes(firstSeenMs: UInt64, nextProbeAtMs: UInt64)
         case stabilizing(snapshot: FileProbeSnapshot, stableSinceMs: UInt64, nextProbeAtMs: UInt64)
+    }
+
+    private struct Entry: Sendable, Equatable {
+        var phase: Phase
+        var epoch: UInt64
     }
 
     public struct ReadyFile: Sendable, Equatable {
@@ -56,30 +83,44 @@ public struct IncomingFileTracker: Sendable, Equatable {
 
     public let settleIntervalMs: UInt64
     public let zeroByteTimeoutMs: UInt64
-    public private(set) var tracked: [String: Phase] = [:]
+    private var entries: [String: Entry] = [:]
+    private var nextEpoch: UInt64 = 1
 
-    public var isEmpty: Bool { tracked.isEmpty }
+    public var tracked: [String: Phase] {
+        entries.mapValues(\.phase)
+    }
+
+    public var isEmpty: Bool { entries.isEmpty }
 
     public init(settleIntervalMs: UInt64 = 250, zeroByteTimeoutMs: UInt64 = 5_000) {
         self.settleIntervalMs = settleIntervalMs
         self.zeroByteTimeoutMs = zeroByteTimeoutMs
     }
 
-    /// Marks changed filenames for immediate probing and restarts any active stabilization window.
-    public mutating func markChanged(_ names: [String], nowMs _: UInt64) -> [String] {
-        var unique = Set<String>()
-        for name in names where !name.isEmpty && !name.hasPrefix(".") {
-            tracked[name] = .needsProbe
-            unique.insert(name)
-        }
-        return unique.sorted()
+    private mutating func allocateEpoch() -> UInt64 {
+        let epoch = nextEpoch
+        nextEpoch &+= 1
+        return epoch
     }
 
-    /// Returns tracked filenames whose probe timer is due at `nowMs`.
-    public func dueNames(at nowMs: UInt64) -> [String] {
+    /// Marks changed filenames for immediate probing and restarts any active stabilization window.
+    public mutating func markChanged(_ names: [String], nowMs _: UInt64) -> [ProbeRequest] {
+        var unique = Set<String>()
+        for name in names where !name.isEmpty && !name.hasPrefix(".") {
+            unique.insert(name)
+        }
+        return unique.sorted().map { name in
+            let epoch = allocateEpoch()
+            entries[name] = Entry(phase: .needsProbe, epoch: epoch)
+            return ProbeRequest(name: name, epoch: epoch)
+        }
+    }
+
+    /// Returns tracked filenames whose probe timer is due at `nowMs`, advancing their probe epoch.
+    public mutating func dueRequests(at nowMs: UInt64) -> [ProbeRequest] {
         var due: [String] = []
-        for (name, phase) in tracked {
-            switch phase {
+        for (name, entry) in entries {
+            switch entry.phase {
             case .needsProbe:
                 due.append(name)
             case .waitingForBytes(_, let nextProbeAtMs):
@@ -88,72 +129,81 @@ public struct IncomingFileTracker: Sendable, Equatable {
                 if nextProbeAtMs <= nowMs { due.append(name) }
             }
         }
-        return due.sorted()
+        return due.sorted().map { name in
+            let epoch = allocateEpoch()
+            entries[name]?.epoch = epoch
+            return ProbeRequest(name: name, epoch: epoch)
+        }
     }
 
-    /// Applies probe results and returns stabilized files plus the next wake delay.
+    /// Applies probe results matching each file's current epoch and returns stabilized files plus the next wake delay.
     public mutating func applyProbeResults(
-        _ results: [(name: String, result: FileProbeResult)],
+        _ results: [ProbeOutcome],
         nowMs: UInt64
     ) -> Output {
         var ready: [ReadyFile] = []
 
-        for (name, result) in results {
-            guard let phase = tracked[name] else { continue }
-            switch (phase, result) {
+        for outcome in results {
+            guard var entry = entries[outcome.name], entry.epoch == outcome.epoch else { continue }
+            switch (entry.phase, outcome.result) {
             case (_, .missingOrUnsupported):
-                tracked.removeValue(forKey: name)
+                entries.removeValue(forKey: outcome.name)
 
             case (.waitingForBytes(let firstSeenMs, _), .emptyFile):
                 if nowMs >= firstSeenMs &+ zeroByteTimeoutMs {
-                    tracked.removeValue(forKey: name)
+                    entries.removeValue(forKey: outcome.name)
                 } else {
                     let next = nowMs &+ max(settleIntervalMs, 1)
-                    tracked[name] = .waitingForBytes(firstSeenMs: firstSeenMs, nextProbeAtMs: next)
+                    entry.phase = .waitingForBytes(firstSeenMs: firstSeenMs, nextProbeAtMs: next)
+                    entries[outcome.name] = entry
                 }
 
             case (.needsProbe, .emptyFile), (.stabilizing, .emptyFile):
                 if zeroByteTimeoutMs == 0 {
-                    tracked.removeValue(forKey: name)
+                    entries.removeValue(forKey: outcome.name)
                 } else {
                     let next = nowMs &+ max(settleIntervalMs, 1)
-                    tracked[name] = .waitingForBytes(firstSeenMs: nowMs, nextProbeAtMs: next)
+                    entry.phase = .waitingForBytes(firstSeenMs: nowMs, nextProbeAtMs: next)
+                    entries[outcome.name] = entry
                 }
 
             case (.needsProbe, .present(let snapshot)), (.waitingForBytes, .present(let snapshot)):
                 if settleIntervalMs == 0 {
-                    tracked.removeValue(forKey: name)
-                    ready.append(ReadyFile(name: name, snapshot: snapshot))
+                    entries.removeValue(forKey: outcome.name)
+                    ready.append(ReadyFile(name: outcome.name, snapshot: snapshot))
                 } else {
-                    tracked[name] = .stabilizing(
+                    entry.phase = .stabilizing(
                         snapshot: snapshot,
                         stableSinceMs: nowMs,
                         nextProbeAtMs: nowMs &+ settleIntervalMs
                     )
+                    entries[outcome.name] = entry
                 }
 
             case (.stabilizing(let previous, let stableSinceMs, _), .present(let snapshot)):
                 if snapshot == previous {
                     let readyAtMs = stableSinceMs &+ settleIntervalMs
                     if nowMs >= readyAtMs {
-                        tracked.removeValue(forKey: name)
-                        ready.append(ReadyFile(name: name, snapshot: snapshot))
+                        entries.removeValue(forKey: outcome.name)
+                        ready.append(ReadyFile(name: outcome.name, snapshot: snapshot))
                     } else {
-                        tracked[name] = .stabilizing(
+                        entry.phase = .stabilizing(
                             snapshot: previous,
                             stableSinceMs: stableSinceMs,
                             nextProbeAtMs: readyAtMs
                         )
+                        entries[outcome.name] = entry
                     }
                 } else if settleIntervalMs == 0 {
-                    tracked.removeValue(forKey: name)
-                    ready.append(ReadyFile(name: name, snapshot: snapshot))
+                    entries.removeValue(forKey: outcome.name)
+                    ready.append(ReadyFile(name: outcome.name, snapshot: snapshot))
                 } else {
-                    tracked[name] = .stabilizing(
+                    entry.phase = .stabilizing(
                         snapshot: snapshot,
                         stableSinceMs: nowMs,
                         nextProbeAtMs: nowMs &+ settleIntervalMs
                     )
+                    entries[outcome.name] = entry
                 }
             }
         }
@@ -164,19 +214,19 @@ public struct IncomingFileTracker: Sendable, Equatable {
 
     public mutating func remove(_ names: [String]) {
         for name in names {
-            tracked.removeValue(forKey: name)
+            entries.removeValue(forKey: name)
         }
     }
 
     public mutating func reset() {
-        tracked.removeAll()
+        entries.removeAll()
     }
 
     private func nextWakeDelayMs(from nowMs: UInt64) -> UInt64? {
         var minWake: UInt64?
-        for phase in tracked.values {
+        for entry in entries.values {
             let wakeAt: UInt64
-            switch phase {
+            switch entry.phase {
             case .needsProbe:
                 wakeAt = nowMs
             case .waitingForBytes(_, let nextProbeAtMs):

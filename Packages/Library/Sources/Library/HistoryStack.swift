@@ -37,6 +37,11 @@ struct HistoryStack<Step: Sendable>: Sendable {
         undoSteps.removeAll()
         redoSteps.removeAll()
     }
+
+    mutating func mapSteps(_ transform: (Step) -> Step) {
+        undoSteps = undoSteps.map(transform)
+        redoSteps = redoSteps.map(transform)
+    }
 }
 
 extension HistoryStack: Equatable where Step: Equatable {}

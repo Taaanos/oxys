@@ -52,16 +52,24 @@ public struct ComparePair: Equatable, Sendable {
         return ComparePair(select: urls[at], candidate: urls[other], active: .candidate, selectHint: at, candidateHint: other)
     }
 
-    /// Fixes a side whose photo is no longer in `urls`: it takes the photo now at its old place, so it is never
-    /// the same as the other side. Nil when the list cannot hold two photos any more.
-    public func reconciled(in urls: [URL]) -> ComparePair? {
+    /// Fixes a side whose photo is no longer in `urls`: remaps any `replaced` URLs first, then falls back to the
+    /// photo now at its old place, so it is never the same as the other side. Nil when fewer than two photos remain.
+    public func reconciled(in urls: [URL], replaced: [URL: URL] = [:]) -> ComparePair? {
         guard urls.count >= 2 else { return nil }
         var pair = self
-        if !urls.contains(select) {
+        if !replaced.isEmpty {
+            if let mapped = replaced[pair.select] {
+                pair.select = mapped
+            }
+            if let mapped = replaced[pair.candidate] {
+                pair.candidate = mapped
+            }
+        }
+        if !urls.contains(pair.select) {
             pair.selectHint = min(selectHint, urls.count - 1)
             pair.select = urls[pair.selectHint]
         }
-        if !urls.contains(candidate) {
+        if !urls.contains(pair.candidate) {
             pair.candidateHint = min(candidateHint, urls.count - 1)
             pair.candidate = urls[pair.candidateHint]
         }
@@ -77,8 +85,8 @@ public struct ComparePair: Equatable, Sendable {
     }
 
     /// Reconciles the pair against still `compareURLs`, or returns the fallback target for Loupe when fewer than two stills remain.
-    public func reconcileOutcome(in compareURLs: [URL], visibleURLs: [URL]) -> ReconcileOutcome {
-        if let fixed = reconciled(in: compareURLs) {
+    public func reconcileOutcome(in compareURLs: [URL], visibleURLs: [URL], replaced: [URL: URL] = [:]) -> ReconcileOutcome {
+        if let fixed = reconciled(in: compareURLs, replaced: replaced) {
             return .keep(fixed)
         }
         if compareURLs.count == 1 {

@@ -110,19 +110,30 @@ public final class FolderSource {
         writer.unsavedCount > 0 || photos.contains { $0.sidecar.unsaved && $0.sidecar.problem != nil }
     }
 
+    private struct ObserverEntry {
+        let id: UUID
+        weak var owner: AnyObject?
+        let hasOwner: Bool
+        let handler: @MainActor (Change) -> Void
+
+        var isAlive: Bool { !hasOwner || owner != nil }
+    }
+
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var catalogMutationEpoch = 0
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var incomingTracker: IncomingFileTracker
     @ObservationIgnored private var incomingWakeTask: Task<Void, Never>?
+    @ObservationIgnored private var incomingTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var deferredChangeNames: [String] = []
     @ObservationIgnored private var deferredRescan = false
     @ObservationIgnored private let clock = ContinuousClock()
     @ObservationIgnored private let clockOrigin: ContinuousClock.Instant
     @ObservationIgnored private var writerStorage: SidecarWriteQueue?
     @ObservationIgnored private var positionCache: [URL: Int] = [:]
-    @ObservationIgnored private var observers: [(id: UUID, handler: @MainActor (Change) -> Void)] = []
+    @ObservationIgnored private var companionIndexCache: [String: Int] = [:]
+    @ObservationIgnored private var observers: [ObserverEntry] = []
     @ObservationIgnored var onPhotosUpdated: (@MainActor ([Photo]) -> Void)?
 
     private var writer: SidecarWriteQueue {
@@ -157,22 +168,66 @@ public final class FolderSource {
     }
 
     public func addObserver(_ handler: @escaping @MainActor (Change) -> Void) -> UUID {
+        pruneDeadObservers()
         let id = UUID()
-        observers.append((id: id, handler: handler))
+        observers.append(ObserverEntry(id: id, owner: nil, hasOwner: false, handler: handler))
+        return id
+    }
+
+    public func addObserver(owner: AnyObject, _ handler: @escaping @MainActor (Change) -> Void) -> UUID {
+        pruneDeadObservers()
+        let id = UUID()
+        observers.append(ObserverEntry(id: id, owner: owner, hasOwner: true, handler: handler))
         return id
     }
 
     public func removeObserver(_ id: UUID) {
-        observers.removeAll { $0.id == id }
+        observers.removeAll { $0.id == id || !$0.isAlive }
+    }
+
+    internal var liveObserverCount: Int {
+        pruneDeadObservers()
+        return observers.count
+    }
+
+    internal var activeIncomingTaskCount: Int {
+        incomingTasks.count + (incomingWakeTask == nil ? 0 : 1)
+    }
+
+    private func pruneDeadObservers() {
+        observers.removeAll { !$0.isAlive }
     }
 
     private func notify(_ change: Change) {
         if case .photosUpdated(let updated) = change, !updated.isEmpty {
             onPhotosUpdated?(updated)
         }
-        for entry in observers {
+        pruneDeadObservers()
+        let snapshot = observers
+        for entry in snapshot where entry.isAlive {
             entry.handler(change)
         }
+    }
+
+    private func cancelIncomingTasks() {
+        incomingWakeTask?.cancel()
+        incomingWakeTask = nil
+        for task in incomingTasks.values {
+            task.cancel()
+        }
+        incomingTasks.removeAll()
+    }
+
+    private func trackIncomingTask(
+        priority: TaskPriority? = nil,
+        _ operation: @escaping @MainActor () async -> Void
+    ) {
+        let taskID = UUID()
+        let task = Task(priority: priority) { [weak self] in
+            defer { self?.incomingTasks.removeValue(forKey: taskID) }
+            await operation()
+        }
+        incomingTasks[taskID] = task
     }
 
     /// Starts scanning if the source has not been loaded yet (or previously failed).
@@ -188,8 +243,7 @@ public final class FolderSource {
     /// Re-reads the folder from disk. A newer `reload` cancels an older one still reading.
     public func reload() {
         loading?.cancel()
-        incomingWakeTask?.cancel()
-        incomingWakeTask = nil
+        cancelIncomingTasks()
         incomingTracker.reset()
         deferredChangeNames.removeAll()
         deferredRescan = false
@@ -197,7 +251,7 @@ public final class FolderSource {
         catalogMutationEpoch = 0
         let mine = generation
         photos = []
-        positionCache.removeAll(keepingCapacity: true)
+        invalidateLookupCaches()
         isReadOnly = false
         unsavedCount = 0
         lastWriteFailure = nil
@@ -231,7 +285,7 @@ public final class FolderSource {
                 replayDeferredChanges(generation: mine)
             case .success(let result):
                 photos = result.photos
-                positionCache.removeAll(keepingCapacity: true)
+                invalidateLookupCaches()
                 state = .photos
                 isReadingCaptureTimes = true
                 isReadingSidecars = true
@@ -277,8 +331,7 @@ public final class FolderSource {
     public func stopWatcher() {
         watcher?.stop()
         watcher = nil
-        incomingWakeTask?.cancel()
-        incomingWakeTask = nil
+        cancelIncomingTasks()
         incomingTracker.reset()
         deferredChangeNames.removeAll()
         deferredRescan = false
@@ -368,18 +421,19 @@ public final class FolderSource {
     }
 
     /// Reacts to FSEvents batches, including dropped-event rescan flags (B-08).
-    private func handleWatcherBatch(_ batch: FolderWatcher.Batch, generation mine: Int) {
-        guard mine == generation else { return }
+    internal func handleWatcherBatch(_ batch: FolderWatcher.Batch, generation mine: Int? = nil) {
+        let targetGeneration = mine ?? generation
+        guard targetGeneration == generation else { return }
         if state == .opening {
             deferredChangeNames.append(contentsOf: batch.changedNames)
             if batch.requiresRescan { deferredRescan = true }
             return
         }
         if !batch.changedNames.isEmpty {
-            handleChanges(batch.changedNames, generation: mine)
+            handleChanges(batch.changedNames, generation: targetGeneration)
         }
         if batch.requiresRescan {
-            reconcileDirectory(generation: mine)
+            reconcileDirectory(generation: targetGeneration)
         }
     }
 
@@ -413,15 +467,12 @@ public final class FolderSource {
         // not the photographer deleting photos: the list and its decisions stay as they are, so a retry or
         // "Save Decisions To…" can still use them (M-11).
         guard FileManager.default.fileExists(atPath: url.path) else { return }
-        var bySidecarName: [String: [URL]] = [:]
-        for photo in photos {
-            for style in SidecarNaming.allCases {
-                bySidecarName[style.fileName(for: photo.name).lowercased(), default: []].append(photo.url)
-            }
-        }
+        var bySidecarName: [String: [URL]]?
+        let baseURL = resolvedPhotoDirectory()
         var reread = Set<URL>()
         var gone = Set<URL>()
         var companionCleared: [Photo] = []
+        var promotedCompanions: [(oldURL: URL, promoted: Photo)] = []
         var incomingCandidates: [String] = []
         var cancelTracked: [String] = []
 
@@ -429,24 +480,49 @@ public final class FolderSource {
             let fileURL = url.appendingPathComponent(name)
             let ext = fileURL.pathExtension.lowercased()
             if ext == "xmp" {
-                guard !writer.isOwnWrite(fileURL), let affected = bySidecarName[name.lowercased()] else { continue }
+                guard !writer.isOwnWrite(fileURL) else { continue }
+                if bySidecarName == nil {
+                    var map: [String: [URL]] = [:]
+                    map.reserveCapacity(photos.count * SidecarNaming.allCases.count)
+                    for photo in photos {
+                        for style in SidecarNaming.allCases {
+                            map[style.fileName(for: photo.name).lowercased(), default: []].append(photo.url)
+                        }
+                    }
+                    bySidecarName = map
+                }
+                guard let affected = bySidecarName?[name.lowercased()] else { continue }
                 reread.formUnion(affected)
             } else if let format = PhotoFormat(pathExtension: ext) {
                 let exists = FileManager.default.fileExists(atPath: fileURL.path)
-                if let index = photos.firstIndex(where: { $0.companion?.url.lastPathComponent == name }) {
+                let resolvedURL = baseURL.appendingPathComponent(name)
+                if let index = companionPosition(forName: name) {
                     // The JPEG of a pair: if it went away the frame is the RAW alone.
                     if !exists {
                         photos[index].companion = nil
+                        companionIndexCache.removeValue(forKey: name)
                         companionCleared.append(photos[index])
                         cancelTracked.append(name)
                     } else if let companion = photos[index].companion,
                               Self.fileChangedOnDisk(fileURL, expectedSize: companion.fileSize, expectedDate: companion.modificationDate) {
                         incomingCandidates.append(name)
                     }
-                } else if let photo = photos.first(where: { $0.url.lastPathComponent == name }) {
+                } else if let index = position(of: resolvedURL) {
+                    let photo = photos[index]
                     if !exists {
-                        gone.insert(photo.url)
                         cancelTracked.append(name)
+                        if let companion = photo.companion, FileManager.default.fileExists(atPath: companion.url.path) {
+                            let promoted = Photo(
+                                url: companion.url,
+                                format: companion.format,
+                                fileSize: companion.fileSize,
+                                modificationDate: companion.modificationDate,
+                                captureTime: photo.captureTime
+                            )
+                            promotedCompanions.append((oldURL: photo.url, promoted: promoted))
+                        } else {
+                            gone.insert(photo.url)
+                        }
                     } else if Self.fileChangedOnDisk(fileURL, expectedSize: photo.fileSize, expectedDate: photo.modificationDate) {
                         incomingCandidates.append(name)
                     } else if format.hasEmbeddedXMP, photo.sidecar.file == nil {
@@ -460,6 +536,7 @@ public final class FolderSource {
             }
         }
 
+        let targetGeneration = mine ?? generation
         if !cancelTracked.isEmpty {
             incomingTracker.remove(cancelTracked)
             if incomingTracker.isEmpty {
@@ -470,17 +547,48 @@ public final class FolderSource {
         if !companionCleared.isEmpty {
             notify(.photosUpdated(companionCleared))
         }
-        if !gone.isEmpty {
+        if !promotedCompanions.isEmpty {
+            var replaced: [URL: URL] = [:]
+            var promotedPhotos: [Photo] = []
+            promotedPhotos.reserveCapacity(promotedCompanions.count)
+            for item in promotedCompanions {
+                guard let idx = position(of: item.oldURL) else { continue }
+                photos[idx] = item.promoted
+                Self.repositionIfNeeded(at: idx, in: &photos)
+                invalidateLookupCaches()
+                replaced[item.oldURL] = item.promoted.url
+                promotedPhotos.append(item.promoted)
+            }
+            if !gone.isEmpty {
+                photos.removeAll { gone.contains($0.url) }
+            }
+            catalogMutationEpoch &+= 1
+            invalidateLookupCaches()
+            unsavedCount = photos.filter(\.sidecar.unsaved).count
+            if photos.isEmpty {
+                state = .empty(hasSubfolderPhotos: false)
+            }
+            notify(.listChanged(removed: gone, replaced: replaced))
+            notify(.statusChanged)
+            if !promotedPhotos.isEmpty {
+                readIncomingMetadata(
+                    promotedPhotos,
+                    readSidecarsFor: Set(promotedPhotos.map(\.url)),
+                    refreshEmbeddedFor: [],
+                    carriedDecisionURLs: [],
+                    generation: targetGeneration
+                )
+            }
+        } else if !gone.isEmpty {
             remove(gone)
         }
         reread.subtract(gone)
         if !reread.isEmpty {
-            reloadSidecars(of: Array(reread), generation: mine ?? generation)
+            reloadSidecars(of: Array(reread), generation: targetGeneration)
         }
         if !incomingCandidates.isEmpty {
-            let targetGeneration = mine ?? generation
             let toProbe = incomingTracker.markChanged(incomingCandidates, nowMs: nowMs())
-            probeIncoming(names: toProbe, generation: targetGeneration)
+            probeIncoming(requests: toProbe, generation: targetGeneration)
         }
     }
 
@@ -492,73 +600,85 @@ public final class FolderSource {
                 map[companion.url.lastPathComponent] = (companion.fileSize, companion.modificationDate)
             }
         }
-        Task.detached { [weak self] in
-            guard FileManager.default.fileExists(atPath: folderURL.path),
-                  let entries = try? FileManager.default.contentsOfDirectory(
-                    at: folderURL,
-                    includingPropertiesForKeys: DirectoryEntryClassifier.photoKeys,
-                    options: [.skipsHiddenFiles]
-                  )
-            else { return }
-            var disk: [String: (fileSize: Int, modificationDate: Date)] = [:]
-            for entry in entries {
-                guard case .photo(_, let fileSize, let modificationDate) =
-                    DirectoryEntryClassifier.classify(entry, keys: DirectoryEntryClassifier.photoKeySet, includePhotoAttributes: true)
-                else { continue }
-                disk[entry.lastPathComponent] = (fileSize, modificationDate)
-            }
-            var changed = Set<String>()
-            for (name, attrs) in disk {
-                guard let current = known[name] else {
-                    changed.insert(name)
-                    continue
+        let knownSidecars = Set(photos.compactMap { $0.sidecar.file?.lastPathComponent.lowercased() })
+        trackIncomingTask { [weak self] in
+            let diff: [String] = await Task.detached {
+                guard FileManager.default.fileExists(atPath: folderURL.path),
+                      let entries = try? FileManager.default.contentsOfDirectory(
+                        at: folderURL,
+                        includingPropertiesForKeys: DirectoryEntryClassifier.photoKeys,
+                        options: [.skipsHiddenFiles]
+                      )
+                else { return [] }
+                var disk: [String: (fileSize: Int, modificationDate: Date)] = [:]
+                var diskSidecars = Set<String>()
+                var changed = Set<String>()
+                for entry in entries {
+                    if entry.pathExtension.lowercased() == "xmp" {
+                        let name = entry.lastPathComponent
+                        diskSidecars.insert(name.lowercased())
+                        changed.insert(name)
+                        continue
+                    }
+                    guard case .photo(_, let fileSize, let modificationDate) =
+                        DirectoryEntryClassifier.classify(entry, keys: DirectoryEntryClassifier.photoKeySet, includePhotoAttributes: true)
+                    else { continue }
+                    disk[entry.lastPathComponent] = (fileSize, modificationDate)
                 }
-                if current.fileSize != attrs.fileSize || current.modificationDate != attrs.modificationDate {
+                for (name, attrs) in disk {
+                    guard let current = known[name] else {
+                        changed.insert(name)
+                        continue
+                    }
+                    if current.fileSize != attrs.fileSize || current.modificationDate != attrs.modificationDate {
+                        changed.insert(name)
+                    }
+                }
+                for name in known.keys where disk[name] == nil {
                     changed.insert(name)
                 }
-            }
-            for name in known.keys where disk[name] == nil {
-                changed.insert(name)
-            }
-            let diff = changed.sorted()
-            guard !diff.isEmpty else { return }
-            await MainActor.run { [weak self] in
-                self?.handleChanges(diff, generation: mine)
-            }
+                for name in knownSidecars where !diskSidecars.contains(name) {
+                    changed.insert(name)
+                }
+                return changed.sorted()
+            }.value
+            guard let self, !Task.isCancelled, mine == self.generation, !diff.isEmpty else { return }
+            self.handleChanges(diff, generation: mine)
         }
     }
 
-    private func probeIncoming(names: [String], generation mine: Int) {
-        guard !names.isEmpty, mine == generation else { return }
+    private func probeIncoming(requests: [IncomingFileTracker.ProbeRequest], generation mine: Int) {
+        guard !requests.isEmpty, mine == generation else { return }
         let folderURL = url
-        Task.detached { [weak self] in
-            let results: [(name: String, result: IncomingFileTracker.FileProbeResult)] = names.map { name in
-                let fileURL = folderURL.appendingPathComponent(name)
-                guard case .photo(let format, let fileSize, let modificationDate) =
-                    DirectoryEntryClassifier.classify(fileURL, keys: DirectoryEntryClassifier.photoKeySet, includePhotoAttributes: true),
-                    let signature = FileSignature(of: fileURL)
-                else {
-                    return (name, .missingOrUnsupported)
+        trackIncomingTask { [weak self] in
+            let results: [IncomingFileTracker.ProbeOutcome] = await Task.detached {
+                requests.map { request in
+                    let fileURL = folderURL.appendingPathComponent(request.name)
+                    guard case .photo(let format, let fileSize, let modificationDate) =
+                        DirectoryEntryClassifier.classify(fileURL, keys: DirectoryEntryClassifier.photoKeySet, includePhotoAttributes: true),
+                        let signature = FileSignature(of: fileURL)
+                    else {
+                        return IncomingFileTracker.ProbeOutcome(name: request.name, epoch: request.epoch, result: .missingOrUnsupported)
+                    }
+                    if fileSize == 0 {
+                        return IncomingFileTracker.ProbeOutcome(name: request.name, epoch: request.epoch, result: .emptyFile)
+                    }
+                    let snapshot = IncomingFileTracker.FileProbeSnapshot(
+                        format: format,
+                        fileSize: fileSize,
+                        modificationDate: modificationDate,
+                        signature: signature
+                    )
+                    return IncomingFileTracker.ProbeOutcome(name: request.name, epoch: request.epoch, result: .present(snapshot))
                 }
-                if fileSize == 0 {
-                    return (name, .emptyFile)
-                }
-                let snapshot = IncomingFileTracker.FileProbeSnapshot(
-                    format: format,
-                    fileSize: fileSize,
-                    modificationDate: modificationDate,
-                    signature: signature
-                )
-                return (name, .present(snapshot))
-            }
-            await MainActor.run { [weak self] in
-                self?.finishIncomingProbe(results, generation: mine)
-            }
+            }.value
+            guard let self, !Task.isCancelled, mine == self.generation else { return }
+            self.finishIncomingProbe(results, generation: mine)
         }
     }
 
     private func finishIncomingProbe(
-        _ results: [(name: String, result: IncomingFileTracker.FileProbeResult)],
+        _ results: [IncomingFileTracker.ProbeOutcome],
         generation mine: Int
     ) {
         guard mine == generation else { return }
@@ -582,8 +702,8 @@ public final class FolderSource {
             }
             guard let self, !Task.isCancelled, mine == self.generation else { return }
             self.incomingWakeTask = nil
-            let due = self.incomingTracker.dueNames(at: self.nowMs())
-            self.probeIncoming(names: due, generation: mine)
+            let due = self.incomingTracker.dueRequests(at: self.nowMs())
+            self.probeIncoming(requests: due, generation: mine)
         }
     }
 
@@ -604,22 +724,18 @@ public final class FolderSource {
             pairsRawAndJpeg: pairsRawAndJpeg
         )
         photos = result.photos
-        positionCache.removeAll(keepingCapacity: true)
-        if result.listChanged || !result.replacedURLs.isEmpty {
+        invalidateLookupCaches()
+        if result.listChanged || !result.replacedURLs.isEmpty || !result.metadataRefreshURLs.isEmpty || !result.updatedPhotos.isEmpty {
             catalogMutationEpoch &+= 1
         }
         if case .empty = state, !photos.isEmpty {
             state = .photos
         }
-        for carriedURL in result.carriedDecisionURLs {
-            if let index = position(of: carriedURL) {
-                persist(at: index)
-            }
-        }
         if result.listChanged || !result.replacedURLs.isEmpty {
             notify(.listChanged(removed: [], replaced: result.replacedURLs))
             notify(.statusChanged)
-        } else if !result.updatedPhotos.isEmpty {
+        }
+        if !result.updatedPhotos.isEmpty {
             notify(.photosUpdated(result.updatedPhotos))
         }
 
@@ -627,7 +743,13 @@ public final class FolderSource {
         let metadataURLs = Set(result.insertedURLs).union(result.metadataRefreshURLs)
         if !metadataURLs.isEmpty {
             let targets = photos.filter { metadataURLs.contains($0.url) }
-            readIncomingMetadata(targets, readSidecarsFor: insertedSet, refreshEmbeddedFor: Set(result.metadataRefreshURLs), generation: mine)
+            readIncomingMetadata(
+                targets,
+                readSidecarsFor: insertedSet,
+                refreshEmbeddedFor: Set(result.metadataRefreshURLs),
+                carriedDecisionURLs: Set(result.carriedDecisionURLs),
+                generation: mine
+            )
         }
     }
 
@@ -635,12 +757,13 @@ public final class FolderSource {
         _ targets: [Photo],
         readSidecarsFor insertedURLs: Set<URL>,
         refreshEmbeddedFor refreshURLs: Set<URL>,
+        carriedDecisionURLs: Set<URL>,
         generation mine: Int
     ) {
         guard !targets.isEmpty else { return }
         let folderURL = url
         let naming = sidecarNaming
-        Task(priority: .utility) { [weak self] in
+        trackIncomingTask(priority: .utility) { [weak self] in
             let metadata = await FolderScanner.mediaMetadata(for: targets)
             guard let self, mine == self.generation, !Task.isCancelled else { return }
             self.applyIncomingMediaMetadata(zip(targets.map(\.url), metadata))
@@ -662,6 +785,18 @@ public final class FolderSource {
             }.value
             guard mine == self.generation, !Task.isCancelled else { return }
             self.applySidecarResults(sidecarResults.filter { insertedURLs.contains($0.0) })
+            if !carriedDecisionURLs.isEmpty {
+                var persisted = false
+                for carriedURL in carriedDecisionURLs {
+                    if let index = self.position(of: carriedURL) {
+                        self.persist(at: index)
+                        persisted = true
+                    }
+                }
+                if persisted {
+                    self.notify(.statusChanged)
+                }
+            }
             let embeddedRefreshes = sidecarResults.filter { !insertedURLs.contains($0.0) }
             if !embeddedRefreshes.isEmpty {
                 self.applyOutsideChanges(embeddedRefreshes)
@@ -671,6 +806,7 @@ public final class FolderSource {
 
     private func applyIncomingMediaMetadata(_ entries: Zip2Sequence<[URL], [(captureTime: Date?, videoDuration: VideoDuration?)]>) {
         var updated: [Photo] = []
+        var updatedIndices: [Int] = []
         for (targetURL, meta) in entries {
             guard let index = position(of: targetURL) else { continue }
             var changed = false
@@ -684,20 +820,33 @@ public final class FolderSource {
             }
             if changed {
                 updated.append(photos[index])
+                updatedIndices.append(index)
             }
         }
         guard !updated.isEmpty else { return }
-        let beforeURLs = photos.map(\.url)
-        let sorted = photos.sorted(by: Photo.isOrderedBefore)
-        let orderChanged = !zip(beforeURLs, sorted).allSatisfy { $0 == $1.url }
-        if orderChanged {
-            photos = sorted
-            catalogMutationEpoch &+= 1
-            positionCache.removeAll(keepingCapacity: true)
-            notify(.listChanged(removed: []))
-        } else {
-            notify(.photosUpdated(updated))
+        let outOfOrder = updatedIndices.filter { index in
+            (index > 0 && Photo.isOrderedBefore(photos[index], photos[index - 1]))
+                || (index + 1 < photos.count && Photo.isOrderedBefore(photos[index + 1], photos[index]))
         }
+        guard !outOfOrder.isEmpty else {
+            notify(.photosUpdated(updated))
+            return
+        }
+        if outOfOrder.count * 16 < photos.count {
+            var moved: [Photo] = []
+            moved.reserveCapacity(outOfOrder.count)
+            for index in Set(outOfOrder).sorted(by: >) {
+                moved.append(photos.remove(at: index))
+            }
+            for photo in moved {
+                Self.insertSorted(photo, into: &photos)
+            }
+        } else {
+            photos.sort(by: Photo.isOrderedBefore)
+        }
+        catalogMutationEpoch &+= 1
+        invalidateLookupCaches()
+        notify(.listChanged(removed: []))
     }
 
     private func resolvedPhotoDirectory() -> URL {
@@ -738,11 +887,65 @@ public final class FolderSource {
         position(of: photoURL) != nil
     }
 
+    private func invalidateLookupCaches() {
+        positionCache.removeAll(keepingCapacity: true)
+        companionIndexCache.removeAll(keepingCapacity: true)
+    }
+
+    private func rebuildLookupCaches() {
+        positionCache.removeAll(keepingCapacity: true)
+        companionIndexCache.removeAll(keepingCapacity: true)
+        positionCache.reserveCapacity(photos.count)
+        for (i, photo) in photos.enumerated() {
+            positionCache[photo.url] = i
+            if let companion = photo.companion {
+                companionIndexCache[companion.url.lastPathComponent] = i
+            }
+        }
+    }
+
     private func position(of photoURL: URL) -> Int? {
         if let i = positionCache[photoURL], i < photos.count, photos[i].url == photoURL { return i }
-        positionCache.removeAll(keepingCapacity: true)
-        for (i, photo) in photos.enumerated() { positionCache[photo.url] = i }
+        if positionCache.count != photos.count {
+            rebuildLookupCaches()
+        }
         return positionCache[photoURL]
+    }
+
+    private func companionPosition(forName name: String) -> Int? {
+        if positionCache.count != photos.count {
+            rebuildLookupCaches()
+        }
+        guard let i = companionIndexCache[name], i < photos.count,
+              photos[i].companion?.url.lastPathComponent == name
+        else { return nil }
+        return i
+    }
+
+    private static func insertSorted(_ photo: Photo, into sorted: inout [Photo]) {
+        if let last = sorted.last, !Photo.isOrderedBefore(photo, last) {
+            sorted.append(photo)
+            return
+        }
+        var low = 0
+        var high = sorted.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if Photo.isOrderedBefore(sorted[mid], photo) {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        sorted.insert(photo, at: low)
+    }
+
+    private static func repositionIfNeeded(at index: Int, in sorted: inout [Photo]) {
+        let outOfOrderBefore = index > 0 && Photo.isOrderedBefore(sorted[index], sorted[index - 1])
+        let outOfOrderAfter = index + 1 < sorted.count && Photo.isOrderedBefore(sorted[index + 1], sorted[index])
+        guard outOfOrderBefore || outOfOrderAfter else { return }
+        let item = sorted.remove(at: index)
+        insertSorted(item, into: &sorted)
     }
 
     private func setUnsaved(_ unsaved: Bool, at index: Int) {
@@ -829,17 +1032,23 @@ public final class FolderSource {
             }
         } else {
             var updated = photos
-            let byURL = Dictionary(uniqueKeysWithValues: zip(snapshot.map(\.url), metadata))
+            var byURL: [URL: (fileSize: Int, modificationDate: Date, captureTime: Date?, videoDuration: VideoDuration?)] = [:]
+            byURL.reserveCapacity(snapshot.count)
+            for (photo, meta) in zip(snapshot, metadata) {
+                byURL[photo.url] = (photo.fileSize, photo.modificationDate, meta.captureTime, meta.videoDuration)
+            }
             for index in updated.indices {
-                if let meta = byURL[updated[index].url] {
-                    updated[index].captureTime = meta.captureTime
-                    updated[index].videoDuration = meta.videoDuration
+                if let entry = byURL[updated[index].url],
+                   updated[index].fileSize == entry.fileSize,
+                   updated[index].modificationDate == entry.modificationDate {
+                    updated[index].captureTime = entry.captureTime
+                    updated[index].videoDuration = entry.videoDuration
                 }
             }
             updated.sort(by: Photo.isOrderedBefore)
             photos = updated
         }
-        positionCache.removeAll(keepingCapacity: true)
+        invalidateLookupCaches()
         isReadingCaptureTimes = false
         notify(.listChanged(removed: []))
         notify(.statusChanged)
@@ -919,6 +1128,7 @@ public final class FolderSource {
                 info.labelPreservation = .managed
             }
             info.unsaved = photos[i].sidecar.unsaved
+            info.hasSelectionSets = info.hasSelectionSets || photos[i].sidecar.hasSelectionSets
             photos[i].sidecar = info
             updated.append(photos[i])
         }
@@ -937,7 +1147,7 @@ public final class FolderSource {
     private func remove(_ urls: Set<URL>) {
         photos.removeAll { urls.contains($0.url) }
         catalogMutationEpoch &+= 1
-        positionCache.removeAll(keepingCapacity: true)
+        invalidateLookupCaches()
         unsavedCount = photos.filter(\.sidecar.unsaved).count
         if photos.isEmpty {
             state = .empty(hasSubfolderPhotos: false)
@@ -950,7 +1160,7 @@ public final class FolderSource {
         let folderURL = url
         let naming = sidecarNaming
         let targets = photos.filter { urls.contains($0.url) }.map { (url: $0.url, format: $0.format) }
-        Task(priority: .userInitiated) { [weak self] in
+        trackIncomingTask(priority: .userInitiated) { [weak self] in
             let results = await Task.detached(priority: .userInitiated) { () -> [(URL, SidecarReadResult)] in
                 let index = SidecarIndex(folder: folderURL)
                 var results: [(URL, SidecarReadResult)] = []
@@ -959,7 +1169,7 @@ public final class FolderSource {
                 }
                 return results
             }.value
-            guard let self, mine == generation else { return }
+            guard let self, !Task.isCancelled, mine == generation else { return }
             applyOutsideChanges(results)
         }
     }

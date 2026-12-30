@@ -85,6 +85,9 @@ public enum IncomingPhotoMerger {
                 refreshed.companion = current.companion
                 refreshed.livePhotoVideo = current.livePhotoVideo
                 merged[primaryIndex] = refreshed
+                if repositionIfNeeded(at: primaryIndex, in: &merged) {
+                    listChanged = true
+                }
                 metadataRefreshURLs.append(refreshed.url)
                 updatedURLs.insert(refreshed.url)
             } else if let ownerIndex = merged.firstIndex(where: { $0.companion?.url == candidate.url }) {
@@ -107,7 +110,7 @@ public enum IncomingPhotoMerger {
 
         for candidate in pairedIncoming {
             guard pairsRawAndJpeg else {
-                merged.append(candidate)
+                insertSorted(candidate, into: &merged)
                 insertedURLs.append(candidate.url)
                 listChanged = true
                 continue
@@ -145,17 +148,17 @@ public enum IncomingPhotoMerger {
                         )
                         merged[rawIndex].preview = nil
                         updatedURLs.insert(merged[rawIndex].url)
-                        merged.append(demoted)
+                        insertSorted(demoted, into: &merged)
                         insertedURLs.append(demoted.url)
                         listChanged = true
                     } else {
-                        merged.append(candidate)
+                        insertSorted(candidate, into: &merged)
                         insertedURLs.append(candidate.url)
                         listChanged = true
                     }
                     continue
                 }
-                merged.append(candidate)
+                insertSorted(candidate, into: &merged)
                 insertedURLs.append(candidate.url)
                 listChanged = true
                 continue
@@ -178,42 +181,45 @@ public enum IncomingPhotoMerger {
                     }
                     if let companionIndex = matchingJPEGs.first ?? matchingHEICs.first {
                         let old = merged[companionIndex]
-                        var upgraded = candidate
+                        var upgraded = Photo(
+                            url: candidate.url,
+                            format: candidate.format,
+                            fileSize: candidate.fileSize,
+                            modificationDate: candidate.modificationDate,
+                            captureTime: old.captureTime
+                        )
                         upgraded.companion = Photo.Companion(
                             url: old.url,
                             format: old.format,
                             fileSize: old.fileSize,
                             modificationDate: old.modificationDate
                         )
-                        if !old.decision.isUndecided || old.sidecar.labelPreservation != .managed {
+                        if !old.decision.isUndecided || old.sidecar.labelPreservation != .managed || old.sidecar.hasSelectionSets {
                             upgraded.decision = old.decision
                             upgraded.sidecar.labelPreservation = old.sidecar.labelPreservation
+                            upgraded.sidecar.hasSelectionSets = old.sidecar.hasSelectionSets
                             if !old.decision.isUndecided {
                                 carriedDecisionURLs.append(upgraded.url)
                             }
                         }
                         merged[companionIndex] = upgraded
+                        _ = repositionIfNeeded(at: companionIndex, in: &merged)
                         replacedURLs[old.url] = upgraded.url
                         insertedURLs.append(upgraded.url)
+                        updatedURLs.insert(upgraded.url)
                         listChanged = true
                         continue
                     }
                 }
-                merged.append(candidate)
+                insertSorted(candidate, into: &merged)
                 insertedURLs.append(candidate.url)
                 listChanged = true
                 continue
             }
 
-            merged.append(candidate)
+            insertSorted(candidate, into: &merged)
             insertedURLs.append(candidate.url)
             listChanged = true
-        }
-
-        merged.sort(by: Photo.isOrderedBefore)
-
-        if !listChanged {
-            listChanged = merged.count != existing.count || !zip(merged, existing).allSatisfy { $0.url == $1.url }
         }
 
         let updatedPhotos = merged.filter { updatedURLs.contains($0.url) }
@@ -226,6 +232,38 @@ public enum IncomingPhotoMerger {
             carriedDecisionURLs: carriedDecisionURLs,
             listChanged: listChanged
         )
+    }
+
+    private static func insertionIndex(for photo: Photo, in sorted: [Photo]) -> Int {
+        var low = 0
+        var high = sorted.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if Photo.isOrderedBefore(sorted[mid], photo) {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
+    private static func insertSorted(_ photo: Photo, into sorted: inout [Photo]) {
+        if let last = sorted.last, !Photo.isOrderedBefore(photo, last) {
+            sorted.append(photo)
+            return
+        }
+        sorted.insert(photo, at: insertionIndex(for: photo, in: sorted))
+    }
+
+    @discardableResult
+    private static func repositionIfNeeded(at index: Int, in sorted: inout [Photo]) -> Bool {
+        let outOfOrderBefore = index > 0 && Photo.isOrderedBefore(sorted[index], sorted[index - 1])
+        let outOfOrderAfter = index + 1 < sorted.count && Photo.isOrderedBefore(sorted[index + 1], sorted[index])
+        guard outOfOrderBefore || outOfOrderAfter else { return false }
+        let item = sorted.remove(at: index)
+        insertSorted(item, into: &sorted)
+        return true
     }
 
     private static func stem(of name: String) -> String {
