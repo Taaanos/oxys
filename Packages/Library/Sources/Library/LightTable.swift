@@ -455,10 +455,12 @@ public struct LightTableState: Sendable, Equatable {
     }
 
     public func resolveID(for url: URL) -> LightTableItemID? {
-        memberIndex[LightTableItemID(url: url)]
+        guard !memberIndex.isEmpty else { return nil }
+        return memberIndex[LightTableItemID(url: url)]
     }
 
     public func resolveID(for photo: Photo) -> LightTableItemID? {
+        guard !memberIndex.isEmpty else { return nil }
         if let hit = memberIndex[LightTableItemID(url: photo.url)] { return hit }
         if let companion = photo.companion, let hit = memberIndex[LightTableItemID(url: companion.url)] { return hit }
         if let live = photo.livePhotoVideo, let hit = memberIndex[LightTableItemID(url: live.url)] { return hit }

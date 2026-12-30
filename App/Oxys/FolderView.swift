@@ -123,8 +123,12 @@ struct FolderView: View {
         .inspector(isPresented: Binding(
             get: { model.inspectorVisible },
             set: { if model.inspectorVisible { model.setInspector($0) } })) {
-            InspectorView(model: model)
-                .inspectorColumnWidth(min: 240, ideal: 280, max: 420)
+            Group {
+                if model.inspectorVisible {
+                    InspectorView(model: model)
+                }
+            }
+            .inspectorColumnWidth(min: 240, ideal: 280, max: 420)
         }
         .overlay(alignment: .bottomTrailing) {
             if model.autoAdvance, folder.content == .photos, model.commands.mode == .grid {

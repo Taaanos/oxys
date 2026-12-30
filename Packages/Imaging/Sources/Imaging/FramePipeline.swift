@@ -39,8 +39,13 @@ public actor FramePipeline<Frame: Sendable> {
     /// A frame that is fast to make and is not kept (P-03): nil when the file has no quick form.
     public typealias QuickLoader = @Sendable (FrameKey) async throws -> Frame?
 
-    private let load: Loader
-    private let quick: QuickLoader?
+    /// Reports an upfront expected finished-frame byte cost before the loader allocates working memory.
+    public typealias ReserveCost = @Sendable (Int) async -> Void
+    public typealias ReservedLoader = @Sendable (FrameKey, ReserveCost) async throws -> LoadedFrame<Frame>
+    public typealias ReservedQuickLoader = @Sendable (FrameKey, ReserveCost) async throws -> Frame?
+
+    private let load: ReservedLoader
+    private let quick: ReservedQuickLoader?
     private var quickTask: Task<Frame?, Never>?
     /// Screen-size loads whose task has not ended: a cancelled one finishes its decode first, so it still holds memory.
     private var quickRunning = 0
@@ -74,6 +79,8 @@ public actor FramePipeline<Frame: Sendable> {
     /// Loads whose task has not ended. A cancelled load leaves `inflight` at once but keeps its memory until it
     /// really returns (P-02), so the reservation counts these, not `inflight`.
     private(set) var running = 0
+    private var loadReservations: [UInt64: Int] = [:]
+    private var quickReservations: [UInt64: Int] = [:]
     private var nextID: UInt64 = 0
     private var nextPrefetchID: UInt64 = 0
     private var prefetchState: PrefetchState = .idle
@@ -95,14 +102,19 @@ public actor FramePipeline<Frame: Sendable> {
     /// P-04: `malloc_zone_pressure_relief` after the pipeline has been idle this long (nil: never).
     private let reliefAfter: Duration?
     private var reliefTask: Task<Void, Never>?
+    private var freedBytesSinceRelief = 0
+    private var lastReliefAt: ContinuousClock.Instant?
+
+    private static var periodicReliefThresholdBytes: Int { 256 * 1_048_576 }
+    private static var periodicReliefMinInterval: Duration { .seconds(2) }
 
     public static var slowLoadThreshold: Double { 0.15 }
 
     /// `transientFactor`: working memory of one load, as a multiple of the finished frame's cost (0 = ignore).
     public init(budget: Int, memory: MemoryBudget? = nil, maxPrefetchConcurrency: Int = 2, transientFactor: Double = 0,
-                prefetchHold: Duration = .zero, reliefAfter: Duration? = nil, quick: QuickLoader? = nil,
-                load: @escaping Loader) {
-        self.quick = quick
+                prefetchHold: Duration = .zero, reliefAfter: Duration? = nil,
+                reservingQuick: ReservedQuickLoader? = nil, reservingLoad: @escaping ReservedLoader) {
+        self.quick = reservingQuick
         cache = ByteBudgetCache(budget: budget)
         self.memory = memory ?? MemoryBudget(total: budget)
         self.memory.setTotal(budget)
@@ -110,11 +122,28 @@ public actor FramePipeline<Frame: Sendable> {
         self.reliefAfter = reliefAfter
         self.transientFactor = transientFactor
         self.maxPrefetchConcurrency = maxPrefetchConcurrency
-        self.load = load
+        self.load = reservingLoad
         self.memory.register(.frames) { [weak self] in
             guard let self else { return }
             Task { await self.applyBudget() }
         }
+    }
+
+    /// `transientFactor`: working memory of one load, as a multiple of the finished frame's cost (0 = ignore).
+    public init(budget: Int, memory: MemoryBudget? = nil, maxPrefetchConcurrency: Int = 2,
+                transientFactor: Double = 0, prefetchHold: Duration = .zero,
+                reliefAfter: Duration? = nil, quick: QuickLoader? = nil,
+                load: @escaping Loader) {
+        self.init(
+            budget: budget,
+            memory: memory,
+            maxPrefetchConcurrency: maxPrefetchConcurrency,
+            transientFactor: transientFactor,
+            prefetchHold: prefetchHold,
+            reliefAfter: reliefAfter,
+            reservingQuick: quick.map { loader in { @Sendable key, _ in try await loader(key) } },
+            reservingLoad: { @Sendable key, _ in try await load(key) }
+        )
     }
 
     public var isSlow: Bool { averageLoad > Self.slowLoadThreshold }
@@ -131,15 +160,38 @@ public actor FramePipeline<Frame: Sendable> {
         applyBudget()
     }
 
+    private func defaultLoadReserve() -> Int {
+        Int(Double(lastCost) * transientFactor)
+    }
+
+    private func defaultQuickReserve() -> Int {
+        Int(0.5 * Double(lastCost) * transientFactor)
+    }
+
+    private func reserveLoad(id: UInt64, estimatedCost: Int) {
+        guard loadReservations[id] != nil else { return }
+        loadReservations[id] = Int(Double(max(0, estimatedCost)) * transientFactor)
+        applyBudget()
+    }
+
+    private func reserveQuick(id: UInt64, estimatedCost: Int) {
+        guard quickReservations[id] != nil else { return }
+        quickReservations[id] = Int(Double(max(0, estimatedCost)) * transientFactor)
+        applyBudget()
+    }
+
     /// The cache's share of the budget right now: what the shared budget leaves after the developed RAWs, less the
     /// working memory of the loads that still run (cancelled ones included, until they end), but never under the floor
     /// (a quarter of the total).
     private func applyBudget() {
-        // A screen-size frame in the making holds a fraction of a full frame's pixels; count it as half a load.
-        let loads = Double(running) + 0.5 * Double(quickRunning)
-        let reserve = Int(loads * Double(lastCost) * transientFactor)
+        let reserve = loadReservations.values.reduce(0, +) + quickReservations.values.reduce(0, +)
+        let before = cache.totalCost
         cache.budget = max(memory.share(of: .frames) - reserve, memory.floor)
-        memory.setUsed(.frames, cache.totalCost)
+        let after = cache.totalCost
+        if before > after {
+            noteFreedBytes(before - after)
+        }
+        memory.setUsed(.frames, after)
     }
 
     /// Memory pressure (P-04). On a warning the cache keeps the frame on screen and 2 of its neighbors, on critical
@@ -170,11 +222,17 @@ public actor FramePipeline<Frame: Sendable> {
         guard let quick, !cache.contains(target), inflight[target] == nil else { return nil }
         cancelLoads(except: [target])
         quickTask?.cancel()
+        nextID += 1
+        let id = nextID
         quickRunning += 1
+        quickReservations[id] = defaultQuickReserve()
+        let reserve: ReserveCost = { [pipeline = self] estimatedCost in
+            await pipeline.reserveQuick(id: id, estimatedCost: estimatedCost)
+        }
         let task = Task(priority: .high) { () -> Frame? in
-            let result = try? await quick(target)
+            let result = try? await quick(target, reserve)
             let cancelled = Task.isCancelled
-            self.quickEnded()
+            self.quickEnded(id: id)
             return cancelled ? nil : result
         }
         quickTask = task
@@ -182,8 +240,11 @@ public actor FramePipeline<Frame: Sendable> {
         return await task.value
     }
 
-    private func quickEnded() {
+    private func quickEnded(id: UInt64) {
         quickRunning -= 1
+        if let released = quickReservations.removeValue(forKey: id), released > 0 {
+            noteFreedBytes(released)
+        }
         applyBudget()
         scheduleRelief()
     }
@@ -205,8 +266,14 @@ public actor FramePipeline<Frame: Sendable> {
         let wasInflight = inflight[target] != nil
         OxysLog.pipeline.info("cache miss file=\(target.url.lastPathComponent) inflight=\(wasInflight, privacy: .public)")
         let task = inflight[target]?.task ?? start(target, priority: .userInitiated)
-        schedulePrefetch()
-        switch await task.value {
+        if prefetchHold == .zero {
+            schedulePrefetch()
+        }
+        let outcome = await task.value
+        if prefetchHold > .zero, lastTarget == target {
+            schedulePrefetch()
+        }
+        switch outcome {
         case .success(let loaded): return loaded?.frame
         case .failure(let error):
             if error is CancellationError { return nil }
@@ -233,6 +300,7 @@ public actor FramePipeline<Frame: Sendable> {
         reliefTask?.cancel()
         lastTarget = nil
         lastWindow = []
+        freedBytesSinceRelief = 0
         cache.removeAll()
         applyBudget()
     }
@@ -244,13 +312,16 @@ public actor FramePipeline<Frame: Sendable> {
         let started = ContinuousClock.now
         nextID += 1
         let id = nextID
+        let reserve: ReserveCost = { [pipeline = self] estimatedCost in
+            await pipeline.reserveLoad(id: id, estimatedCost: estimatedCost)
+        }
         let task = Task(priority: priority) { () -> Result<LoadedFrame<Frame>?, any Error> in
             let result: Result<LoadedFrame<Frame>, any Error>
             do {
                 try Task.checkCancellation()
                 let token = Perf.begin(.frameLoad)
                 defer { Perf.end(token) }
-                result = .success(try await load(key))
+                result = .success(try await load(key, reserve))
             } catch {
                 result = .failure(error)
             }
@@ -263,6 +334,7 @@ public actor FramePipeline<Frame: Sendable> {
         }
         inflight[key] = Inflight(id: id, task: task)
         running += 1
+        loadReservations[id] = defaultLoadReserve()
         applyBudget()
         return task
     }
@@ -270,6 +342,7 @@ public actor FramePipeline<Frame: Sendable> {
     private func finished(_ key: FrameKey, id: UInt64, result: Result<LoadedFrame<Frame>, any Error>,
                           started: ContinuousClock.Instant) -> Bool {
         running -= 1
+        loadReservations.removeValue(forKey: id)
         defer { scheduleRelief() }
         // Only the request still registered may fill the cache; one cancelled and replaced must not.
         guard inflight[key]?.id == id else { applyBudget(); return false }
@@ -278,7 +351,12 @@ public actor FramePipeline<Frame: Sendable> {
         case .success(let loaded):
             lastCost = loaded.cost
             applyBudget()
+            let beforeInsert = cache.totalCost
             cache.insert(loaded.frame, cost: loaded.cost, for: key)
+            let evicted = max(0, beforeInsert + loaded.cost - cache.totalCost)
+            if evicted > 0 {
+                noteFreedBytes(evicted)
+            }
             memory.setUsed(.frames, cache.totalCost)
             let seconds = started.duration(to: .now).seconds
             averageLoad = averageLoad == 0 ? seconds : averageLoad * 0.7 + seconds * 0.3
@@ -325,7 +403,18 @@ public actor FramePipeline<Frame: Sendable> {
         }
     }
 
+    private func noteFreedBytes(_ bytes: Int) {
+        guard reliefAfter != nil, bytes > 0 else { return }
+        freedBytesSinceRelief += bytes
+        guard freedBytesSinceRelief >= Self.periodicReliefThresholdBytes else { return }
+        let now = ContinuousClock.now
+        if let lastReliefAt, lastReliefAt.duration(to: now) < Self.periodicReliefMinInterval { return }
+        relieveNow()
+    }
+
     private func relieveNow() {
+        freedBytesSinceRelief = 0
+        lastReliefAt = .now
         let token = Perf.begin(.memoryRelief)
         malloc_zone_pressure_relief(nil, 0)
         Perf.end(token)

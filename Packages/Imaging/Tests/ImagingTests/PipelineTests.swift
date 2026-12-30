@@ -690,3 +690,100 @@ private func solidImage(_ width: Int, _ height: Int) -> CGImage {
     #expect(await waitUntil { await pipeline.isIdle })
     #expect(await pipeline.isCached(key(2)))
 }
+
+// MARK: - Upfront reservations and held prefetch (BUG-39)
+
+@Test func upfrontLoadReservationShrinksCacheAfterSmallFrames() async throws {
+    let reserved = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    let pipeline = FramePipeline<Int>(
+        budget: 1_000,
+        transientFactor: 2,
+        reservingLoad: { key, reserve in
+            if number(key) == 100 {
+                await reserve(200)
+                reserved.continuation.yield()
+                for await _ in release.stream { break }
+                return LoadedFrame(frame: 100, cost: 200)
+            }
+            return LoadedFrame(frame: number(key), cost: 10)
+        }
+    )
+    for n in 0..<100 { _ = try await pipeline.frame(for: key(n), prefetch: []) }
+    #expect(await pipeline.cachedBytes >= 980)
+
+    let large = Task { try await pipeline.frame(for: key(100), prefetch: []) }
+    for await _ in reserved.stream { break }
+    #expect(await pipeline.budgetForCache == 600)
+    #expect(await pipeline.cachedBytes <= 600)
+
+    release.continuation.finish()
+    #expect(try await large.value == 100)
+    #expect(await waitUntil { await pipeline.isIdle })
+    #expect(await pipeline.budgetForCache == 1_000)
+}
+
+@Test func upfrontQuickReservationShrinksCacheAndReleasesOnCompletion() async throws {
+    let reserved = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+    let pipeline = FramePipeline<Int>(
+        budget: 1_000,
+        transientFactor: 2,
+        reservingQuick: { key, reserve in
+            await reserve(150)
+            reserved.continuation.yield()
+            for await _ in release.stream { break }
+            return -number(key)
+        },
+        reservingLoad: { key, _ in
+            LoadedFrame(frame: number(key), cost: 10)
+        }
+    )
+    for n in 0..<100 { _ = try await pipeline.frame(for: key(n), prefetch: []) }
+    #expect(await pipeline.cachedBytes >= 980)
+
+    let quick = Task { await pipeline.quickFrame(for: key(200)) }
+    for await _ in reserved.stream { break }
+    #expect(await pipeline.budgetForCache == 700)
+    #expect(await pipeline.cachedBytes <= 700)
+
+    release.continuation.finish()
+    #expect(await quick.value == -200)
+    #expect(await waitUntil { await pipeline.isIdle })
+    #expect(await pipeline.budgetForCache == 1_000)
+}
+
+@Test func heldPrefetchWaitsForSlowForegroundTarget() async throws {
+    let recorder = Recorder()
+    let targetStarted = AsyncStream<Void>.makeStream()
+    let releaseTarget = AsyncStream<Void>.makeStream()
+    let pipeline = FramePipeline<Int>(
+        budget: 10_000,
+        prefetchHold: .milliseconds(40),
+        load: { key in
+            let n = number(key)
+            await recorder.loaded(n)
+            if n == 0 {
+                targetStarted.continuation.yield()
+                for await _ in releaseTarget.stream { break }
+            }
+            return LoadedFrame(frame: n, cost: 10)
+        }
+    )
+    let foreground = Task { try await pipeline.frame(for: key(0), prefetch: [key(1), key(2)]) }
+    for await _ in targetStarted.stream { break }
+    // Wait longer than prefetchHold while the foreground target is still blocked.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await recorder.loaded == [0])
+
+    releaseTarget.continuation.finish()
+    #expect(try await foreground.value == 0)
+    #expect(await waitUntil {
+        guard await pipeline.isIdle else { return false }
+        let c1 = await pipeline.isCached(key(1))
+        let c2 = await pipeline.isCached(key(2))
+        return c1 && c2
+    })
+    #expect(await pipeline.isCached(key(1)))
+    #expect(await pipeline.isCached(key(2)))
+}

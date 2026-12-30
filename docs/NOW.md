@@ -6,7 +6,7 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 
 ## Up Next
 
-- **Next release Slice 4 · Polish and pre-release verification gates** — `BUG-33`–`BUG-37` fixed; `keys-selftest`, `sidecar-stress`, `contrast` (126/126 rows), and `ui-walk` pass. Warm 1-run `perf-gate` (`build/perf-gate/20261230-173404/gate.txt`) passed `21/24` gated rows (including `develop@real-zv1-1111` at `387.13 ms` and `develop@real-drone-840` at `385.41 ms`) and failed 3 rows (`BUG-38`, `BUG-39`). Remaining after fixes: re-run cold 3-run `perf-gate` on an idle machine.
+- **Next release Slice 4 · Polish and pre-release verification gates** — `BUG-33`–`BUG-37` and `BUG-39` fixed; `keys-selftest`, `sidecar-stress`, `contrast` (126/126 rows), and `ui-walk` pass. Warm 1-run `perf-gate` baseline (`build/perf-gate/20261230-173404/gate.txt`) passed `21/24` gated rows (including `develop@real-zv1-1111` at `387.13 ms` and `develop@real-drone-840` at `385.41 ms`). Targeted warm reruns passed all 3 `scrub` rows (`build/perf-gate/20261230-184002/gate.txt`: `24mp-1000` peak `2631.97 MB / 2648 MB`, excess `349.12 MB / 600 MB`, `hires-1000` peak `2620.75 MB / 2648 MB`) and reduced `BUG-38` (`build/perf-gate/20261230-184848/gate.txt`: `info.histogram` p95 `49.79 -> 24.49 ms`, `info.cycle` p95 `66.95 -> 44.32 ms`, `runloop-busy-ms` `n = 125 -> 58`). Remaining: re-run cold 3-run `perf-gate` on an idle machine.
 
 ## Parked
 
@@ -15,8 +15,7 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 
 ## Open Bugs
 
-- **BUG-38 · `overlays` perf-gate failure (`info.histogram` and `info.cycle`)** — `info.histogram` p95 measured `49.79 ms` (earlier `42.68 ms`) and `info.cycle` p95 measured `66.95 ms` (earlier `64.28 ms`) against the `16.7 ms` limit. `runloop-busy-ms` logged `n = 125`, `p50 = 41.06 ms`, `p95 = 53.06 ms` across 120 toggles (`60` histogram + `60` cycle). Each toggle stalls the main thread. Repro: `PERF_GATE_WARM=1 PERF_GATE_RUNS=1 PERF_GATE_ONLY="overlays" make perf-gate`.
-- **BUG-39 · `scrub` peak memory overshoot on `24mp-1000`** — `footprint-peak-mb` measured `3246.77 MB` (earlier `2705.80 MB`) against the `2648 MB` limit. `footprint-excess-after-scrub-mb` passed (`393.48 MB` / `600 MB`) and `total-cache-mb` settled at `1905 MB` (under the `2048 MB` budget). The overshoot is transient during scrubbing. Repro: `PERF_GATE_WARM=1 PERF_GATE_RUNS=1 PERF_GATE_ONLY="scrub" make perf-gate`.
+- **BUG-38 · `overlays` perf-gate residual (`info.histogram` and `info.cycle`)** — After `FocusMode` mutation guards, hidden-inspector gating, scoped `.overlay(...)` subviews, and empty Light Table lookup fast-path, `build/perf-gate/20261230-184848/gate.txt` measured `info.histogram` p95 `24.49 ms` (p50 `16.42 ms`, down from `49.79 ms`) and `info.cycle` p95 `44.32 ms` (p50 `33.13 ms`, down from `66.95 ms`) against the `16.7 ms` limit. `runloop-busy-ms` logged `n = 58`, `p50 = 25.61 ms`, `p95 = 46.58 ms` (down from `n = 125`). Remaining cost matches Liquid Glass toggle overhead accepted in `D-11` (`25–34 ms` for `info.histogram`). Repro: `PERF_GATE_WARM=1 PERF_GATE_RUNS=1 PERF_GATE_ONLY="overlays" make perf-gate`.
 
 ## Workflow
 

@@ -1391,12 +1391,15 @@ final class SessionModel: Identifiable {
 
     func requestFilterFind() {
         showFilterBar = true
-        focus.reveal(.filterBar)
+        revealInFocus(.filterBar)
         findRequest += 1
     }
 
     func revealInFocus(_ panel: Panel) {
-        focus.reveal(panel)
+        guard focus.isOn else { return }
+        var next = focus
+        next.reveal(panel)
+        if next != focus { focus = next }
     }
 
     func toggleBurstStrip() {
@@ -1500,7 +1503,14 @@ final class SessionModel: Identifiable {
     }
 
     func panelKey(_ panel: Panel, saved: Bool, toggle: () -> Void, turnOn: () -> Void) {
-        switch focus.press(panel, saved: saved) {
+        guard focus.isOn else {
+            toggle()
+            return
+        }
+        var next = focus
+        let outcome = next.press(panel, saved: saved)
+        if next != focus { focus = next }
+        switch outcome {
         case .toggle: toggle()
         case .reveal: break
         case .turnOnAndReveal: turnOn()

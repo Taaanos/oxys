@@ -35,19 +35,20 @@ final class SharedImageCache {
         )
         let request = screenRequest
         let thumbnails = thumbnails
-        // One load holds the decoded image and the upload buffer beside the texture: about 1.5 times its cost.
+        // One load holds the final texture (1.0x) plus decode and staging working memory (about 1.5x).
         self.pipeline = FramePipeline(
             budget: budget,
             memory: memory,
-            transientFactor: 1.5,
+            transientFactor: 2.5,
             prefetchHold: LoupeController.prefetchHold,
             reliefAfter: LoupeController.reliefAfter,
-            quick: { key in
-                try await FrameLoader.loadScreenSize(key, request: request, thumbnails: thumbnails)
+            reservingQuick: { key, reserve in
+                try await FrameLoader.loadScreenSize(key, request: request, thumbnails: thumbnails, reserve: reserve)
+            },
+            reservingLoad: { key, reserve in
+                try await FrameLoader.load(key, thumbnails: thumbnails, reserve: reserve)
             }
-        ) { key in
-            try await FrameLoader.load(key, thumbnails: thumbnails)
-        }
+        )
         OverlayMemory.setOnChange { memory.setUsed(.overlays, $0) }
         startPressureSource()
         budgetObserver = NotificationCenter.default.addObserver(

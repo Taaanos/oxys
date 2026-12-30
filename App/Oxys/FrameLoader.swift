@@ -131,17 +131,38 @@ nonisolated enum FrameLoader {
         return (prepared, extras.histogram)
     }
 
+    static func expectedByteCost(width: Int, height: Int, mipmapped: Bool) -> Int {
+        guard width > 0, height > 0 else { return 0 }
+        return mipmapped ? width * height * 4 * 4 / 3 : width * height * 4
+    }
+
     /// P-02: the preview is decoded once, straight into the upload buffer (it is handed over undecoded), and the
     /// histogram and the 512 px thumbnail are made from the pixels in that buffer beside the GPU copy. Nothing
     /// blocks a pool thread: the GPU copy is awaited. Cancellation is checked between the steps, and once more
     /// after the decode, before the GPU copy is queued.
-    static func load(_ key: FrameKey, thumbnails: DiskThumbnailCache) async throws -> LoadedFrame<LoupeFrame> {
+    static func load(_ key: FrameKey, thumbnails: DiskThumbnailCache,
+                     reserve: FramePipeline<LoupeFrame>.ReserveCost = { _ in }) async throws -> LoadedFrame<LoupeFrame> {
         try await withNormalizedPreviewError {
             try Task.checkCancellation()
             try simulateSlowRead()
             let source = try PreviewSource.open(key.url, isRaw: key.isRaw)
             try Task.checkCancellation()
+            if let size = source.loupePixelSize {
+                let long = max(size.width, size.height)
+                let (w, h): (Int, Int)
+                if long > 8192 {
+                    let scale = 8192.0 / Double(long)
+                    w = Int((Double(size.width) * scale).rounded(.up))
+                    h = Int((Double(size.height) * scale).rounded(.up))
+                } else {
+                    (w, h) = (size.width, size.height)
+                }
+                await reserve(expectedByteCost(width: w, height: h, mipmapped: true))
+                try Task.checkCancellation()
+            }
             let decoded = try source.decodeLoupe(maxPixelSize: 8192, deferred: true)
+            try Task.checkCancellation()
+            await reserve(expectedByteCost(width: decoded.image.width, height: decoded.image.height, mipmapped: true))
             try Task.checkCancellation()
             let (prepared, histogram) = try await uploadPreview(decoded, key: key, mipmapped: true,
                                                                 wantsHistogram: true, thumbnails: thumbnails)
@@ -156,7 +177,8 @@ nonisolated enum FrameLoader {
     /// cheaper than the full frame), without a mip chain, with its histogram and the 512 px thumbnail from its own
     /// pixels. Nil when the preview is not at least twice the screen (`ScreenSizePolicy`): one step is then as fast.
     /// Throws like `load`; the pipeline treats a failure here as "nothing quick", and the full load reports it.
-    static func loadScreenSize(_ key: FrameKey, request: ScreenFrameRequest, thumbnails: DiskThumbnailCache) async throws -> LoupeFrame? {
+    static func loadScreenSize(_ key: FrameKey, request: ScreenFrameRequest, thumbnails: DiskThumbnailCache,
+                               reserve: FramePipeline<LoupeFrame>.ReserveCost = { _ in }) async throws -> LoupeFrame? {
         let token = Perf.begin(.screenFrame)
         defer { Perf.end(token) }
         return try await withNormalizedPreviewError {
@@ -168,6 +190,8 @@ nonisolated enum FrameLoader {
                   let factor = ScreenSizePolicy.subsampleFactor(sourceLongEdge: long, drawableLongEdge: request.edge),
                   let decoded = try source.decodeLoupe(subsampledBy: factor)
             else { return nil }
+            try Task.checkCancellation()
+            await reserve(expectedByteCost(width: decoded.image.width, height: decoded.image.height, mipmapped: false))
             try Task.checkCancellation()
             let (prepared, histogram) = try await uploadPreview(decoded, key: key, mipmapped: false,
                                                                 wantsHistogram: request.histogram, thumbnails: thumbnails)

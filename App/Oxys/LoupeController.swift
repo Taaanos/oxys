@@ -157,14 +157,14 @@ final class LoupeController {
 
     func cycleInfo() {
         let spoken = overlays.cycleInfo()
-        if !overlays.showExif { focusedExifField = nil }
+        if !overlays.showExif, focusedExifField != nil { focusedExifField = nil }
         UserDefaults.standard.set(overlays.infoLevel.rawValue, forKey: "infoLevel")
         announce(spoken)
     }
 
     func setInfoLevel(_ level: InfoLevel) {
         let spoken = overlays.setInfoLevel(level)
-        if !overlays.showExif { focusedExifField = nil }
+        if !overlays.showExif, focusedExifField != nil { focusedExifField = nil }
         UserDefaults.standard.set(overlays.infoLevel.rawValue, forKey: "infoLevel")
         announce(spoken)
     }
