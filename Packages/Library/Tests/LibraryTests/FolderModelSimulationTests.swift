@@ -703,7 +703,8 @@ private struct FolderModelOracle {
         for name in initial { try folder.add(name) }
         try folder.add("IMG_2.JPG") // Companion pair
 
-        let model = FolderModel()
+        let registry = FolderSourceRegistry(incomingSettleInterval: .zero)
+        let model = FolderModel(registry: registry)
         model.open(folder.url)
         await waitUntilLoaded(model)
         try #require(model.content == .photos && model.photos.count == 10)
@@ -712,7 +713,7 @@ private struct FolderModelOracle {
         model.stopWatcher()
         await Task.yield()
 
-        var expectedNewFiles = Set<String>()
+        var expectedAddedNames = Set<String>()
         var nextNewID = 100
 
         for round in 0..<25 {
@@ -745,14 +746,16 @@ private struct FolderModelOracle {
                         "seed=\(hex(seed)) round=\(round): external XMP rating \(rating) not loaded")
 
             case 2:
-                // Outside program adds a brand-new photo file -> counts in newFileCount, does NOT mutate photos.
+                // Outside program adds a brand-new photo file -> auto-ingests after settling (B-08).
                 let newName = "NEW_\(nextNewID).ARW"; nextNewID += 1
                 try folder.add(newName)
-                expectedNewFiles.insert(newName)
-                let countBefore = model.photos.count
+                expectedAddedNames.insert(newName)
                 model.handleChanges([newName])
-                #expect(model.photos.count == countBefore,
-                        "seed=\(hex(seed)) round=\(round): new photo should not auto-insert into list")
+                for _ in 0..<100 where !model.photos.contains(where: { $0.name == newName }) {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                #expect(model.photos.contains { $0.name == newName },
+                        "seed=\(hex(seed)) round=\(round): new photo was not ingested into list")
 
             case 3:
                 // Outside program deletes one existing photo (while keeping at least 1 photo, or deleting all).
@@ -769,8 +772,7 @@ private struct FolderModelOracle {
             }
 
             // Invariants after every outside-change round:
-            #expect(model.newFileCount == expectedNewFiles.count,
-                    "seed=\(hex(seed)) round=\(round): newFileCount=\(model.newFileCount) expected=\(expectedNewFiles.count)")
+            _ = expectedAddedNames
             let shownSet = Set(model.visible.map(\.url))
             #expect(model.selection.urls.isSubset(of: shownSet),
                     "seed=\(hex(seed)) round=\(round): selection contains photo outside visible!")

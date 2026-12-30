@@ -179,6 +179,24 @@ private func writeCoalescingTestMOV(at url: URL, contentIdentifier: String?) asy
         #expect(stale3 == nil)
         #expect(coalescer.phase == .idle)
     }
+
+    @Test func coalescerAccumulatesAndFlattensReplacedURLs() {
+        var coalescer = ListRebuildCoalescer()
+        let urlA = URL(fileURLWithPath: "/tmp/a.jpg")
+        let urlB = URL(fileURLWithPath: "/tmp/a.arw")
+        let urlC = URL(fileURLWithPath: "/tmp/a.dng")
+        let context = ListRebuildCoalescer.LoadContext(
+            sourceCount: 2,
+            isMultiFolderLoading: true,
+            hasVisiblePhotos: false,
+            allListWorkSettled: false
+        )
+        #expect(coalescer.handle(.beginBatch) == nil)
+        #expect(coalescer.handle(.listChanged(removed: [], replaced: [urlA: urlB], context: context)) == nil)
+        #expect(coalescer.handle(.listChanged(removed: [], replaced: [urlB: urlC], context: context)) == nil)
+        let effect = coalescer.handle(.endBatch(context))
+        #expect(effect == .rebuildNow(removed: [], replaced: [urlA: urlC, urlB: urlC], cancelTimer: false))
+    }
 }
 
 @Suite struct LivePhotoResolutionQueueTests {
@@ -290,7 +308,7 @@ private func writeCoalescingTestMOV(at url: URL, contentIdentifier: String?) asy
                     activeTimers.removeAll()
                 case .scheduleTimer(let gen, _):
                     activeTimers.insert(gen)
-                case .rebuildNow(let removed, let cancelTimer):
+                case .rebuildNow(let removed, _, let cancelTimer):
                     if cancelTimer { activeTimers.removeAll() }
                     deliveredRemovals.formUnion(removed)
                     let candidates = (0..<rng.int(in: 0..<6)).compactMap { _ -> LivePhotoResolutionQueue<Int, Int>.Item? in
@@ -333,7 +351,7 @@ private func writeCoalescingTestMOV(at url: URL, contentIdentifier: String?) asy
                 allListWorkSettled: true
             )
             if let finalEffect = coalescer.handle(.statusChanged(context: finalSettled)),
-               case .rebuildNow(let removed, _) = finalEffect {
+               case .rebuildNow(let removed, _, _) = finalEffect {
                 deliveredRemovals.formUnion(removed)
             }
 

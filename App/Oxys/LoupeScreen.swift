@@ -129,7 +129,7 @@ struct LoupeScreen: View {
             }
         }
         .background(Color(white: LoupeView.canvasGray))
-        .task(id: LoadKey(url: folder.currentURL, active: active)) {
+        .task(id: LoadKey(photo: folder.currentPhoto, active: active)) {
             loupe.setActive(active, keepCanvas: keepsCanvasFrame)
             if active { await loupe.load(folder.currentPhoto, in: folder) }
         }
@@ -139,7 +139,18 @@ struct LoupeScreen: View {
 
 private struct LoadKey: Equatable {
     let url: URL?
+    let shownURL: URL?
+    let shownFileSize: Int?
+    let shownModificationDate: Date?
     let active: Bool
+
+    init(photo: Photo?, active: Bool) {
+        self.url = photo?.url
+        self.shownURL = photo?.shownURL
+        self.shownFileSize = photo?.shownFileSize
+        self.shownModificationDate = photo?.shownModificationDate
+        self.active = active
+    }
 }
 
 private struct LoupeCanvas: NSViewRepresentable {

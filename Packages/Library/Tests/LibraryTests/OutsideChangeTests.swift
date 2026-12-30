@@ -99,18 +99,21 @@ import Testing
         #expect(model.photos[0].sidecar.unsaved)
     }
 
-    @Test func removedPhotosLeaveTheViewAndNewOnesAreOnlyCounted() async throws {
+    @Test func removedPhotosLeaveTheViewAndNewOnesAreIngestedSilently() async throws {
         let folder = try TempFolder(); defer { folder.remove() }
         for name in ["a.ARW", "b.ARW", "c.ARW"] { try folder.add(name) }
-        let model = await open(folder)
+        let registry = FolderSourceRegistry(incomingSettleInterval: .zero)
+        let model = FolderModel(registry: registry)
+        model.open(folder.url)
+        #expect(await waitUntil { model.content == .photos && !model.isReadingSidecars && !model.isReadingCaptureTimes })
+        model.stopWatcher()
         model.move(.next)
         #expect(model.currentURL?.lastPathComponent == "b.ARW")
         try FileManager.default.removeItem(at: folder.url.appendingPathComponent("b.ARW"))
         try folder.add("d.ARW")
         model.handleChanges(["b.ARW", "d.ARW", ".hidden.ARW", "notes.txt"])
-        #expect(model.photos.map(\.name) == ["a.ARW", "c.ARW"])
+        #expect(await waitUntil { model.photos.map(\.name) == ["a.ARW", "c.ARW", "d.ARW"] })
         #expect(model.currentURL?.lastPathComponent == "c.ARW")
-        #expect(model.newFileCount == 1)
     }
 
     @Test func ourOwnWriteEchoIsNotReadBack() async throws {

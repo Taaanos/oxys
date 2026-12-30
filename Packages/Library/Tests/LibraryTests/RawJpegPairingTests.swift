@@ -135,6 +135,5 @@ import Testing
         model.handleChanges(["a.jpg"])
         #expect(model.photos.count == 1)
         #expect(model.photos[0].companion == nil)
-        #expect(model.newFileCount == 0)
     }
 }

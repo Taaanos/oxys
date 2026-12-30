@@ -519,7 +519,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             // times arriving during a scroll): the view stays where it is. Before, it jumped to the active photo's new
             // place in the middle of the flick.
             let currentWasOnScreen = shownCurrent.flatMap { gridIndex(for: $0) }.map { wantedRange.contains($0) } ?? true
-            let keepsPlace = new.count == old.count && !currentWasOnScreen
+            let keepsPlace = shownCurrent != nil && shownCurrent == folder.currentURL && !currentWasOnScreen
             rebuildShownURLIndex()
             // The same number of photos in another order (the capture times arriving): the cells on screen stay and
             // show their new photos. A reload would drop them and make about a hundred new ones, 30 ms (P-08).
@@ -540,10 +540,19 @@ final class GridController: NSObject, NSCollectionViewDataSource {
             shownSelection = selection
         }
         var decisionChanged = false
-        for i in new.indices where new[i].decision != old[i].decision {
-            decisionChanged = true
-            refresh(index: i)
+        var shownAssetChanged = false
+        for i in new.indices {
+            let decisionDiff = new[i].decision != old[i].decision
+            let assetDiff = new[i].shownURL != old[i].shownURL
+                || new[i].shownFileSize != old[i].shownFileSize
+                || new[i].shownModificationDate != old[i].shownModificationDate
+            if decisionDiff { decisionChanged = true }
+            if assetDiff { shownAssetChanged = true }
+            if decisionDiff || assetDiff {
+                refresh(index: i)
+            }
         }
+        if shownAssetChanged { rebuildShownURLIndex() }
         if marksChanged || cellMetadataChanged { refreshAllVisible() }
         if shownCurrent != folder.currentURL {
             let previous = shownCurrent

@@ -5,51 +5,42 @@ import Testing
 @Suite struct TimelineSubtitleTests {
     @Test func similarityReadyShowsSubsetCountEvenWhenAllPhotosGrouped() {
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 4, totalVideos: 0, shownCount: 4, filter: .all, similarity: .ready, selectedCount: 0, newFileCount: 0),
-            reloadKey: "⌥⌘R"
+            .init(totalPhotos: 4, totalVideos: 0, shownCount: 4, filter: .all, similarity: .ready, selectedCount: 0)
         ) == "4 of 4 shown")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 4, totalVideos: 0, shownCount: 0, filter: .all, similarity: .ready, selectedCount: 0, newFileCount: 0),
-            reloadKey: "⌥⌘R"
+            .init(totalPhotos: 4, totalVideos: 0, shownCount: 0, filter: .all, similarity: .ready, selectedCount: 0)
         ) == "0 of 4 shown")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 4, totalVideos: 2, shownCount: 4, filter: .all, similarity: .ready, selectedCount: 0, newFileCount: 0),
-            reloadKey: "⌥⌘R"
+            .init(totalPhotos: 4, totalVideos: 2, shownCount: 4, filter: .all, similarity: .ready, selectedCount: 0)
         ) == "4 of 6 shown")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 4, totalVideos: 0, shownCount: 4, filter: .all, similarity: .ready, selectedCount: 2, newFileCount: 0),
-            reloadKey: "⌥⌘R"
+            .init(totalPhotos: 4, totalVideos: 0, shownCount: 4, filter: .all, similarity: .ready, selectedCount: 2)
         ) == "4 of 4 shown · 2 selected")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 0, totalVideos: 0, shownCount: 0, filter: .all, similarity: .ready, selectedCount: 0, newFileCount: 0),
-            reloadKey: "⌥⌘R"
+            .init(totalPhotos: 0, totalVideos: 0, shownCount: 0, filter: .all, similarity: .ready, selectedCount: 0)
         ) == "0 photos")
     }
 
     @Test func similarityIndexingAndFailedPreserveFilterAndAppendStatus() {
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 100, totalVideos: 0, shownCount: 100, filter: .all, similarity: .indexing, selectedCount: 0, newFileCount: 0),
-            reloadKey: "⌥⌘R"
+            .init(totalPhotos: 100, totalVideos: 0, shownCount: 100, filter: .all, similarity: .indexing, selectedCount: 0)
         ) == "100 photos · Indexing similar…")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 100, totalVideos: 0, shownCount: 20, filter: .filtered, similarity: .indexing, selectedCount: 0, newFileCount: 0),
-            reloadKey: "⌥⌘R"
+            .init(totalPhotos: 100, totalVideos: 0, shownCount: 20, filter: .filtered, similarity: .indexing, selectedCount: 0)
         ) == "20 of 100 shown · Indexing similar…")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 100, totalVideos: 0, shownCount: 100, filter: .all, similarity: .failed, selectedCount: 0, newFileCount: 0),
-            reloadKey: "⌥⌘R"
+            .init(totalPhotos: 100, totalVideos: 0, shownCount: 100, filter: .all, similarity: .failed, selectedCount: 0)
         ) == "100 photos · Similar photos failed")
 
         #expect(TimelineSubtitle.format(
-            .init(totalPhotos: 100, totalVideos: 0, shownCount: 20, filter: .filtered, similarity: .failed, selectedCount: 3, newFileCount: 1),
-            reloadKey: "⌥⌘R"
-        ) == "20 of 100 shown · 3 selected · Similar photos failed · 1 new file (⌥⌘R to reload)")
+            .init(totalPhotos: 100, totalVideos: 0, shownCount: 20, filter: .filtered, similarity: .failed, selectedCount: 3)
+        ) == "20 of 100 shown · 3 selected · Similar photos failed")
     }
 
     @MainActor
@@ -69,19 +60,19 @@ import Testing
         let urls = model.photos.map(\.url)
 
         let inactiveCounts = try #require(TimelineSubtitle.Counts(folder: model, similarityState: .inactive, selectedCount: 0))
-        #expect(TimelineSubtitle.format(inactiveCounts, reloadKey: "⌥⌘R") == "2 photos")
+        #expect(TimelineSubtitle.format(inactiveCounts) == "2 photos")
 
         let indexingState = SimilaritySessionState.indexing(
             IndexingProgress(completed: 1, total: 2, cacheHits: 0, skippedVideoCount: 0, phase: .extracting)
         )
         model.setSimilarityGroups(nil)
         let indexingCounts = try #require(TimelineSubtitle.Counts(folder: model, similarityState: indexingState, selectedCount: 0))
-        #expect(TimelineSubtitle.format(indexingCounts, reloadKey: "⌥⌘R") == "2 photos · Indexing similar…")
+        #expect(TimelineSubtitle.format(indexingCounts) == "2 photos · Indexing similar…")
 
         _ = model.apply(.setRating(5), to: urls[0])
         model.updateFilter { $0.setMinimumStars(5) }
         let filteredIndexingCounts = try #require(TimelineSubtitle.Counts(folder: model, similarityState: indexingState, selectedCount: 0))
-        #expect(TimelineSubtitle.format(filteredIndexingCounts, reloadKey: "⌥⌘R") == "1 of 2 shown · Indexing similar…")
+        #expect(TimelineSubtitle.format(filteredIndexingCounts) == "1 of 2 shown · Indexing similar…")
 
         model.updateFilter { $0.clearCriteria() }
         let group = SimilarityGroup(id: 0, anchorURL: urls[0], memberURLs: [urls[0], urls[1]], minSimilarity: 0.90)
@@ -96,11 +87,11 @@ import Testing
             hideResolved: false
         )
         let readyCounts = try #require(TimelineSubtitle.Counts(folder: model, similarityState: .ready(snapshot), selectedCount: 0))
-        #expect(TimelineSubtitle.format(readyCounts, reloadKey: "⌥⌘R") == "2 of 2 shown")
+        #expect(TimelineSubtitle.format(readyCounts) == "2 of 2 shown")
 
         model.setSimilarityGroups(nil)
         let failedCounts = try #require(TimelineSubtitle.Counts(folder: model, similarityState: .failed("boom"), selectedCount: 0))
-        #expect(TimelineSubtitle.format(failedCounts, reloadKey: "⌥⌘R") == "2 photos · Similar photos failed")
+        #expect(TimelineSubtitle.format(failedCounts) == "2 photos · Similar photos failed")
     }
 
     @Test func timelineSubtitleSeededPropertyInvariants() {
@@ -128,7 +119,6 @@ import Testing
                 let filter = filters[rng.nextInt(filters.count)]
                 let similarity = modes[rng.nextInt(modes.count)]
                 let selectedCount = rng.nextInt(10)
-                let newFileCount = rng.nextInt(5)
 
                 let counts = TimelineSubtitle.Counts(
                     totalPhotos: totalPhotos,
@@ -136,10 +126,9 @@ import Testing
                     shownCount: shownCount,
                     filter: filter,
                     similarity: similarity,
-                    selectedCount: selectedCount,
-                    newFileCount: newFileCount
+                    selectedCount: selectedCount
                 )
-                let output = TimelineSubtitle.format(counts, reloadKey: "⌥⌘R")
+                let output = TimelineSubtitle.format(counts)
 
                 if similarity == .ready && total > 0 {
                     #expect(output.hasPrefix("\(shownCount.formatted()) of \(total.formatted()) shown"), "seed=\(seed) iter=\(iteration) output=\(output)")
@@ -152,7 +141,6 @@ import Testing
                 #expect(output.contains("Indexing similar…") == (similarity == .indexing), "seed=\(seed) iter=\(iteration) output=\(output)")
                 #expect(output.contains("Similar photos failed") == (similarity == .failed), "seed=\(seed) iter=\(iteration) output=\(output)")
                 #expect(output.contains("selected") == (selectedCount > 0), "seed=\(seed) iter=\(iteration) output=\(output)")
-                #expect(output.contains("new file") == (newFileCount > 0), "seed=\(seed) iter=\(iteration) output=\(output)")
             }
         }
     }

@@ -30,7 +30,6 @@ public enum TimelineSubtitle {
         public let filter: FilterScope
         public let similarity: SimilarityMode
         public let selectedCount: Int
-        public let newFileCount: Int
 
         public var totalCount: Int { totalPhotos + totalVideos }
 
@@ -40,8 +39,7 @@ public enum TimelineSubtitle {
             shownCount: Int,
             filter: FilterScope,
             similarity: SimilarityMode = .inactive,
-            selectedCount: Int,
-            newFileCount: Int
+            selectedCount: Int
         ) {
             self.totalPhotos = totalPhotos
             self.totalVideos = totalVideos
@@ -49,7 +47,6 @@ public enum TimelineSubtitle {
             self.filter = filter
             self.similarity = similarity
             self.selectedCount = selectedCount
-            self.newFileCount = newFileCount
         }
 
         @MainActor
@@ -80,13 +77,12 @@ public enum TimelineSubtitle {
                 shownCount: shownCount,
                 filter: filter,
                 similarity: similarity,
-                selectedCount: selectedCount,
-                newFileCount: folder.newFileCount
+                selectedCount: selectedCount
             )
         }
     }
 
-    public static func format(_ counts: Counts, reloadKey: String) -> String {
+    public static func format(_ counts: Counts) -> String {
         let showsSubsetCount: Bool
         switch counts.similarity {
         case .ready:
@@ -117,12 +113,6 @@ public enum TimelineSubtitle {
             parts.append("Indexing similar…")
         case .failed:
             parts.append("Similar photos failed")
-        }
-        let new = counts.newFileCount
-        if new > 0 {
-            let newLabel = new == 1 ? "1 new file" : "\(new.formatted()) new files"
-            let action = reloadKey.isEmpty ? "reload from the File menu" : "\(reloadKey) to reload"
-            parts.append("\(newLabel) (\(action))")
         }
         return parts.joined(separator: " · ")
     }

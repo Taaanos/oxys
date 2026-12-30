@@ -1,19 +1,36 @@
 import CoreServices
 import Foundation
 
-/// A file-level FSEvents stream on one folder (M-10). It reports the names of the files that changed, batched
-/// over a short latency, with the events of subfolders dropped. The handler runs on a private queue.
+/// A file-level FSEvents stream on one folder (M-10, B-08). It reports the names of the files that changed, batched
+/// over a short latency, with the events of subfolders dropped, plus a rescan flag when FSEvents drops events.
+/// The handler runs on a private queue.
 // SAFETY: Mutable `stream` state is guarded by `lock`, and `stop()` drains callbacks via `queue.sync`.
 public final class FolderWatcher: @unchecked Sendable {
+    public struct Batch: Sendable, Equatable {
+        public let changedNames: [String]
+        public let requiresRescan: Bool
+
+        public init(changedNames: [String], requiresRescan: Bool) {
+            self.changedNames = changedNames
+            self.requiresRescan = requiresRescan
+        }
+    }
+
     private let folderPath: String
-    private let handler: @Sendable ([String]) -> Void
+    private let batchHandler: @Sendable (Batch) -> Void
     private let queue = DispatchQueue(label: "com.thanosam.oxys.folder-watcher", qos: .default)
     private let queueKey = DispatchSpecificKey<Void>()
     private let lock = NSLock()
     private var stream: FSEventStreamRef?
 
+    private static let rescanFlags = UInt32(
+        kFSEventStreamEventFlagMustScanSubDirs
+        | kFSEventStreamEventFlagUserDropped
+        | kFSEventStreamEventFlagKernelDropped
+    )
+
     /// `latency` is how long FSEvents gathers changes before reporting; the acceptance bound is 1 s.
-    public init(folder: URL, latency: TimeInterval = 0.2, handler: @escaping @Sendable ([String]) -> Void) {
+    public init(folder: URL, latency: TimeInterval = 0.2, batchHandler: @escaping @Sendable (Batch) -> Void) {
         // FSEvents reports real paths (/private/var, not /var), so compare against the real path.
         if let real = realpath(folder.path, nil) {
             folderPath = String(cString: real)
@@ -21,15 +38,16 @@ public final class FolderWatcher: @unchecked Sendable {
         } else {
             folderPath = folder.path
         }
-        self.handler = handler
+        self.batchHandler = batchHandler
         queue.setSpecific(key: queueKey, value: ())
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
-        let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
+        let callback: FSEventStreamCallback = { _, info, count, paths, eventFlags, _ in
             guard let info else { return }
             let watcher = Unmanaged<FolderWatcher>.fromOpaque(info).takeUnretainedValue()
             let list = unsafeBitCast(paths, to: NSArray.self) as? [String] ?? []
-            watcher.deliver(Array(list.prefix(count)))
+            let flags = Array(UnsafeBufferPointer(start: eventFlags, count: count))
+            watcher.deliver(Array(list.prefix(count)), flags: flags)
         }
         let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagUseCFTypes)
         guard let stream = FSEventStreamCreate(nil, callback, &context, [self.folderPath] as CFArray,
@@ -37,6 +55,15 @@ public final class FolderWatcher: @unchecked Sendable {
         lock.withLock { self.stream = stream }
         FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)
+    }
+
+    /// Convenience initializer forwarding only changed direct-child filenames.
+    public convenience init(folder: URL, latency: TimeInterval = 0.2, handler: @escaping @Sendable ([String]) -> Void) {
+        self.init(folder: folder, latency: latency) { batch in
+            if !batch.changedNames.isEmpty {
+                handler(batch.changedNames)
+            }
+        }
     }
 
     /// Stops the stream and waits for a callback that is running. Safe to call twice; `deinit` calls it too.
@@ -56,7 +83,8 @@ public final class FolderWatcher: @unchecked Sendable {
 
     deinit { stop() }
 
-    private func deliver(_ paths: [String]) {
+    static func parseBatch(folderPath: String, paths: [String], flags: [FSEventStreamEventFlags]) -> Batch {
+        let requiresRescan = flags.contains { ($0 & rescanFlags) != 0 }
         var seen = Set<String>()
         var names: [String] = []
         for path in paths {
@@ -65,7 +93,14 @@ public final class FolderWatcher: @unchecked Sendable {
             guard url.deletingLastPathComponent().path == folderPath, seen.insert(url.lastPathComponent).inserted else { continue }
             names.append(url.lastPathComponent)
         }
-        if !names.isEmpty { handler(names) }
+        return Batch(changedNames: names, requiresRescan: requiresRescan)
+    }
+
+    private func deliver(_ paths: [String], flags: [FSEventStreamEventFlags]) {
+        let batch = Self.parseBatch(folderPath: folderPath, paths: paths, flags: flags)
+        if !batch.changedNames.isEmpty || batch.requiresRescan {
+            batchHandler(batch)
+        }
     }
 }
 

@@ -264,9 +264,6 @@ public final class FolderModel {
     /// What ⌘Z and ⇧⌘Z step through. Cleared when another folder opens (M-09/Q3).
     public private(set) var undoStack = UndoStack()
 
-    /// Photo files that appeared in the open folder(s) after they were read (M-10/Q1).
-    public private(set) var newFileCount = 0
-
     /// What the banner says (M-11). Failures win over the plain read-only notice.
     public enum Banner: Equatable, Sendable {
         case readOnly
@@ -391,7 +388,6 @@ public final class FolderModel {
         similarityGroups = nil
         burstExpansion.resetOverrides()
         livePhotoExpansion.resetOverrides()
-        newFileCount = 0
         isReadOnly = false
         unsavedCount = 0
         lastWriteFailure = nil
@@ -576,12 +572,12 @@ public final class FolderModel {
         case .syncStatusOnly:
             syncStatus()
             applyPendingRestoreAndFocusIfNeeded()
-        case .rebuildNow(let removed, let cancelTimer):
+        case .rebuildNow(let removed, let replaced, let cancelTimer):
             if cancelTimer {
                 listCoalesceTask?.cancel()
                 listCoalesceTask = nil
             }
-            rebuildPhotos(removed: removed)
+            rebuildPhotos(removed: removed, replaced: replaced)
             syncStatus()
             applyPendingRestoreAndFocusIfNeeded()
         }
@@ -589,8 +585,8 @@ public final class FolderModel {
 
     private func handleSourceChange(_ change: FolderSource.Change, from source: FolderSource) {
         switch change {
-        case .listChanged(let removed):
-            applyListCoalescerEvent(.listChanged(removed: removed, context: currentLoadContext))
+        case .listChanged(let removed, let replaced):
+            applyListCoalescerEvent(.listChanged(removed: removed, replaced: replaced, context: currentLoadContext))
         case .photosUpdated(let updated):
             for photo in updated {
                 if let index = position(of: photo.url) {
@@ -638,11 +634,31 @@ public final class FolderModel {
         return !mayCollapseBursts && !mayExpandLivePhotos
     }
 
-    private func rebuildPhotos(removed: Set<URL>) {
+    private func rebuildPhotos(removed: Set<URL>, replaced: [URL: URL] = [:]) {
         rebuildPhotosCount &+= 1
         let rawMerged = sources.flatMap(\.photos).sorted(by: Photo.isOrderedBefore)
         let candidates = LivePhotoPairing.candidateFiles(in: rawMerged)
         let (identifiers, uncached) = livePhotoCache.partitionCandidates(candidates)
+
+        if !replaced.isEmpty {
+            if let current = currentURL, let mapped = replaced[current] {
+                currentURL = mapped
+            }
+            let remapReplaced: (URL) -> URL = { url in replaced[url] ?? url }
+            remapSelection(&selection, using: remapReplaced)
+            remapSelection(&loupeSelection, using: remapReplaced)
+            for (oldURL, newURL) in replaced {
+                if splitLivePhotoStills.remove(oldURL) != nil {
+                    splitLivePhotoStills.insert(newURL)
+                }
+                if livePhotoExpansion.isExpanded(oldURL) {
+                    livePhotoExpansion.removeOverride(oldURL)
+                    livePhotoExpansion.setExpanded(newURL)
+                } else {
+                    livePhotoExpansion.removeOverride(oldURL)
+                }
+            }
+        }
 
         if !removed.isEmpty {
             for url in removed {
@@ -848,7 +864,6 @@ public final class FolderModel {
         isReadOnly = sources.contains(where: \.isReadOnly)
         unsavedCount = sources.reduce(0) { $0 + $1.unsavedCount }
         lastWriteFailure = sources.compactMap(\.lastWriteFailure).last
-        newFileCount = sources.reduce(0) { $0 + $1.newFileCount }
         let nextContent = resolvedContent(hasPhotos: !photos.isEmpty)
         content = nextContent
         if previousContent != nextContent,
