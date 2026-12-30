@@ -273,10 +273,13 @@ class ThumbnailCellShell: NSView {
     func flashHighlight() {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let accent = NSColor.controlAccentColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         highlightLayer.borderColor = accent.cgColor
         highlightLayer.backgroundColor = accent.withAlphaComponent(0.14).cgColor
         highlightLayer.cornerRadius = frontTileLayer.cornerRadius
         highlightLayer.frame = frontTileLayer.frame
+        CATransaction.commit()
         highlightLayer.removeAnimation(forKey: "undoFlash")
         let animation = CABasicAnimation(keyPath: "opacity")
         animation.fromValue = Float(1.0)

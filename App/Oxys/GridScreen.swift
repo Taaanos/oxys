@@ -428,6 +428,7 @@ final class GridController: NSObject, NSCollectionViewDataSource {
     /// Briefly highlights restored cells in Grid after undo or redo (B-42).
     func highlightRestored(urls: [URL]) {
         guard let collectionView = attached?.collectionView else { return }
+        collectionView.layoutSubtreeIfNeeded()
         let indices = Set(urls.compactMap { gridIndex(for: $0) })
         for index in indices {
             guard let cell = collectionView.item(at: IndexPath(item: index, section: 0))?.view as? GridCellView else { continue }

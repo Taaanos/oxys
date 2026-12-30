@@ -87,7 +87,11 @@ final class ManagedAVPlayer {
 
             self.statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] observedItem, _ in
                 Task { @MainActor [weak self] in
-                    guard let self, self.generation == activeGeneration, self.player === avPlayer else { return }
+                    guard let self,
+                          self.generation == activeGeneration,
+                          self.player === avPlayer,
+                          self.statusObservation != nil
+                    else { return }
                     switch observedItem.status {
                     case .readyToPlay:
                         self.statusObservation?.invalidate()
@@ -131,13 +135,12 @@ final class ManagedAVPlayer {
         let activeGeneration = generation
         player.isMuted = true
         player.volume = 0
-        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
-            MainActor.assumeIsolated {
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor [weak self] in
                 guard finished,
                       let self,
                       self.generation == activeGeneration,
-                      let player,
-                      self.player === player,
+                      let player = self.player,
                       shouldPlay()
                 else { return }
                 player.isMuted = true
@@ -145,6 +148,10 @@ final class ManagedAVPlayer {
                 player.play()
             }
         }
+    }
+
+    isolated deinit {
+        tearDown()
     }
 
     func tearDown() {

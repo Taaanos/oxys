@@ -67,6 +67,28 @@ public struct PlaybackTimeline: Sendable, Equatable {
     }
 }
 
+/// File metadata version used to detect in-place edits of an active video.
+public struct VideoFileVersion: Sendable, Equatable {
+    public let fileSize: Int
+    public let modificationDate: Date
+
+    public init(fileSize: Int, modificationDate: Date) {
+        self.fileSize = fileSize
+        self.modificationDate = modificationDate
+    }
+}
+
+/// Identifies a video URL and optional file version inside `VideoPlaybackState`.
+public struct VideoTarget: Sendable, Equatable {
+    public let url: URL
+    public let version: VideoFileVersion?
+
+    public init(url: URL, version: VideoFileVersion? = nil) {
+        self.url = url
+        self.version = version
+    }
+}
+
 /// Side effects emitted by `VideoPlaybackState.handle(_:)` for the shell player to execute.
 public enum VideoPlaybackEffect: Sendable, Equatable {
     case stopPlayer
@@ -80,7 +102,7 @@ public enum VideoPlaybackEffect: Sendable, Equatable {
 
 /// Events driving Loupe video playback and scrub state transitions.
 public enum VideoPlaybackEvent: Sendable, Equatable {
-    case selectVideo(url: URL, knownDuration: VideoDuration?)
+    case selectVideo(url: URL, version: VideoFileVersion? = nil, knownDuration: VideoDuration?)
     case clear
     case posterLoaded(url: URL, duration: VideoDuration?)
     case posterFailed(url: URL, reason: String)
@@ -100,28 +122,31 @@ public enum VideoPlaybackState: Sendable, Equatable {
     public static let seekStepSeconds: Double = 5.0
 
     case idle
-    case posterLoading(url: URL, knownDuration: VideoDuration?)
-    case posterReady(url: URL, duration: VideoDuration?)
-    case preparingPlayback(url: URL, duration: VideoDuration?, targetSeconds: Double, autoPlay: Bool)
-    case playing(url: URL, timeline: PlaybackTimeline)
-    case paused(url: URL, timeline: PlaybackTimeline)
-    case scrubbing(url: URL, timeline: PlaybackTimeline, resumeAfterScrub: Bool)
-    case unsupported(url: URL, reason: String)
+    case posterLoading(target: VideoTarget, knownDuration: VideoDuration?)
+    case posterReady(target: VideoTarget, duration: VideoDuration?)
+    case preparingPlayback(target: VideoTarget, duration: VideoDuration?, targetSeconds: Double, autoPlay: Bool)
+    case playing(target: VideoTarget, timeline: PlaybackTimeline)
+    case paused(target: VideoTarget, timeline: PlaybackTimeline)
+    case scrubbing(target: VideoTarget, timeline: PlaybackTimeline, resumeAfterScrub: Bool)
+    case unsupported(target: VideoTarget, reason: String)
 
-    public var url: URL? {
+    public var target: VideoTarget? {
         switch self {
         case .idle:
             nil
-        case .posterLoading(let url, _),
-             .posterReady(let url, _),
-             .preparingPlayback(let url, _, _, _),
-             .playing(let url, _),
-             .paused(let url, _),
-             .scrubbing(let url, _, _),
-             .unsupported(let url, _):
-            url
+        case .posterLoading(let target, _),
+             .posterReady(let target, _),
+             .preparingPlayback(let target, _, _, _),
+             .playing(let target, _),
+             .paused(let target, _),
+             .scrubbing(let target, _, _),
+             .unsupported(let target, _):
+            target
         }
     }
+
+    public var url: URL? { target?.url }
+    public var fileVersion: VideoFileVersion? { target?.version }
 
     public var isPlaying: Bool {
         switch self {
@@ -181,12 +206,13 @@ public enum VideoPlaybackState: Sendable, Equatable {
 
     public mutating func handle(_ event: VideoPlaybackEvent) -> [VideoPlaybackEffect] {
         switch event {
-        case .selectVideo(let url, let knownDuration):
-            if self.url == url, self != .idle {
+        case .selectVideo(let url, let version, let knownDuration):
+            let nextTarget = VideoTarget(url: url, version: version)
+            if self.target == nextTarget, self != .idle {
                 return []
             }
             let wasActive = self != .idle
-            self = .posterLoading(url: url, knownDuration: knownDuration)
+            self = .posterLoading(target: nextTarget, knownDuration: knownDuration)
             return wasActive ? [.stopPlayer, .loadPoster(url: url)] : [.loadPoster(url: url)]
 
         case .clear:
@@ -197,10 +223,10 @@ public enum VideoPlaybackState: Sendable, Equatable {
         case .posterLoaded(let eventURL, let duration):
             guard eventURL == self.url else { return [] }
             switch self {
-            case .posterLoading(let url, let known):
-                self = .posterReady(url: url, duration: duration ?? known)
-            case .preparingPlayback(let url, let known, let target, let autoPlay):
-                self = .preparingPlayback(url: url, duration: duration ?? known, targetSeconds: target, autoPlay: autoPlay)
+            case .posterLoading(let target, let known):
+                self = .posterReady(target: target, duration: duration ?? known)
+            case .preparingPlayback(let target, let known, let targetSeconds, let autoPlay):
+                self = .preparingPlayback(target: target, duration: duration ?? known, targetSeconds: targetSeconds, autoPlay: autoPlay)
             case .idle, .posterReady, .playing, .paused, .scrubbing, .unsupported:
                 break
             }
@@ -209,8 +235,8 @@ public enum VideoPlaybackState: Sendable, Equatable {
         case .posterFailed(let eventURL, let reason):
             guard eventURL == self.url else { return [] }
             switch self {
-            case .posterLoading(let url, _):
-                self = .unsupported(url: url, reason: reason)
+            case .posterLoading(let target, _):
+                self = .unsupported(target: target, reason: reason)
                 return [.stopPlayer]
             case .idle, .posterReady, .preparingPlayback, .playing, .paused, .scrubbing, .unsupported:
                 return []
@@ -218,29 +244,29 @@ public enum VideoPlaybackState: Sendable, Equatable {
 
         case .togglePlayPause:
             switch self {
-            case .posterLoading(let url, let duration), .posterReady(let url, let duration):
-                self = .preparingPlayback(url: url, duration: duration, targetSeconds: 0, autoPlay: true)
-                return [.prepareAndPlay(url: url, startAt: 0)]
+            case .posterLoading(let target, let duration), .posterReady(let target, let duration):
+                self = .preparingPlayback(target: target, duration: duration, targetSeconds: 0, autoPlay: true)
+                return [.prepareAndPlay(url: target.url, startAt: 0)]
 
-            case .preparingPlayback(let url, let duration, let target, let autoPlay):
-                self = .preparingPlayback(url: url, duration: duration, targetSeconds: target, autoPlay: !autoPlay)
+            case .preparingPlayback(let target, let duration, let targetSeconds, let autoPlay):
+                self = .preparingPlayback(target: target, duration: duration, targetSeconds: targetSeconds, autoPlay: !autoPlay)
                 return []
 
-            case .playing(let url, let timeline):
-                self = .paused(url: url, timeline: timeline)
+            case .playing(let target, let timeline):
+                self = .paused(target: target, timeline: timeline)
                 return [.pause]
 
-            case .paused(let url, let timeline):
+            case .paused(let target, let timeline):
                 if timeline.duration.seconds > 0, timeline.position.seconds >= timeline.duration.seconds - 0.05 {
                     let restarted = PlaybackTimeline(position: .zero, duration: timeline.duration)
-                    self = .playing(url: url, timeline: restarted)
+                    self = .playing(target: target, timeline: restarted)
                     return [.seek(to: 0), .play]
                 }
-                self = .playing(url: url, timeline: timeline)
+                self = .playing(target: target, timeline: timeline)
                 return [.play]
 
-            case .scrubbing(let url, let timeline, let resume):
-                self = .scrubbing(url: url, timeline: timeline, resumeAfterScrub: !resume)
+            case .scrubbing(let target, let timeline, let resume):
+                self = .scrubbing(target: target, timeline: timeline, resumeAfterScrub: !resume)
                 return []
 
             case .idle, .unsupported:
@@ -250,32 +276,32 @@ public enum VideoPlaybackState: Sendable, Equatable {
         case .seekRelative(let delta):
             let safeDelta = delta.isFinite ? delta : 0
             switch self {
-            case .posterLoading(let url, let duration), .posterReady(let url, let duration):
-                let target = clampTarget(safeDelta, duration: duration)
-                self = .preparingPlayback(url: url, duration: duration, targetSeconds: target, autoPlay: false)
-                return [.prepareAndSeek(url: url, to: target)]
+            case .posterLoading(let target, let duration), .posterReady(let target, let duration):
+                let seconds = clampTarget(safeDelta, duration: duration)
+                self = .preparingPlayback(target: target, duration: duration, targetSeconds: seconds, autoPlay: false)
+                return [.prepareAndSeek(url: target.url, to: seconds)]
 
-            case .preparingPlayback(let url, let duration, let target, let autoPlay):
-                let nextTarget = clampTarget(target + safeDelta, duration: duration)
-                self = .preparingPlayback(url: url, duration: duration, targetSeconds: nextTarget, autoPlay: autoPlay)
+            case .preparingPlayback(let target, let duration, let targetSeconds, let autoPlay):
+                let nextTarget = clampTarget(targetSeconds + safeDelta, duration: duration)
+                self = .preparingPlayback(target: target, duration: duration, targetSeconds: nextTarget, autoPlay: autoPlay)
                 return []
 
-            case .playing(let url, let timeline):
+            case .playing(let target, let timeline):
                 let nextPos = timeline.clampedTime(seconds: timeline.position.seconds + safeDelta)
                 let updated = PlaybackTimeline(position: nextPos, duration: timeline.duration)
-                self = .playing(url: url, timeline: updated)
+                self = .playing(target: target, timeline: updated)
                 return [.seek(to: nextPos.seconds)]
 
-            case .paused(let url, let timeline):
+            case .paused(let target, let timeline):
                 let nextPos = timeline.clampedTime(seconds: timeline.position.seconds + safeDelta)
                 let updated = PlaybackTimeline(position: nextPos, duration: timeline.duration)
-                self = .paused(url: url, timeline: updated)
+                self = .paused(target: target, timeline: updated)
                 return [.seek(to: nextPos.seconds)]
 
-            case .scrubbing(let url, let timeline, let resume):
+            case .scrubbing(let target, let timeline, let resume):
                 let nextPos = timeline.clampedTime(seconds: timeline.position.seconds + safeDelta)
                 let updated = PlaybackTimeline(position: nextPos, duration: timeline.duration)
-                self = .scrubbing(url: url, timeline: updated, resumeAfterScrub: resume)
+                self = .scrubbing(target: target, timeline: updated, resumeAfterScrub: resume)
                 return [.seek(to: nextPos.seconds)]
 
             case .idle, .unsupported:
@@ -284,28 +310,28 @@ public enum VideoPlaybackState: Sendable, Equatable {
 
         case .beginScrub(let fraction):
             switch self {
-            case .posterLoading(let url, let duration?), .posterReady(let url, let duration?):
+            case .posterLoading(let target, let duration?), .posterReady(let target, let duration?):
                 let pos = PlaybackTimeline(position: .zero, duration: duration).time(forFraction: fraction)
                 let timeline = PlaybackTimeline(position: pos, duration: duration)
-                self = .scrubbing(url: url, timeline: timeline, resumeAfterScrub: false)
-                return [.prepareAndSeek(url: url, to: pos.seconds)]
+                self = .scrubbing(target: target, timeline: timeline, resumeAfterScrub: false)
+                return [.prepareAndSeek(url: target.url, to: pos.seconds)]
 
-            case .playing(let url, let timeline):
+            case .playing(let target, let timeline):
                 let pos = timeline.time(forFraction: fraction)
                 let updated = PlaybackTimeline(position: pos, duration: timeline.duration)
-                self = .scrubbing(url: url, timeline: updated, resumeAfterScrub: true)
+                self = .scrubbing(target: target, timeline: updated, resumeAfterScrub: true)
                 return [.pause, .seek(to: pos.seconds)]
 
-            case .paused(let url, let timeline):
+            case .paused(let target, let timeline):
                 let pos = timeline.time(forFraction: fraction)
                 let updated = PlaybackTimeline(position: pos, duration: timeline.duration)
-                self = .scrubbing(url: url, timeline: updated, resumeAfterScrub: false)
+                self = .scrubbing(target: target, timeline: updated, resumeAfterScrub: false)
                 return [.seek(to: pos.seconds)]
 
-            case .scrubbing(let url, let timeline, let resume):
+            case .scrubbing(let target, let timeline, let resume):
                 let pos = timeline.time(forFraction: fraction)
                 let updated = PlaybackTimeline(position: pos, duration: timeline.duration)
-                self = .scrubbing(url: url, timeline: updated, resumeAfterScrub: resume)
+                self = .scrubbing(target: target, timeline: updated, resumeAfterScrub: resume)
                 return [.seek(to: pos.seconds)]
 
             case .idle, .posterLoading(_, nil), .posterReady(_, nil), .preparingPlayback, .unsupported:
@@ -313,41 +339,41 @@ public enum VideoPlaybackState: Sendable, Equatable {
             }
 
         case .updateScrub(let fraction):
-            guard case .scrubbing(let url, let timeline, let resume) = self else { return [] }
+            guard case .scrubbing(let target, let timeline, let resume) = self else { return [] }
             let pos = timeline.time(forFraction: fraction)
             let updated = PlaybackTimeline(position: pos, duration: timeline.duration)
-            self = .scrubbing(url: url, timeline: updated, resumeAfterScrub: resume)
+            self = .scrubbing(target: target, timeline: updated, resumeAfterScrub: resume)
             return [.seek(to: pos.seconds)]
 
         case .endScrub(let fraction):
-            guard case .scrubbing(let url, let timeline, let resume) = self else { return [] }
+            guard case .scrubbing(let target, let timeline, let resume) = self else { return [] }
             let pos = timeline.time(forFraction: fraction)
             let updated = PlaybackTimeline(position: pos, duration: timeline.duration)
             if resume {
-                self = .playing(url: url, timeline: updated)
+                self = .playing(target: target, timeline: updated)
                 return [.seek(to: pos.seconds), .play]
             } else {
-                self = .paused(url: url, timeline: updated)
+                self = .paused(target: target, timeline: updated)
                 return [.seek(to: pos.seconds)]
             }
 
         case .playerReady(let eventURL, let duration):
             guard eventURL == self.url else { return [] }
             switch self {
-            case .preparingPlayback(let url, _, let target, let autoPlay):
-                let clamped = PlaybackTimeline(position: .zero, duration: duration).clampedTime(seconds: target)
+            case .preparingPlayback(let target, _, let targetSeconds, let autoPlay):
+                let clamped = PlaybackTimeline(position: .zero, duration: duration).clampedTime(seconds: targetSeconds)
                 let timeline = PlaybackTimeline(position: clamped, duration: duration)
                 if autoPlay {
-                    self = .playing(url: url, timeline: timeline)
+                    self = .playing(target: target, timeline: timeline)
                     return clamped.seconds > 0 ? [.seek(to: clamped.seconds), .play] : [.play]
                 } else {
-                    self = .paused(url: url, timeline: timeline)
+                    self = .paused(target: target, timeline: timeline)
                     return [.seek(to: clamped.seconds)]
                 }
 
-            case .scrubbing(let url, let oldTimeline, let resume):
+            case .scrubbing(let target, let oldTimeline, let resume):
                 let timeline = PlaybackTimeline(position: oldTimeline.position, duration: duration)
-                self = .scrubbing(url: url, timeline: timeline, resumeAfterScrub: resume)
+                self = .scrubbing(target: target, timeline: timeline, resumeAfterScrub: resume)
                 return [.seek(to: timeline.position.seconds)]
 
             case .idle, .posterLoading, .posterReady, .playing, .paused, .unsupported:
@@ -357,12 +383,12 @@ public enum VideoPlaybackState: Sendable, Equatable {
         case .playerProgress(let eventURL, let seconds):
             guard eventURL == self.url else { return [] }
             switch self {
-            case .playing(let url, let timeline):
+            case .playing(let target, let timeline):
                 let pos = timeline.clampedTime(seconds: seconds)
-                self = .playing(url: url, timeline: PlaybackTimeline(position: pos, duration: timeline.duration))
-            case .paused(let url, let timeline):
+                self = .playing(target: target, timeline: PlaybackTimeline(position: pos, duration: timeline.duration))
+            case .paused(let target, let timeline):
                 let pos = timeline.clampedTime(seconds: seconds)
-                self = .paused(url: url, timeline: PlaybackTimeline(position: pos, duration: timeline.duration))
+                self = .paused(target: target, timeline: PlaybackTimeline(position: pos, duration: timeline.duration))
             case .idle, .posterLoading, .posterReady, .preparingPlayback, .scrubbing, .unsupported:
                 break
             }
@@ -371,17 +397,17 @@ public enum VideoPlaybackState: Sendable, Equatable {
         case .playerReachedEnd(let eventURL):
             guard eventURL == self.url else { return [] }
             switch self {
-            case .playing(let url, let timeline):
+            case .playing(let target, let timeline):
                 let end = PlaybackTimeline(position: PlaybackTime(clamping: timeline.duration.seconds), duration: timeline.duration)
-                self = .paused(url: url, timeline: end)
+                self = .paused(target: target, timeline: end)
                 return [.pause]
             case .idle, .posterLoading, .posterReady, .preparingPlayback, .paused, .scrubbing, .unsupported:
                 return []
             }
 
         case .playerFailed(let eventURL, let reason):
-            guard eventURL == self.url else { return [] }
-            self = .unsupported(url: eventURL, reason: reason)
+            guard eventURL == self.url, let currentTarget = self.target else { return [] }
+            self = .unsupported(target: currentTarget, reason: reason)
             return [.stopPlayer]
         }
     }

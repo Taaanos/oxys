@@ -134,6 +134,7 @@ struct LoupeScreen: View {
             if active { await loupe.load(folder.currentPhoto, in: folder) }
         }
         .onChange(of: folder.folder) { loupe.reset() }
+        .onDisappear { loupe.setActive(false) }
     }
 }
 
@@ -142,6 +143,7 @@ private struct LoadKey: Equatable {
     let shownURL: URL?
     let shownFileSize: Int?
     let shownModificationDate: Date?
+    let livePhotoVideoURL: URL?
     let active: Bool
 
     init(photo: Photo?, active: Bool) {
@@ -149,6 +151,7 @@ private struct LoadKey: Equatable {
         self.shownURL = photo?.shownURL
         self.shownFileSize = photo?.shownFileSize
         self.shownModificationDate = photo?.shownModificationDate
+        self.livePhotoVideoURL = photo?.livePhotoVideo?.url
         self.active = active
     }
 }

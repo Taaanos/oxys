@@ -178,7 +178,7 @@ nonisolated enum FrameLoader {
 
     /// Decodes an upright preview `CGImage` off the main actor for Lightweight Sequence Preview (Light Table).
     static func decodeUprightPreview(url: URL, isRaw: Bool, maxPixelSize: Int) async throws -> CGImage {
-        try await Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: .userInitiated) {
             try await withNormalizedPreviewError {
                 try Task.checkCancellation()
                 let source = try PreviewSource.open(url, isRaw: isRaw)
@@ -187,7 +187,12 @@ nonisolated enum FrameLoader {
                 try Task.checkCancellation()
                 return frame.image.upright(frame.orientation) ?? frame.image
             }
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     /// Writes the 512 px thumbnail once per file version, off the critical path.

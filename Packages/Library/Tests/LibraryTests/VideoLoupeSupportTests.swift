@@ -63,6 +63,35 @@ private func makePhoto(_ name: String, format: PhotoFormat) -> Photo {
         #expect(state == .idle)
     }
 
+    @Test func selectVideoReloadsActiveClipWhenFileSizeOrMtimeChanges() throws {
+        var state = VideoPlaybackState.idle
+        let clip = URL(fileURLWithPath: "/tmp/edited.mov")
+        let duration = try #require(VideoDuration(seconds: 18))
+        let v1 = VideoFileVersion(fileSize: 10_000, modificationDate: Date(timeIntervalSince1970: 1_700_000_000))
+        let v2SameSizeNewMtime = VideoFileVersion(fileSize: 10_000, modificationDate: Date(timeIntervalSince1970: 1_700_000_010))
+        let v3NewSize = VideoFileVersion(fileSize: 12_500, modificationDate: Date(timeIntervalSince1970: 1_700_000_010))
+
+        #expect(state.handle(.selectVideo(url: clip, version: v1, knownDuration: duration)) == [.loadPoster(url: clip)])
+        _ = state.handle(.posterLoaded(url: clip, duration: duration))
+        _ = state.handle(.togglePlayPause)
+        _ = state.handle(.playerReady(url: clip, duration: duration))
+        #expect(state.isPlaying)
+        #expect(state.fileVersion == v1)
+
+        // Same URL and same file version stays playing without reloading.
+        #expect(state.handle(.selectVideo(url: clip, version: v1, knownDuration: duration)).isEmpty)
+        #expect(state.isPlaying)
+
+        // Changed modification date stops active playback and reloads the poster.
+        #expect(state.handle(.selectVideo(url: clip, version: v2SameSizeNewMtime, knownDuration: nil)) == [.stopPlayer, .loadPoster(url: clip)])
+        #expect(!state.isPlaying)
+        #expect(state.fileVersion == v2SameSizeNewMtime)
+
+        // Changed file size also stops and reloads.
+        #expect(state.handle(.selectVideo(url: clip, version: v3NewSize, knownDuration: nil)) == [.stopPlayer, .loadPoster(url: clip)])
+        #expect(state.fileVersion == v3NewSize)
+    }
+
     @Test func spacePlayPauseAndRestartAtEnd() throws {
         var state = VideoPlaybackState.idle
         let clip = URL(fileURLWithPath: "/tmp/clip.mov")

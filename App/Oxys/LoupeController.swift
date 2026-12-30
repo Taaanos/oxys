@@ -499,6 +499,7 @@ final class LoupeController {
         if !active {
             restoreTask?.cancel()
             restoreTask = nil
+            pendingUndoPulseURL = nil
             stopDeveloping()
             video.clear()
             livePhoto.clear()
@@ -517,6 +518,9 @@ final class LoupeController {
     /// SwiftUI's `.task` runs, so the dissolve from Grid never flashes a blank canvas.
     func seedFromGrid(thumbnail: CGImage?, for photo: Photo, in folder: FolderModel) {
         guard !photo.isVideo, isDecodingAllowed, let canvas else { return }
+        if pendingUndoPulseURL != photo.url {
+            pendingUndoPulseURL = nil
+        }
         if !isActive {
             isActive = true
             OxysLog.loupe.info("setActive active=true")
@@ -553,6 +557,7 @@ final class LoupeController {
         restoreTask = nil
         earlyQuick?.task.cancel()
         earlyQuick = nil
+        pendingUndoPulseURL = nil
         stopDeveloping()
         video.clear()
         livePhoto.clear()
@@ -671,6 +676,7 @@ final class LoupeController {
         stopDeveloping()
         video.clear()
         livePhoto.clear()
+        pendingUndoPulseURL = nil
         rawWanted = []
         previewHeld = []
         rawNeighbors = []
@@ -706,6 +712,7 @@ final class LoupeController {
         restoreTask = nil
         earlyQuick?.task.cancel()
         earlyQuick = nil
+        pendingUndoPulseURL = nil
         stopDeveloping()
         video.clear()
         livePhoto.clear()
@@ -725,6 +732,9 @@ final class LoupeController {
         guard let photo else {
             clearPresented()
             return
+        }
+        if pendingUndoPulseURL != photo.url {
+            pendingUndoPulseURL = nil
         }
         if photo.url != shown?.url {
             focusedExifField = nil
@@ -1074,6 +1084,7 @@ final class LoupeController {
         let message = (error as? PreviewError)?.localizedDescription ?? error.localizedDescription
         OxysLog.loupe.error("load failed file=\(photo.name): \(message, privacy: .public)")
         livePhoto.clear()
+        pendingUndoPulseURL = nil
         presented = .failed(photo: photo, message: message)
         updateExif(for: photo, redrawMarks: false)
         canvas.setAccessibilityLabel("\(photo.name). \(message)")

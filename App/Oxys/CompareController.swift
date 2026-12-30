@@ -290,6 +290,16 @@ final class CompareController {
         }
     }
 
+    private struct SidePendingURL {
+        var select: URL?
+        var candidate: URL?
+
+        subscript(side: ComparePair.Side) -> URL? {
+            get { side == .select ? select : candidate }
+            set { if side == .select { select = newValue } else { candidate = newValue } }
+        }
+    }
+
     private enum LinkMode {
         case unlinked
         /// What separate panning left between the panes, as the select's view to the candidate's.
@@ -305,6 +315,7 @@ final class CompareController {
 
     private(set) var cullPulse = SidePulse()
     private(set) var undoPulse = SidePulse()
+    @ObservationIgnored private var pendingUndoPulse = SidePendingURL()
 
     @ObservationIgnored private let folder: FolderModel
     @ObservationIgnored private let loupe: LoupeController
@@ -328,7 +339,7 @@ final class CompareController {
                 canvas.onViewChange = { [weak self] state in self?.viewChanged(on: side, to: state) }
                 self.loupe.applyOverlays(to: canvas)
             }
-            pane(side).onShown = { [weak self] in self?.developPending() }
+            pane(side).onShown = { [weak self] in self?.handlePaneShown(side) }
         }
     }
 
@@ -372,6 +383,7 @@ final class CompareController {
     func end() {
         pair = nil
         origin = nil
+        pendingUndoPulse = SidePendingURL()
         developChain?.cancel()
         developChain = nil
         select.clear()
@@ -380,6 +392,7 @@ final class CompareController {
 
     func shedDecodedBuffers() {
         isDecodingAllowed = false
+        pendingUndoPulse = SidePendingURL()
         developChain?.cancel()
         developChain = nil
         select.shedBuffers()
@@ -551,7 +564,6 @@ final class CompareController {
         let urls = MediaActionPolicy.compareCandidateURLs(in: folder.visible)
         if result.primaryURL == next.url(of: next.active.other) { next.switchSide() } else { next.show(result.primaryURL, in: urls) }
         reconcile(next, announceActive: false)
-        let activeSide = pair?.active ?? next.active
         let plan = UndoFeedbackPolicy.plan(
             direction: direction,
             mode: .compare,
@@ -564,9 +576,15 @@ final class CompareController {
             decisionSummary: photo.decision.summary
         )
         let token = Perf.begin(.cullFeedback)
-        if plan.pulseInPlace {
-            cullPulse[activeSide] += 1
-            undoPulse[activeSide] += 1
+        if plan.pulseInPlace, let pair {
+            let side = pair.active
+            if pane(side).shown?.url == result.primaryURL {
+                pendingUndoPulse[side] = nil
+                cullPulse[side] += 1
+                undoPulse[side] += 1
+            } else {
+                pendingUndoPulse[side] = result.primaryURL
+            }
         }
         if let hud = plan.hud {
             HUD.shared.show(hud.phrase, systemImage: hud.systemImage)
@@ -648,6 +666,17 @@ final class CompareController {
         announce("Compare always shows the RAW")
     }
 
+    private func handlePaneShown(_ side: ComparePair.Side) {
+        if let pending = pendingUndoPulse[side] {
+            pendingUndoPulse[side] = nil
+            if pane(side).shown?.url == pending {
+                cullPulse[side] += 1
+                undoPulse[side] += 1
+            }
+        }
+        developPending()
+    }
+
     /// Develops every RAW pane that still shows its preview, the active one first (the cache decodes one RAW at a
     /// time). A photo that fails is not tried again until it is shown again.
     private func developPending() {
@@ -686,6 +715,9 @@ final class CompareController {
 
     private func commit(_ next: ComparePair, token: Perf.Token?) {
         pair = next
+        for side in [ComparePair.Side.select, .candidate] where pendingUndoPulse[side] != next.url(of: side) {
+            pendingUndoPulse[side] = nil
+        }
         folder.setCurrent(next.activeURL)
         refresh(token: token)
     }

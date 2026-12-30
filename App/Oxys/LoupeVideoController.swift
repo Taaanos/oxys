@@ -30,7 +30,8 @@ final class LoupeVideoController {
 
     func select(_ photo: Photo, screenEdge: Int, onPosterReady: (() -> Void)? = nil) {
         self.onPosterReady = onPosterReady
-        let effects = state.handle(.selectVideo(url: photo.url, knownDuration: nil))
+        let version = VideoFileVersion(fileSize: photo.fileSize, modificationDate: photo.modificationDate)
+        let effects = state.handle(.selectVideo(url: photo.url, version: version, knownDuration: nil))
         run(effects, screenEdge: screenEdge)
     }
 
@@ -114,9 +115,14 @@ final class LoupeVideoController {
 
         let targetEdge = max(screenEdge, 1600)
         posterTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) {
+            let decodeTask = Task.detached(priority: .userInitiated) {
                 await Self.decodePoster(url: url, maxEdge: targetEdge)
-            }.value
+            }
+            let result = await withTaskCancellationHandler {
+                await decodeTask.value
+            } onCancel: {
+                decodeTask.cancel()
+            }
             guard let self, !Task.isCancelled, self.state.url == url else { return }
             if let reason = result.unsupportedReason {
                 self.posterImage = nil

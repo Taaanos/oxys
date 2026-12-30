@@ -546,6 +546,7 @@ final class SessionModel: Identifiable {
         store.clearPendingRestorePrompt()
         subfolderSelector = nil
         saveSession()
+        loupe.reset()
         let session = store.sessions?.load(for: url)
         commands.mode = forcedMode ?? session.flatMap { ViewMode(rawValue: $0.mode) }.flatMap { $0 == .compare ? nil : $0 } ?? .grid
         resetModeTransition(to: commands.mode)
@@ -616,6 +617,7 @@ final class SessionModel: Identifiable {
         store.clearPendingRestorePrompt()
         subfolderSelector = nil
         saveSession()
+        loupe.reset()
         commands.mode = .grid
         resetModeTransition(to: .grid)
         OxysLog.navigation.info("openMerged folders=\(urls.count, privacy: .public)")
