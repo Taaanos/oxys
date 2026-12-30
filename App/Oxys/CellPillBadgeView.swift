@@ -197,6 +197,7 @@ final class CellPillBadgeView: NSView {
 
     var onPress: (() -> Void)? {
         didSet {
+            guard (oldValue != nil) != (onPress != nil) else { return }
             if onPress == nil { hovered = false }
             syncInteractiveState()
             updateTrackingAreas()

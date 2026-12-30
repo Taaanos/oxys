@@ -1103,5 +1103,12 @@ private func writeJPEG(named name: String, dateTimeOriginal: String, subsec: Str
         model.setCurrent(b0)
         #expect(model.moveAfterBurstInGrid())
         #expect(model.currentURL == single)
+
+        // BUG-34: non-capture-time sort disables post-stack advance in both Loupe and Grid.
+        model.updateFilter { $0.sortKey = .filename; $0.rejects = .showAll; $0.isOn = false }
+        model.setCurrent(b0)
+        #expect(!model.moveAfterBurst())
+        #expect(!model.moveAfterBurstInGrid())
+        #expect(model.currentURL == b0)
     }
 }

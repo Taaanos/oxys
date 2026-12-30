@@ -199,7 +199,7 @@ extension FolderModel {
     /// Moves to the first photo after the current stack in `visible` without skipping singletons (B-47).
     @discardableResult
     public func moveAfterBurst() -> Bool {
-        guard stackRule.isEnabled else { return false }
+        guard canCollapseBursts else { return false }
         let shown = visible
         guard let from = currentIndex,
               let to = BurstGrouping.indexAfterStack(in: shown, current: from, members: burstMembers) else { return false }

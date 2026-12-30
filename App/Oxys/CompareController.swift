@@ -465,7 +465,7 @@ final class CompareController {
     /// Jumps the active side to the first photo after its current stack without skipping singletons (B-47).
     @discardableResult
     func stepAfterBurst() -> Bool {
-        guard folder.isBurstGroupingEnabled, var next = pair else { return false }
+        guard folder.canCollapseBursts, var next = pair else { return false }
         let shown = folder.visible.filter { !$0.isVideo }
         let urls = shown.map(\.url)
         guard let from = urls.firstIndex(of: next.activeURL),

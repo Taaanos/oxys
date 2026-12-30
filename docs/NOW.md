@@ -6,7 +6,7 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 
 ## Up Next
 
-- **Next release Slice 4 · Polish and pre-release verification gates** — Fix `BUG-33`–`BUG-36`, then run `make keys-selftest`, `make perf-gate`, `make sidecar-stress`, `ui-walk`, and `contrast`.
+- **Next release Slice 4 · Polish and pre-release verification gates** — `BUG-33`–`BUG-36` fixed; `keys-selftest` and `sidecar-stress` pass. Remaining gates: fix `BUG-37` and re-run `contrast`, re-run `ui-walk` with Accessibility permission, and re-run `perf-gate` on an idle machine with `TestData/bench/real-zv1-1111`.
 
 ## Parked
 
@@ -15,12 +15,9 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 
 ## Open Bugs
 
-### Low
+### Medium
 
-- **BUG-33 · `FolderModel.transferURLs` runs `O(|targets| × |photos|)` `realpath` calls** — `Packages/Library/Sources/Library/FolderModel.swift:1004-1035`. Resolve targets once via `photo(for:)` and call batched `OriginalTransfer.urls(for: [TransferItem], ...)`.
-- **BUG-34 · Post-stack advance (`B-47`) diverges on non-capture-time sorts** — `Packages/Library/Sources/Library/FolderModel+Bursts.swift:201-218` and `App/Oxys/CompareController.swift:454-460`. Align the sort-key guard across Grid, Loupe, and Compare.
-- **BUG-35 · `CellPillBadgeView.onPress.didSet` rebuilds tracking areas on every reconfigure** — `App/Oxys/CellPillBadgeView.swift:198-206`. Run tracking-area and display updates only when `(oldValue != nil) != (onPress != nil)`.
-- **BUG-36 · `ScreenshotHarness.openSessions` traps if `spec.tabs` lists only missing paths** — `App/Oxys/ScreenshotHarness.swift:127-156` (Bench-only). Fall back to `[rootURL]` when filtered explicit tabs are empty.
+- **BUG-37 · Loupe HUD fails contrast gate on white frame** — `make contrast` reported `loupe hud on white: white 1.00 (text)` (119/120 rows passed; see [docs/design/contrast.md](design/contrast.md)).
 
 ## Workflow
 

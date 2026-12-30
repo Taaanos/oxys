@@ -1052,30 +1052,31 @@ public final class FolderModel {
     public func transferURLs(for targets: [URL]) -> [URL] {
         guard !targets.isEmpty else { return [] }
         flushSidecarWrites()
-        var indexesByFolder: [URL: SidecarIndex] = [:]
-        var result: [URL] = []
-        var seen = Set<String>()
-        for target in targets {
-            let folderURL = CanonicalURL.resolve(target.deletingLastPathComponent())
-            let index: SidecarIndex
-            if let cached = indexesByFolder[folderURL] {
-                index = cached
-            } else if let owner = source(for: target) {
-                let created = owner.sidecarIndex()
-                indexesByFolder[folderURL] = created
-                index = created
-            } else {
-                let created = SidecarIndex(folder: folderURL)
-                indexesByFolder[folderURL] = created
-                index = created
+        var byCanonicalPath: [String: Photo]?
+        let items: [OriginalTransfer.TransferItem] = targets.map { target in
+            if let photo = photo(for: target) {
+                return OriginalTransfer.TransferItem(photo: photo)
             }
-            for url in OriginalTransfer.urls(for: [target], photos: photos, sidecarIndex: index, sidecarNaming: sidecarNaming) {
-                if seen.insert(CanonicalURL.lowercaseKey(for: url)).inserted {
-                    result.append(url)
-                }
+            if byCanonicalPath == nil {
+                byCanonicalPath = Dictionary(
+                    photos.map { (CanonicalURL.lowercaseKey(for: $0.url), $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
             }
+            if let photo = byCanonicalPath?[CanonicalURL.lowercaseKey(for: target)] {
+                return OriginalTransfer.TransferItem(photo: photo)
+            }
+            return OriginalTransfer.TransferItem(primaryURL: target)
         }
-        return result
+        return OriginalTransfer.urls(
+            for: items,
+            sidecarIndexForFolder: { folderURL in
+                let owner = sourcesByFolder[folderURL.standardizedFileURL]
+                    ?? sourcesByFolder[FolderSourceRegistry.canonicalURL(for: folderURL)]
+                return owner?.sidecarIndex() ?? SidecarIndex(folder: folderURL)
+            },
+            sidecarNaming: sidecarNaming
+        )
     }
 
     public func decision(for url: URL) -> Decision? {

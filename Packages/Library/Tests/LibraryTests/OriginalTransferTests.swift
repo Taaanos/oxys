@@ -108,6 +108,20 @@ private struct SeededRNG {
         #expect(urls.map(\.lastPathComponent) == ["IMG_0010.ARW", "IMG_0010.xmp"])
     }
 
+    @Test func folderModelTransferBatchesPairsAndDeduplicatesTargets() async throws {
+        let folder = try TempFolder(); defer { folder.remove() }
+        _ = try folder.add("IMG_0001.ARW")
+        _ = try folder.add("IMG_0001.JPG")
+        _ = try folder.add("IMG_0001.xmp")
+        _ = try folder.add("IMG_0002.ARW")
+        let model = await open(folder, naming: .stem)
+        let first = try #require(model.photos.first { $0.name == "IMG_0001.ARW" }?.url)
+        let second = try #require(model.photos.first { $0.name == "IMG_0002.ARW" }?.url)
+
+        let urls = model.transferURLs(for: [first, second, first])
+        #expect(urls.map(\.lastPathComponent) == ["IMG_0001.ARW", "IMG_0001.JPG", "IMG_0001.xmp", "IMG_0002.ARW"])
+    }
+
     @Test func gridPointerTrackerClickAndDragTransitions() {
         let urlA = URL(fileURLWithPath: "/tmp/A.ARW")
         let urlB = URL(fileURLWithPath: "/tmp/B.ARW")

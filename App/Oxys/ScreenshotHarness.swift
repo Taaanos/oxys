@@ -117,8 +117,9 @@ enum ScreenshotHarness {
     ) async -> SessionModel {
         let resolvedTabs: [URL]
         if let explicitTabs = spec.tabs, !explicitTabs.isEmpty {
-            resolvedTabs = explicitTabs.map { rootURL.appending(path: $0) }
+            let existing = explicitTabs.map { rootURL.appending(path: $0) }
                 .filter { FileManager.default.fileExists(atPath: $0.path) }
+            resolvedTabs = existing.isEmpty ? [rootURL] : existing
         } else {
             let hasDirect = await Task.detached(priority: .userInitiated) {
                 FolderTreeScanner.hasDirectPhotos(in: rootURL)
