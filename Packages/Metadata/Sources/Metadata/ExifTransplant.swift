@@ -166,6 +166,8 @@ public enum ExifTransplant {
         }
 
         var ifd0 = source.ifd0.filter { ifd0Keep.contains($0.tag) }
+        // Require real EXIF or GPS metadata before synthesizing JPEG tags so RW2 and Exif-less TIFFs fall back intact.
+        guard !source.exif.isEmpty || !source.gps.isEmpty else { return nil }
         if let o = orientation {
             let entry = writer.shortEntry(tag: 0x0112, value: o.rawValue)
             ifd0.append(Entry(tag: entry.tag, type: entry.type, count: entry.count, value: entry.value, sourcePosition: nil))
@@ -176,7 +178,6 @@ public enum ExifTransplant {
             ifd0.append(Entry(tag: entry.tag, type: entry.type, count: entry.count, value: entry.value, sourcePosition: nil))
         }
         let embeddedXMP = source.ifd0.first { $0.tag == 0x02BC }?.value
-        guard !ifd0.isEmpty || !source.exif.isEmpty else { return nil }
 
         func assemble(includeNote: Bool, userComment: Bool) -> (tiff: Data, noteOffset: Int?)? {
             var exif = source.exif.filter { !exifDrop.contains($0.tag) && (userComment || $0.tag != 0x9286) }

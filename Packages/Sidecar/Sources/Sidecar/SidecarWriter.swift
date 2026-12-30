@@ -107,11 +107,13 @@ public enum SidecarWriter {
         let mode = ((try? fm.attributesOfItem(atPath: url.path)[.posixPermissions]) as? NSNumber)?.uint16Value
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(mode ?? 0o644))
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var fdOpen = true
         do {
             try data.withUnsafeBytes { buffer in
                 var offset = 0
                 while offset < buffer.count {
-                    let n = Darwin.write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                    guard let baseAddress = buffer.baseAddress else { break }
+                    let n = Darwin.write(fd, baseAddress + offset, buffer.count - offset)
                     if n < 0 { if errno == EINTR { continue }; throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
                     offset += n
                 }
@@ -121,9 +123,10 @@ public enum SidecarWriter {
             // open() applies the umask; restore the original file's exact permissions.
             if let mode { fchmod(fd, mode_t(mode)) }
             close(fd)
+            fdOpen = false
             guard rename(temp.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         } catch {
-            close(fd)
+            if fdOpen { close(fd) }
             unlink(temp.path)
             throw error
         }

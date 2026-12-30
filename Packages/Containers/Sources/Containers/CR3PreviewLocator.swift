@@ -79,13 +79,14 @@ public enum CR3PreviewLocator {
                         addJPEG("Track\(trackNumber)", at: offset, length: size)
                     }
                 case "uuid":
-                    guard let id = reader.bytes(box.payload, 16) else { break }
+                    guard box.end - box.payload >= 16, let id = reader.bytes(box.payload, 16) else { break }
                     let body = box.payload + 16
                     if id == CR3MetadataBoxes.canonMetadataUUID {
                         visit(body..<box.end, depth: depth + 1)
                     } else if id == CR3MetadataBoxes.canonPreviewUUID {
                         // 8 bytes (version and count) precede the child boxes.
                         let skip = ISOBMFFBox.boxes(in: reader, range: body..<box.end).first.map { isBoxType($0.type) } == true ? 0 : 8
+                        guard box.end - body >= skip else { break }
                         visit((body + skip)..<box.end, depth: depth + 1)
                     }
                 case "CMT1":

@@ -6,10 +6,9 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 
 ## Up Next
 
-- **v1.0 Slice 1 · Parsers, metadata, and sidecar safety** — Fix `BUG-10`, `BUG-12`, `BUG-13`, and `BUG-21`.
-- **v1.0 Slice 2 · Playback, cancellation, and Loupe/Compare stability** — Fix `BUG-09`, `BUG-19`, `BUG-20`, `BUG-22`, `BUG-23`, `BUG-30`, and `BUG-31`.
-- **v1.0 Slice 3 · Hot folder correctness and large-folder performance** — Fix `BUG-11`, `BUG-14`–`BUG-18`, `BUG-24`–`BUG-29`, and `BUG-32`.
-- **v1.0 Slice 4 · Polish and pre-release verification gates** — Fix `BUG-33`–`BUG-36`, then run `make keys-selftest`, `make perf-gate`, `make sidecar-stress`, `ui-walk`, and `contrast`.
+- **Next release Slice 2 · Playback, cancellation, and Loupe/Compare stability** — Fix `BUG-09`, `BUG-19`, `BUG-20`, `BUG-22`, `BUG-23`, `BUG-30`, and `BUG-31`.
+- **Next release Slice 3 · Hot folder correctness and large-folder performance** — Fix `BUG-11`, `BUG-14`–`BUG-18`, `BUG-24`–`BUG-29`, and `BUG-32`.
+- **Next release Slice 4 · Polish and pre-release verification gates** — Fix `BUG-33`–`BUG-36`, then run `make keys-selftest`, `make perf-gate`, `make sidecar-stress`, `ui-walk`, and `contrast`.
 
 ## Parked
 
@@ -21,13 +20,10 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 ### Critical
 
 - **BUG-09 · `MainActor.assumeIsolated` crash in `AVPlayer.seek` completion** — `App/Oxys/ManagedAVPlayer.swift:133-148` calls `MainActor.assumeIsolated` inside a non-isolated `AVPlayer.seek` callback. Hop with `Task { @MainActor in ... }` instead.
-- **BUG-10 · Fatal `Range` trap on malformed CR3 `uuid` boxes** — `Packages/Containers/Sources/Containers/CR3PreviewLocator.swift:84-93` checks `reader.count` instead of `box.end`, allowing `body > box.end` or `body + skip > box.end`. Guard both bounds and add regression tests.
 - **BUG-11 · Hot-folder arrival jumps `currentURL` to photo #1 on collapsed stacks** — `Packages/Library/Sources/Library/FolderModel.swift:726-745` requires `projection.entries[$0].photo.url == url`, which fails for non-cover burst frames. Check `visibleIndex(of: url) != nil` instead.
 
 ### High
 
-- **BUG-12 · Fatal `UInt16(v)` trap on EXIF `ColorSpace` (`0xA001`)** — `Packages/Containers/Sources/Containers/TIFFPreviewLocator.swift:89-91` converts signed `Int` values with trapping `UInt16(v)`. Use `UInt16(exactly: v)`.
-- **BUG-13 · `ExifTransplant` wipes EXIF on RW2 and Exif-less TIFFs** — `Packages/Metadata/Sources/Metadata/ExifTransplant.swift:90-103, 163-175` appends `0x0213` before the empty guard and accepts RW2 (`0x0055`). Evaluate the guard before synthetic tags, and return `nil` when `source.exif` and `source.gps` are empty.
 - **BUG-14 · Out-of-order probes can ingest partial hot-folder writes** — `Packages/Library/Sources/Library/FolderSource.swift:563-605` and `Packages/Library/Sources/Library/IncomingFileTracker.swift:68-156` spawn untracked probes without epochs. Track a per-file probe epoch and discard stale probe results.
 - **BUG-15 · Late RAW+JPEG upgrade races sidecars and drops `captureTime`** — `Packages/Library/Sources/Library/IncomingPhotoMerger.swift:167-194` and `Packages/Library/Sources/Library/FolderSource.swift:644-699` persist before reading disk sidecars, drop `hasSelectionSets`, and leave `captureTime` nil. Inherit provisional `captureTime` and `hasSelectionSets`, and read pre-existing RAW sidecars before persisting.
 - **BUG-16 · Grid cells stay blank on in-place edits or late JPEG companions** — `App/Oxys/GridScreen.swift:541-557` refreshes cells when `shownAssetChanged` is true without calling `viewportChanged(force: true)`. Call `viewportChanged(force: true)` when `shownAssetChanged` is true.
@@ -38,7 +34,6 @@ None. Pick an item from Up Next or [BACKLOG.md](BACKLOG.md).
 
 ### Medium
 
-- **BUG-21 · Double `close(fd)` on `rename` failure** — `Packages/Sidecar/Sources/Sidecar/SidecarWriter.swift:125-130` closes `fd` before `rename` and again in `catch`. Track `fdOpen` before closing in `catch`.
 - **BUG-22 · KVO `statusObservation` can fire `onReady` twice** — `App/Oxys/ManagedAVPlayer.swift:88-107` does not check `self.statusObservation != nil` inside the `MainActor` task. Add that guard.
 - **BUG-23 · `ManagedAVPlayer` lacks `deinit` observer cleanup** — `App/Oxys/ManagedAVPlayer.swift:8-169` leaks `endObserver`, `timeObserver`, and `prepareTask` if released without `tearDown()`. Add cleanup in `deinit`.
 - **BUG-24 · Dropped-FSEvents rescan skips `.xmp` sidecars** — `Packages/Library/Sources/Library/FolderSource.swift:520-561` filters with `DirectoryEntryClassifier.classify`, ignoring `.xmp`. Reconcile `.xmp` sidecar changes when `requiresRescan` triggers.

@@ -90,8 +90,9 @@ public enum TIFFPreviewLocator {
         }
 
         mutating func walkExif(_ exif: TIFFDirectory) {
-            if let v = exif.integers(Tag.colorSpace, limit: 1).first {
-                info.exifColorSpace = UInt16(v)
+            if let v = exif.integers(Tag.colorSpace, limit: 1).first,
+               let colorSpace = UInt16(exactly: v) {
+                info.exifColorSpace = colorSpace
             }
             if let interop = exif.subdirectory(atPointerTag: Tag.interopIFD, allowEmpty: true) {
                 info.interopIndex = interop.string(Tag.interopIndex, maxLength: 256)

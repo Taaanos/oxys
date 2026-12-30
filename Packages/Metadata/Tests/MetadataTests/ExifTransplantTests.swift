@@ -142,4 +142,26 @@ import Testing
         #expect(strippedIFD0.entry(0xC62F) == nil)
         #expect(try exifIFD(strippedIFD0).entry(0xA431) == nil)
     }
+
+    @Test(arguments: [UInt16(42), 0x0055])
+    func returnsNilWhenExifAndGPSAreEmpty(magic: UInt16) {
+        var raw = Data(le.header + le.ifd([le.ascii(0x010F, "Panasonic"), le.ascii(0x0110, "DC-S5")], origin: 8, base: 0).bytes)
+        raw[raw.startIndex + 2] = UInt8(magic & 0xFF)
+        raw[raw.startIndex + 3] = UInt8(magic >> 8)
+        #expect(ExifTransplant.segment(fromRAW: raw, previewWidth: 1600, previewHeight: 1200, orientation: .up) == nil)
+    }
+
+    @Test func gpsOnlyTIFFTransplantsUnlessPrivateDataIsRemoved() throws {
+        let gps = [le.ascii(0x0001, "N"), le.rationals(0x0002, [(47, 1), (49, 1), (18, 1)])]
+        let gpsAt = 8 + le.ifd([le.ascii(0x010F, "SONY"), le.longs(0x8825, [0])], origin: 8, base: 0).bytes.count
+        let raw = Data(le.header
+                       + le.ifd([le.ascii(0x010F, "SONY"), le.longs(0x8825, [gpsAt])], origin: 8, base: 0).bytes
+                       + le.ifd(gps, origin: gpsAt, base: 0).bytes)
+
+        let kept = try #require(ExifTransplant.segment(fromRAW: raw, previewWidth: 100, previewHeight: 100, orientation: .up))
+        let ifd0 = try #require(TIFFDirectory.firstDirectory(in: tiff(kept), at: 0))
+        #expect(ifd0.entry(0x8825) != nil)
+        #expect(ExifTransplant.segment(fromRAW: raw, previewWidth: 100, previewHeight: 100,
+                                       orientation: .up, removePrivate: true) == nil)
+    }
 }

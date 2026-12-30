@@ -267,6 +267,20 @@ private let allFixtures = [
         queue.flush()
         #expect(try XMPReader.parse(Data(contentsOf: dir.appendingPathComponent("good.xmp"))).rating == 3)
     }
+
+    @Test func atomicWriteRenameFailureCleansUpTempFile() throws {
+        let dir = try folder(); defer { try? FileManager.default.removeItem(at: dir) }
+        let targetDir = dir.appendingPathComponent("occupied.xmp")
+        try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+
+        do {
+            try SidecarWriter.atomicWrite(Data("<x:xmpmeta/>".utf8), to: targetDir)
+            Issue.record("expected rename over directory to fail")
+        } catch let error as POSIXError {
+            #expect(error.code == .EISDIR)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["occupied.xmp"])
+    }
 }
 
 @Suite struct SidecarProcessStressTests {

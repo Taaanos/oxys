@@ -21,23 +21,31 @@ private func jpeg(width: Int, height: Int, exifOrientation: UInt16? = nil) -> Da
     return d
 }
 
-/// A TIFF-based "RAW": IFD0 holds the orientation (and optional 3-char ASCII Make), IFD1 points at `preview`.
-private func fakeRaw(orientation: UInt16, make: String? = nil, preview: Data) -> Data {
+/// A TIFF-based "RAW": IFD0 holds the orientation (optional 3-char ASCII Make and Exif IFD), IFD1 points at `preview`.
+private func fakeRaw(orientation: UInt16, make: String? = nil, includeExif: Bool = false, preview: Data) -> Data {
     var d = Data("II".utf8) + Data([42, 0, 8, 0, 0, 0])
-    let ifd1Offset: UInt32
+    var ifd0Entries: [Data] = []
     if let make {
         let makeBytes = Array(make.utf8.prefix(3)) + Array(repeating: UInt8(0), count: max(1, 4 - min(make.utf8.count, 3)))
-        ifd1Offset = 38 // 8 + 2 + 24 + 4
-        d += le16(2)
-        d += le16(0x010F) + le16(2) + le32(4) + Data(makeBytes.prefix(4))
-        d += le16(0x0112) + le16(3) + le32(1) + le16(orientation) + Data([0, 0])
-        d += le32(ifd1Offset)
-    } else {
-        ifd1Offset = 26 // 8 + 2 + 12 + 4
-        d += le16(1) + le16(0x0112) + le16(3) + le32(1) + le16(orientation) + Data([0, 0]) + le32(ifd1Offset)
+        ifd0Entries.append(le16(0x010F) + le16(2) + le32(4) + Data(makeBytes.prefix(4)))
     }
-    let previewOffset = ifd1Offset + 30 // 2 + 24 + 4
+    ifd0Entries.append(le16(0x0112) + le16(3) + le32(1) + le16(orientation) + Data([0, 0]))
+    let ifd0EntryCount = ifd0Entries.count + (includeExif ? 1 : 0)
+    let ifd1Offset = UInt32(8 + 2 + ifd0EntryCount * 12 + 4)
+    let exifOffset = ifd1Offset + 30 // IFD1: 2 + 24 + 4
+    if includeExif {
+        ifd0Entries.append(le16(0x8769) + le16(4) + le32(1) + le32(exifOffset))
+    }
+    d += le16(UInt16(ifd0Entries.count))
+    for entry in ifd0Entries { d += entry }
+    d += le32(ifd1Offset)
+
+    let exifBytes = includeExif
+        ? le16(1) + le16(0x9000) + le16(7) + le32(4) + Data("0230".utf8) + le32(0)
+        : Data()
+    let previewOffset = exifOffset + UInt32(exifBytes.count)
     d += le16(2) + le16(0x0201) + le16(4) + le32(1) + le32(previewOffset) + le16(0x0202) + le16(4) + le32(1) + le32(UInt32(preview.count)) + le32(0)
+    d += exifBytes
     d += preview
     return d
 }
@@ -80,7 +88,7 @@ private func scratch() throws -> URL {
     let dir = try scratch(); defer { try? FileManager.default.removeItem(at: dir) }
     let preview = jpeg(width: 160, height: 120, exifOrientation: 8)
     let source = dir.appendingPathComponent("A.ARW")
-    try fakeRaw(orientation: 6, make: "CAM", preview: preview).write(to: source)
+    try fakeRaw(orientation: 6, make: "CAM", includeExif: true, preview: preview).write(to: source)
     let out = try scratch(); defer { try? FileManager.default.removeItem(at: out) }
 
     let result = try EmbeddedJPEGExtractor.extract(source, into: out)
@@ -90,6 +98,19 @@ private func scratch() throws -> URL {
     let exifSegments = try #require(JPEGSegments.list(data)).filter(\.isExif)
     #expect(exifSegments.count == 1)
     #expect(data[exifSegments[0].range].range(of: Data("CAM\0".utf8)) != nil)
+}
+
+@Test func exifLessRawKeepsPreviewExifIntact() throws {
+    let dir = try scratch(); defer { try? FileManager.default.removeItem(at: dir) }
+    let preview = jpeg(width: 160, height: 120, exifOrientation: 8)
+    let source = dir.appendingPathComponent("A.ARW")
+    try fakeRaw(orientation: 6, make: "CAM", includeExif: false, preview: preview).write(to: source)
+    let out = try scratch(); defer { try? FileManager.default.removeItem(at: out) }
+
+    let result = try EmbeddedJPEGExtractor.extract(source, into: out)
+    #expect(!result.exifAdded)
+    let data = try Data(contentsOf: result.output)
+    #expect(data == preview)
 }
 
 @Test func theFilesDatesPermissionsAndExtendedAttributesGoAlong() throws {

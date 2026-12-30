@@ -525,3 +525,38 @@ func tiffWriterAndExifAPP1RoundTripThroughTIFFDirectory(order: ByteOrder) throws
     #expect(ExifAPP1.wrap(Data()) == nil)
 }
 
+@Test func cr3TruncatedUUIDBoxesDoNotTrap() {
+    func be32(_ v: UInt32) -> Data {
+        Data([UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)])
+    }
+    func box(_ type: String, _ payload: Data) -> Data {
+        be32(UInt32(8 + payload.count)) + Data(type.utf8) + payload
+    }
+
+    let ftyp = box("ftyp", Data("crx \0\0\0\0crx isom".utf8))
+
+    // Payload is shorter than 16 bytes, but trailing bytes in the file complete the Canon metadata UUID.
+    let shortMetaUUID = box("uuid", Data(CR3MetadataBoxes.canonMetadataUUID.prefix(4)))
+        + Data(CR3MetadataBoxes.canonMetadataUUID.dropFirst(4))
+    #expect(CR3PreviewLocator.locate(in: ftyp + shortMetaUUID) == nil)
+
+    // Canon preview UUID followed by fewer than 8 bytes (skip = 8 would exceed box.end).
+    let shortPreviewUUID = box("uuid", CR3MetadataBoxes.canonPreviewUUID + Data([0, 0, 0, 1]))
+    #expect(CR3PreviewLocator.locate(in: ftyp + shortPreviewUUID) == nil)
+}
+
+@Test(arguments: [
+    (UInt16(8), UInt32(0xFFFF)),       // SSHORT -1
+    (UInt16(9), UInt32(0xFFFF_FFFF)),  // SLONG -1
+    (UInt16(4), UInt32(70_000)),       // LONG > UInt16.max
+])
+func tiffOutOfRangeExifColorSpaceDoesNotTrap(fieldType: UInt16, rawValue: UInt32) throws {
+    var t = TIFFBuilder()
+    let ifd0 = t.appendIFD([.init(tag: 0x8769, type: 4, value: 0)])
+    let exif = t.appendIFD([.init(tag: 0xA001, type: fieldType, value: rawValue)])
+    t.patch32(at: ifd0 + 2 + 8, UInt32(exif))
+
+    let found = try #require(TIFFPreviewLocator.locate(in: t.data))
+    #expect(found.info.exifColorSpace == nil)
+}
+
