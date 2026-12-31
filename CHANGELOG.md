@@ -2,6 +2,50 @@
 
 All notable changes to Oxys. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH, and the tag is `v` plus the version.
 
+## [1.2.0] - 2026-12-31
+
+1.2.0 helps you curate sequences, compare similar shots, and share finished photos faster:
+
+- Arrange and preview photo sequences in the new Light Table window.
+- Group visually similar shots on your Mac to pick the best retake quickly.
+- Organize custom shortlists with named selection sets saved to XMP keywords.
+- Share developed JPEGs or HEICs directly with AirDrop or LocalSend.
+- Keep culling during tethered shoots with live Hot Folder ingestion.
+- Present any filtered view full-screen with a cut-only Slideshow.
+
+### Added
+- Light Table (`⇧⌘L`, toggle photo with `T`): collect picks in a separate window. Drag photos to reorder sequences, preview them in order, and export or hand off.
+- Visual similarity grouping (`⌥⌘S`): group visually similar shots across a folder or merged view on your Mac. Adjust the threshold with a live percentage readout. Clear stars, demote siblings by 1 star, or reject the rest of the group (`⌥X`).
+- Named selection sets (`B` to toggle, `⌘B` to choose, `⇧⌘B` to filter): build custom shortlists. Oxys saves them as hierarchical XMP keywords so other apps can read them.
+- Direct AirDrop and LocalSend sharing: send developed JPEGs or HEICs without a manual export step. Hold `⌥` to send originals. A session cache avoids developing the same photo twice. LocalSend appears when it is installed.
+- Hot Folder live ingestion: open folders watch for incoming photos during tethered shoots or transfers. Oxys adds each file once it finishes writing without moving your place.
+- Cut-only Slideshow: present the current filtered view full-screen with clean cuts.
+- Grid stack toggle (`⌥↩`): expand or collapse the selected burst stack with the keyboard.
+- Video duration sort: sort video-only views by clip length.
+- Expanded EXIF metadata: see each photo's color space in the inspector. Oxys also shows the original capture time with the local timezone offset when they differ.
+- Undo feedback: see brief visual confirmation when you undo or redo a culling action.
+
+### Changed
+- Settings organization: General is now split into **Media** and **Sharing** tabs so options are easier to find.
+- Smarter auto-advance: rating or labeling multiple selected photos in Grid keeps your selection in place. Rejecting the rest of a stack (`⌥X`) advances past the stack.
+- Unified Grid and Light Table styling: both views now share the same selection color, rounded corners, glass bevel, and checkmark badge.
+- Pressing `Esc` in the EXIF inspector clears field focus reliably so culling keys work right away.
+- Settings > Memory shows live memory usage and cache budget guidance.
+
+### Performance
+- Faster large folders and merged views: a 640 px Grid thumbnail tier, cached projections, and coalesced updates keep scrolling responsive.
+- Bounded peak memory during fast Loupe scrubbing so long sessions stay stable.
+- Removed frame stalls when you toggle Loupe overlays.
+- Faster tab switching by reconciling visibility state and flushing pending thumbnails right away.
+
+### Fixed
+- HEIC and JPEG exports now keep `OffsetTime*` timezone tags from RAW headers. Rewriting JPEG segments keeps existing EXIF metadata.
+- Stricter CR3 and TIFF bounds checks, safer EXIF transplant handling, and hardened atomic sidecar writes protect your metadata.
+- Culling shortcuts and menus stay disabled while modal dialogs are open, and keypad digits work reliably.
+- `⌥`-arrow keys pan a zoomed Loupe photo instead of moving inspector focus.
+- The toolbar mode picker stays centered, merged folder titles remain visible, the Loupe HUD stays pinned, and full-screen chrome stays in sync.
+- Resolved video playback state glitches, stale frame cancellation issues, undo edge cases, and Grid visibility scoping bugs.
+
 ## [1.1.0] - 2026-12-13
 
 1.1.0 adds several new features:
